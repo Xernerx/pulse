@@ -3,7 +3,30 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, Cpu, HardDrive, Laptop, Lock, LogOut, Monitor, Moon, Network, Plus, Power, Radar, RefreshCw, RotateCcw, Server, Shield, Terminal, Trash2, Wifi, WifiOff, Zap } from 'lucide-react';
+import {
+	Activity,
+	Cloud,
+	Cpu,
+	HardDrive,
+	Laptop,
+	Lock,
+	LogOut,
+	Monitor,
+	Moon,
+	Network,
+	PanelLeftClose,
+	PanelLeftOpen,
+	Plus,
+	Power,
+	Radar,
+	RefreshCw,
+	RotateCcw,
+	Server,
+	Shield,
+	Terminal,
+	Trash2,
+	Zap,
+} from 'lucide-react';
 import {
 	createTranslator,
 	createWolClient,
@@ -18,36 +41,19 @@ import {
 	type PulseLocale,
 	type UserProfile,
 } from '@xernerx/pulse-shared';
-import { Badge, Button, ConfirmModal, Input, Modal, Selector, ToastBanner, XernerxLogo } from '@xernerx/pulse-ui';
+import { Badge, Button, ConfirmModal, HeaderSearch, Input, Modal, NetworkMesh, Selector, ToastBanner, XernerxLogo } from '@xernerx/pulse-ui';
 
 const STORAGE_TOKEN_KEY = 'xernerx_pulse_token';
 
-const DEVICE_TYPE_OPTIONS: Array<{ value: DeviceType; label: string }> = [
-	{ value: 'workstation', label: 'Workstation' },
-	{ value: 'server', label: 'Server' },
-	{ value: 'desktop', label: 'Desktop' },
-	{ value: 'laptop', label: 'Laptop' },
-	{ value: 'nas', label: 'NAS' },
-	{ value: 'other', label: 'Overig' },
-];
-
-const OS_OPTIONS: Array<{ value: DeviceOs; label: string }> = [
-	{ value: 'windows', label: 'Windows' },
-	{ value: 'linux', label: 'Linux' },
-	{ value: 'macos', label: 'macOS' },
-	{ value: 'unknown', label: 'Onbekend OS' },
-];
-
-const DEVICE_TYPE_LABELS = Object.fromEntries(DEVICE_TYPE_OPTIONS.map((o) => [o.value, o.label])) as Record<DeviceType, string>;
-const OS_LABELS = Object.fromEntries(OS_OPTIONS.map((o) => [o.value, o.label])) as Record<DeviceOs, string>;
+type ActiveTab = 'devices' | 'networks' | 'scanner';
 
 function formatUptime(seconds?: number): string {
 	if (!seconds || seconds <= 0) return '-';
 	const days = Math.floor(seconds / 86400);
 	const hours = Math.floor((seconds % 86400) / 3600);
 	const mins = Math.floor((seconds % 3600) / 60);
-	if (days > 0) return `${days}d ${hours}u`;
-	if (hours > 0) return `${hours}u ${mins}m`;
+	if (days > 0) return `${days}d ${hours}h`;
+	if (hours > 0) return `${hours}h ${mins}m`;
 	return `${mins}m`;
 }
 
@@ -72,6 +78,32 @@ export default function PulseCloudDashboard() {
 		setLocale(detectSystemLocale());
 	}, []);
 
+	const deviceTypeOptions = useMemo<Array<{ value: DeviceType; label: string }>>(
+		() => [
+			{ value: 'workstation', label: t('type.workstation') },
+			{ value: 'server', label: t('type.server') },
+			{ value: 'desktop', label: t('type.desktop') },
+			{ value: 'laptop', label: t('type.laptop') },
+			{ value: 'nas', label: t('type.nas') },
+			{ value: 'other', label: t('type.other') },
+		],
+		[t]
+	);
+
+	const osOptions = useMemo<Array<{ value: DeviceOs; label: string }>>(
+		() => [
+			{ value: 'windows', label: t('os.windows') },
+			{ value: 'linux', label: t('os.linux') },
+			{ value: 'macos', label: t('os.macos') },
+			{ value: 'unknown', label: t('os.unknown') },
+		],
+		[t]
+	);
+
+	const deviceTypeLabels = useMemo(() => Object.fromEntries(deviceTypeOptions.map((o) => [o.value, o.label])) as Record<DeviceType, string>, [deviceTypeOptions]);
+
+	const osLabels = useMemo(() => Object.fromEntries(osOptions.map((o) => [o.value, o.label])) as Record<DeviceOs, string>, [osOptions]);
+
 	const clientRef = useRef(
 		createWolClient({
 			apiBaseUrl: '',
@@ -92,19 +124,21 @@ export default function PulseCloudDashboard() {
 	const [authError, setAuthError] = useState<string | null>(null);
 	const [authLoading, setAuthLoading] = useState(false);
 
+	// Shell & Navigation (mirrors Desktop 1:1)
+	const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+	const [activeTab, setActiveTab] = useState<ActiveTab>('devices');
+	const [networksView, setNetworksView] = useState<'mesh' | 'list'>('mesh');
+	const [searchOpen, setSearchOpen] = useState(false);
+	const [searchQuery, setSearchQuery] = useState('');
+	const [selectedSiteId, setSelectedSiteId] = useState<string>('all');
+
 	// Data
 	const [sites, setSites] = useState<NetworkSite[]>([]);
 	const [devices, setDevices] = useState<Device[]>([]);
 	const [loadingData, setLoadingData] = useState(false);
 	const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-	// Filters & Search
-	const [searchQuery, setSearchQuery] = useState('');
-	const [selectedSiteId, setSelectedSiteId] = useState<string>('all');
-	const [typeFilter, setTypeFilter] = useState<string>('all');
-	const [osFilter, setOsFilter] = useState<string>('all');
-
-	// Confirm dialog (no native window.confirm!)
+	// Confirm dialog (replaces window.confirm)
 	const [confirmDialog, setConfirmDialog] = useState<{
 		title: string;
 		message: string;
@@ -116,8 +150,8 @@ export default function PulseCloudDashboard() {
 	// Modals
 	const [showAddSite, setShowAddSite] = useState(false);
 	const [newSiteName, setNewSiteName] = useState('');
-	const [newSiteSubnet, setNewSiteSubnet] = useState('192.168.1.0/24');
-	const [newSiteBroadcast, setNewSiteBroadcast] = useState('192.168.1.255');
+	const [newSiteSubnet, setNewSiteSubnet] = useState('');
+	const [newSiteBroadcast, setNewSiteBroadcast] = useState('');
 
 	const [showAddDevice, setShowAddDevice] = useState(false);
 	const [newDevSiteId, setNewDevSiteId] = useState('');
@@ -127,12 +161,10 @@ export default function PulseCloudDashboard() {
 	const [newDevType, setNewDevType] = useState<DeviceType>('workstation');
 	const [newDevOs, setNewDevOs] = useState<DeviceOs>('windows');
 
-	// Scanner modal
-	const [showScanner, setShowScanner] = useState(false);
+	// Scanner tab
 	const [scanSiteId, setScanSiteId] = useState('');
 	const [scanning, setScanning] = useState(false);
 	const [scanResults, setScanResults] = useState<DiscoveredLanDevice[]>([]);
-	const [scanError, setScanError] = useState<string | null>(null);
 
 	const showToast = useCallback((type: 'ok' | 'err', text: string) => {
 		setToast({ type, text });
@@ -152,28 +184,24 @@ export default function PulseCloudDashboard() {
 				setScanSiteId((prev) => prev || sitesRes.sites[0]!.id);
 			}
 		} catch (err) {
-			showToast('err', err instanceof Error ? err.message : 'Laden mislukt');
+			showToast('err', err instanceof Error ? err.message : 'Failed to load data');
 		} finally {
 			setLoadingData(false);
 		}
 	}, [showToast]);
 
 	useEffect(() => {
-		const savedToken = typeof window !== 'undefined' ? window.localStorage.getItem(STORAGE_TOKEN_KEY) : null;
-		if (!savedToken) {
+		const token = window.localStorage.getItem(STORAGE_TOKEN_KEY);
+		if (!token) {
 			setAuthReady(true);
 			return;
 		}
-
-		clientRef.current.setToken(savedToken);
+		clientRef.current.setToken(token);
 		clientRef.current
 			.me()
 			.then((res) => {
 				setUser(res.user);
-				if (res.relayUrl) {
-					setRelayUrl(res.relayUrl);
-					clientRef.current.setBaseUrls({ relayWsUrl: res.relayUrl });
-				}
+				if (res.relayUrl) setRelayUrl(res.relayUrl);
 				return refreshData();
 			})
 			.catch(() => {
@@ -185,21 +213,19 @@ export default function PulseCloudDashboard() {
 
 	useEffect(() => {
 		if (!user || !relayUrl) return;
-		return clientRef.current.connectRealtime(
+		const disconnect = clientRef.current.connectRealtime(
 			(msg) => {
 				if (msg.type === 'presence:snapshot') {
-					const map = new Map(msg.devices.map((p) => [p.deviceId, p]));
+					const byId = new Map(msg.devices.map((p) => [p.deviceId, p]));
 					setDevices((prev) =>
 						prev.map((d) => {
-							const p = map.get(d.id);
+							const p = byId.get(d.id);
 							if (!p) return d.kind === 'managed' ? { ...d, online: false } : d;
 							return {
 								...d,
 								online: p.online,
 								lastSeenAt: p.lastSeenAt,
 								telemetry: p.telemetry ?? d.telemetry,
-								capabilities: p.capabilities ?? d.capabilities,
-								powerPolicy: p.powerPolicy ?? d.powerPolicy,
 							};
 						})
 					);
@@ -213,8 +239,6 @@ export default function PulseCloudDashboard() {
 										online: p.online,
 										lastSeenAt: p.lastSeenAt,
 										telemetry: p.telemetry ?? d.telemetry,
-										capabilities: p.capabilities ?? d.capabilities,
-										powerPolicy: p.powerPolicy ?? d.powerPolicy,
 									}
 								: d
 						)
@@ -224,25 +248,38 @@ export default function PulseCloudDashboard() {
 			(connected) => setRelayConnected(connected),
 			relayUrl
 		);
+		return disconnect;
 	}, [user, relayUrl]);
 
 	const handleAuthSubmit = async (e: React.FormEvent) => {
 		e.preventDefault();
 		setAuthError(null);
+		if (username.trim().length < 2) {
+			setAuthError(t('modal.usernameTooShort'));
+			return;
+		}
+		if (authMode === 'register' && !getPasswordChecks(password).valid) {
+			setAuthError(t('modal.passwordTooShort'));
+			return;
+		}
 		setAuthLoading(true);
 		try {
-			const res = authMode === 'login' ? await clientRef.current.login({ username, password }) : await clientRef.current.register({ username, password, displayName });
-
+			const res =
+				authMode === 'login'
+					? await clientRef.current.login({ username, password })
+					: await clientRef.current.register({
+							username,
+							password,
+							displayName: displayName || username,
+						});
 			window.localStorage.setItem(STORAGE_TOKEN_KEY, res.token);
 			setUser(res.user);
+			setPassword('');
 			const me = await clientRef.current.me();
-			if (me.relayUrl) {
-				setRelayUrl(me.relayUrl);
-				clientRef.current.setBaseUrls({ relayWsUrl: me.relayUrl });
-			}
+			if (me.relayUrl) setRelayUrl(me.relayUrl);
 			await refreshData();
 		} catch (err) {
-			setAuthError(err instanceof Error ? err.message : 'Authenticatie mislukt');
+			setAuthError(err instanceof Error ? err.message : 'Authentication failed');
 		} finally {
 			setAuthLoading(false);
 		}
@@ -259,70 +296,79 @@ export default function PulseCloudDashboard() {
 
 	const handleCreateSite = async (e: React.FormEvent) => {
 		e.preventDefault();
+		if (!newSiteName.trim()) return;
 		try {
 			const { site } = await clientRef.current.createSite({
-				name: newSiteName,
-				subnetCidr: newSiteSubnet || undefined,
-				broadcastIp: newSiteBroadcast || undefined,
+				name: newSiteName.trim(),
+				subnetCidr: newSiteSubnet.trim() || undefined,
+				broadcastIp: newSiteBroadcast.trim() || undefined,
 			});
 			setSites((prev) => [...prev, site]);
-			setNewSiteName('');
-			setShowAddSite(false);
 			setNewDevSiteId(site.id);
 			setScanSiteId(site.id);
-			showToast('ok', `Netwerk "${site.name}" toegevoegd`);
+			setNewSiteName('');
+			setNewSiteSubnet('');
+			setNewSiteBroadcast('');
+			setShowAddSite(false);
+			showToast('ok', t('toast.siteAdded', { name: site.name }));
 		} catch (err) {
-			showToast('err', err instanceof Error ? err.message : 'Site aanmaken mislukt');
+			showToast('err', err instanceof Error ? err.message : 'Failed to create site');
 		}
 	};
 
-	const handleCreateGenericDevice = async (e: React.FormEvent) => {
+	const handleCreateDevice = async (e: React.FormEvent) => {
 		e.preventDefault();
+		const targetSite = newDevSiteId || sites[0]?.id;
+		if (!targetSite) {
+			showToast('err', t('toast.createSiteFirst'));
+			return;
+		}
 		try {
 			const { device } = await clientRef.current.createDevice({
-				siteId: newDevSiteId,
-				name: newDevName,
+				siteId: targetSite,
+				name: newDevName.trim(),
 				kind: 'generic',
 				deviceType: newDevType,
 				os: newDevOs,
-				macAddress: newDevMac,
-				lanIp: newDevIp || undefined,
+				macAddress: newDevMac.trim(),
+				lanIp: newDevIp.trim() || undefined,
 				sshPort: 22,
 				rdpPort: 3389,
 			});
 			setDevices((prev) => [...prev, device]);
+			setScanResults((prev) => prev.map((x) => (x.macAddress.toUpperCase() === device.macAddress.toUpperCase() ? { ...x, alreadySaved: true } : x)));
 			setNewDevName('');
 			setNewDevMac('');
 			setNewDevIp('');
 			setShowAddDevice(false);
-			showToast('ok', `Apparaat "${device.name}" opgeslagen`);
+			showToast('ok', t('toast.deviceSavedCloud', { name: device.name }));
 		} catch (err) {
-			showToast('err', err instanceof Error ? err.message : 'Apparaat opslaan mislukt');
+			showToast('err', err instanceof Error ? err.message : t('toast.checkMac'));
 		}
 	};
 
 	const handleWake = async (device: Device) => {
 		try {
 			const res = await clientRef.current.wakeDevice(device);
-			showToast('ok', res.message || `WOL Magic Packet verstuurd naar ${device.name}`);
+			showToast('ok', res.message || t('toast.wakeRelaySent', { name: device.name }));
 		} catch (err) {
-			showToast('err', err instanceof Error ? err.message : 'Wake-on-LAN mislukt');
+			showToast('err', err instanceof Error ? err.message : 'Wake-on-LAN failed');
 		}
 	};
 
 	const requestPower = (device: Device, action: PowerAction) => {
 		setConfirmDialog({
-			title: `${action.toUpperCase()} bevestigen`,
-			message: `Weet je zeker dat je "${action.toUpperCase()}" wilt sturen naar ${device.name}?`,
+			title: t('devices.powerConfirmTitle', { action: action.toUpperCase() }),
+			message: t('devices.powerConfirmMessage', { action: action.toUpperCase(), name: device.name }),
 			confirmLabel: action.toUpperCase(),
 			danger: action === 'shutdown',
 			onConfirm: async () => {
 				setConfirmDialog(null);
 				try {
 					const res = await clientRef.current.sendPowerAction(device.id, action);
-					showToast('ok', res.message || `${action} verstuurd naar ${device.name}`);
+					showToast('ok', res.message || t('toast.powerSent', { action, name: device.name }));
 				} catch (err) {
-					showToast('err', err instanceof Error ? err.message : `Power actie "${action}" mislukt`);
+					showToast('err', err instanceof Error ? err.message : 'Power action failed');
 				}
 			},
 		});
@@ -330,42 +376,60 @@ export default function PulseCloudDashboard() {
 
 	const requestDeleteDevice = (device: Device) => {
 		setConfirmDialog({
-			title: 'Apparaat verwijderen',
-			message: `Wil je "${device.name}" (${device.macAddress}) definitief uit je account verwijderen?`,
-			confirmLabel: 'Verwijderen',
+			title: t('devices.deleteTitle'),
+			message: t('devices.deleteMessage', { name: device.name, mac: device.macAddress }),
+			confirmLabel: t('common.delete'),
 			danger: true,
 			onConfirm: async () => {
 				setConfirmDialog(null);
 				try {
 					await clientRef.current.deleteDevice(device.id);
 					setDevices((prev) => prev.filter((d) => d.id !== device.id));
-					showToast('ok', `"${device.name}" verwijderd`);
+					showToast('ok', t('toast.deviceDeleted', { name: device.name }));
 				} catch (err) {
-					showToast('err', err instanceof Error ? err.message : 'Verwijderen mislukt');
+					showToast('err', err instanceof Error ? err.message : 'Delete failed');
 				}
 			},
 		});
 	};
 
 	const handleRemoteScan = async () => {
-		if (!scanSiteId) return;
+		const targetSite = scanSiteId || sites[0]?.id;
+		if (!targetSite) {
+			showToast('err', t('toast.createSiteFirst'));
+			return;
+		}
 		setScanning(true);
-		setScanError(null);
 		setScanResults([]);
 		try {
-			const res = await clientRef.current.scanSite(scanSiteId);
+			const res = await clientRef.current.scanSite(targetSite);
 			setScanResults(res.devices);
 		} catch (err) {
-			setScanError(err instanceof Error ? err.message : 'Remote LAN scan mislukt');
+			showToast('err', err instanceof Error ? err.message : 'Remote LAN scan failed');
 		} finally {
 			setScanning(false);
 		}
 	};
 
-	const handleSaveDiscovered = async (item: DiscoveredLanDevice) => {
+	const handleSaveScanned = async (item: DiscoveredLanDevice) => {
+		const targetSite = scanSiteId || sites[0]?.id;
+		if (!targetSite) {
+			showToast('err', t('toast.createSiteFirst'));
+			return;
+		}
+		if (item.kind === 'generic') {
+			setNewDevSiteId(targetSite);
+			setNewDevName(item.hostname || `Device ${item.ip}`);
+			setNewDevMac(item.macAddress);
+			setNewDevIp(item.ip);
+			setNewDevType(item.deviceTypeHint || 'other');
+			setNewDevOs(item.osHint || 'unknown');
+			setShowAddDevice(true);
+			return;
+		}
 		try {
 			const { device } = await clientRef.current.createDevice({
-				siteId: scanSiteId,
+				siteId: targetSite,
 				name: item.hostname || `Device ${item.ip}`,
 				hostname: item.hostname,
 				kind: item.kind,
@@ -379,32 +443,41 @@ export default function PulseCloudDashboard() {
 			});
 			setDevices((prev) => [...prev, device]);
 			setScanResults((prev) => prev.map((x) => (x.macAddress === item.macAddress ? { ...x, alreadySaved: true } : x)));
-			showToast('ok', `"${device.name}" opgeslagen in je account`);
+			showToast('ok', t('toast.deviceSavedCloud', { name: device.name }));
 		} catch (err) {
-			showToast('err', err instanceof Error ? err.message : 'Opslaan mislukt');
+			showToast('err', err instanceof Error ? err.message : 'Save failed');
 		}
 	};
 
 	const siteById = useMemo(() => new Map(sites.map((s) => [s.id, s])), [sites]);
 
-	const filteredDevices = useMemo(() => {
-		const q = searchQuery.trim().toLowerCase();
+	const visibleDevices = useMemo(() => {
+		const tokens = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
 		return devices.filter((d) => {
 			if (selectedSiteId !== 'all' && d.siteId !== selectedSiteId) return false;
-			if (typeFilter === 'generic' && d.kind !== 'generic') return false;
-			if (typeFilter !== 'all' && typeFilter !== 'generic' && d.deviceType !== typeFilter) return false;
-			if (osFilter !== 'all' && d.os !== osFilter) return false;
-			if (q) {
-				const hay = `${d.name} ${d.hostname || ''} ${d.macAddress} ${d.lanIp || ''} ${d.osVersion || ''}`.toLowerCase();
-				if (!hay.includes(q)) return false;
-			}
-			return true;
+			if (tokens.length === 0) return true;
+			const siteName = (siteById.get(d.siteId)?.name || '').toLowerCase();
+			return tokens.every((tok) => {
+				if (tok.startsWith('site:')) return siteName.includes(tok.slice(5));
+				if (tok.startsWith('type:')) return d.deviceType.toLowerCase().includes(tok.slice(5));
+				if (tok.startsWith('os:')) return `${d.os} ${d.osVersion || ''}`.toLowerCase().includes(tok.slice(3));
+				const hay = `${d.name} ${d.hostname || ''} ${d.macAddress} ${d.lanIp || ''} ${d.os} ${d.osVersion || ''} ${d.deviceType} ${siteName}`.toLowerCase();
+				return hay.includes(tok);
+			});
 		});
-	}, [devices, selectedSiteId, typeFilter, osFilter, searchQuery]);
+	}, [devices, selectedSiteId, searchQuery, siteById]);
+
+	const headerIconBtn =
+		'flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-(--border)/15 bg-(--foreground)/50 text-(--text-muted) transition-all hover:border-(--accent)/40 hover:bg-(--accent)/20 hover:text-(--accent)';
+
+	const suiteBodyStyle: React.CSSProperties = {
+		background:
+			'radial-gradient(circle at 50% 15%, color-mix(in srgb, var(--accent) 30%, var(--foreground)) 0%, var(--foreground) 75%), linear-gradient(135deg, color-mix(in srgb, var(--accent) 20%, var(--foreground)) 0%, var(--foreground) 50%, color-mix(in srgb, var(--accent) 20%, var(--foreground)) 100%)',
+	};
 
 	if (!authReady) {
 		return (
-			<div className="flex min-h-screen items-center justify-center">
+			<div className="flex min-h-screen items-center justify-center bg-(--background)">
 				<div className="flex items-center gap-3 rounded-full border border-(--border)/10 bg-(--foreground)/40 px-5 py-3 text-sm text-(--text-muted) backdrop-blur-md">
 					<Activity className="h-4 w-4 animate-pulse text-(--accent)" />
 					<span>{t('common.loading')}</span>
@@ -415,8 +488,8 @@ export default function PulseCloudDashboard() {
 
 	if (!user) {
 		return (
-			<div className="relative flex min-h-screen items-center justify-center p-4">
-				<div className="w-full max-w-md rounded-3xl border border-(--accent)/30 bg-(--foreground)/40 p-8 shadow-[0_0_40px_color-mix(in_srgb,var(--accent)_18%,transparent)] backdrop-blur-xl">
+			<div className="relative flex min-h-screen items-center justify-center p-4" style={suiteBodyStyle}>
+				<div className="w-full max-w-md rounded-3xl border border-(--accent)/30 bg-(--background)/75 p-8 shadow-[0_0_40px_color-mix(in_srgb,var(--accent)_18%,transparent)] backdrop-blur-xl">
 					<div className="mb-6 flex items-center gap-3.5">
 						<div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-(--accent)/30 bg-(--accent)/12 text-(--accent)">
 							<XernerxLogo className="h-7 w-7" />
@@ -427,7 +500,7 @@ export default function PulseCloudDashboard() {
 						</div>
 					</div>
 
-					<div className="mb-6 grid grid-cols-2 rounded-2xl border border-(--border)/10 bg-(--background)/60 p-1 text-sm">
+					<div className="mb-6 grid grid-cols-2 rounded-2xl border border-(--border)/10 bg-(--foreground)/60 p-1 text-sm">
 						<button
 							type="button"
 							onClick={() => setAuthMode('login')}
@@ -506,433 +579,669 @@ export default function PulseCloudDashboard() {
 		);
 	}
 
+	const navItems: Array<{ id: ActiveTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+		{ id: 'devices', label: t('nav.devices'), icon: Monitor },
+		{ id: 'networks', label: t('nav.networks'), icon: Network },
+		{ id: 'scanner', label: t('nav.scanner'), icon: Radar },
+	];
+
 	return (
 		<div className="flex h-screen flex-col overflow-hidden bg-(--background)">
-			{/* Seamless Xernerx Suite Top Header */}
+			{/* Seamless Xernerx Suite Top Header (identical to Desktop) */}
 			<div className="shrink-0 bg-(--background)">
 				<div className="h-[2px] w-full bg-gradient-to-r from-(--accent) via-(--hover-accent) to-(--accent)/70" />
-				<header className="mx-auto flex h-13 w-full max-w-(--page-width) items-center justify-between gap-3" style={{ paddingInline: 'var(--ui-gap)' }}>
-					<div className="flex items-center gap-2.5">
-						<XernerxLogo className="h-6 w-6 text-(--accent)" />
-						<div className="flex flex-col leading-none">
-							<span className="text-[9px] font-bold tracking-[0.2em] uppercase text-(--accent)">PULSE CLOUD</span>
-							<span className="text-base font-bold tracking-tight text-(--text)">xernerx</span>
+				<header className="flex h-13 items-center justify-between px-3.5">
+					{/* Left: Sidebar Toggle + Xernerx Pulse Brand */}
+					<div className="flex items-center gap-3">
+						<button
+							type="button"
+							aria-label={sidebarCollapsed ? t('header.sidebarOpen') : t('header.sidebarCollapse')}
+							title={sidebarCollapsed ? t('header.sidebarOpen') : t('header.sidebarCollapse')}
+							onClick={() => setSidebarCollapsed((v) => !v)}
+							className={headerIconBtn}
+						>
+							{sidebarCollapsed ? <PanelLeftOpen className="h-4 w-4" strokeWidth={2.2} /> : <PanelLeftClose className="h-4 w-4" strokeWidth={2.2} />}
+						</button>
+
+						<div className="flex items-center gap-2 select-none">
+							<XernerxLogo className="h-6 w-6 text-(--accent)" />
+							<div className="flex flex-col leading-none">
+								<span className="text-[9px] font-bold tracking-[0.2em] uppercase text-(--accent)">PULSE</span>
+								<span className="text-base font-bold tracking-tight text-(--text)">xernerx</span>
+							</div>
 						</div>
-						<Badge variant="muted" className="ml-2 hidden sm:inline-flex">
-							{user.displayName || user.username}
-						</Badge>
 					</div>
 
+					{/* Right: Quick Actions + In-Place Ctrl+K Search + Refresh */}
 					<div className="flex items-center gap-2">
-						<Badge variant={relayConnected ? 'green' : 'orange'} className="hidden sm:inline-flex">
-							{relayConnected ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
-							<span>{relayConnected ? t('modal.relayLive') : t('modal.relayOffline')}</span>
-						</Badge>
-
-						<Button variant="secondary" size="sm" onClick={() => refreshData()} title={t('common.refresh')}>
-							<RefreshCw className={`h-4 w-4 ${loadingData ? 'animate-spin' : ''}`} />
-						</Button>
-
-						<Button variant="ghost" size="sm" onClick={handleLogout}>
-							<LogOut className="h-4 w-4" />
-							<span className="hidden sm:inline">{t('common.logout')}</span>
-						</Button>
+						<button
+							type="button"
+							title={t('header.scanNetwork')}
+							aria-label={t('header.scanNetwork')}
+							onClick={() => setActiveTab('scanner')}
+							className={`${headerIconBtn} ${activeTab === 'scanner' ? 'border-(--accent)/40 bg-(--accent)/20 text-(--accent)' : ''}`}
+						>
+							<Radar className="h-3.5 w-3.5" />
+						</button>
+						<button
+							type="button"
+							title={t('header.addDevice')}
+							aria-label={t('header.addDevice')}
+							onClick={() => {
+								setActiveTab('devices');
+								if (sites.length === 0) setShowAddSite(true);
+								else setShowAddDevice(true);
+							}}
+							className={headerIconBtn}
+						>
+							<Plus className="h-3.5 w-3.5" />
+						</button>
+						<HeaderSearch
+							open={searchOpen}
+							onOpenChange={setSearchOpen}
+							query={searchQuery}
+							onQueryChange={(val) => {
+								setSearchQuery(val);
+								if (val && activeTab !== 'devices') setActiveTab('devices');
+							}}
+							sites={sites}
+							devices={devices}
+							activeSiteId={selectedSiteId}
+							onSelectSite={(id) => {
+								setSelectedSiteId(id);
+								setActiveTab('devices');
+							}}
+							onAddSite={() => setShowAddSite(true)}
+							onQuickWake={(d) => void handleWake(d)}
+							t={t}
+						/>
+						<button type="button" title={t('header.refreshCloud')} aria-label={t('common.refresh')} onClick={() => void refreshData()} className={headerIconBtn}>
+							<RefreshCw className={`h-3.5 w-3.5 ${loadingData ? 'animate-spin text-(--accent)' : ''}`} />
+						</button>
 					</div>
 				</header>
 			</div>
 
-			<ToastBanner toast={toast} />
+			<div className="flex min-h-0 flex-1 overflow-hidden bg-(--background)">
+				{/* Seamless Xernerx Suite Sidebar (identical to Desktop) */}
+				<aside className={`flex shrink-0 flex-col justify-between bg-(--background) pb-3 pt-1 transition-all duration-300 ${sidebarCollapsed ? 'w-16 px-2' : 'w-60 px-3'}`}>
+					<nav className="flex flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden pt-2">
+						<div className={`mt-1 mb-1 min-w-0 transition-all duration-300 ${sidebarCollapsed ? 'flex justify-center' : 'px-3'}`}>
+							{sidebarCollapsed ? (
+								<div className="h-px w-7 bg-gradient-to-r from-transparent via-(--border)/35 to-transparent" />
+							) : (
+								<span className="block truncate text-[10px] font-bold tracking-[0.12em] uppercase text-(--text-muted)">{t('nav.section.navigation')}</span>
+							)}
+						</div>
 
-			{/* Xernerx Suite Inset Rounded Body Viewport */}
-			<div
-				className="relative min-h-0 flex-1 overflow-y-auto overscroll-y-contain rounded-t-2xl shadow-inner"
-				style={{
-					background:
-						'radial-gradient(circle at 50% 15%, color-mix(in srgb, var(--accent) 30%, var(--foreground)) 0%, var(--foreground) 75%), linear-gradient(135deg, color-mix(in srgb, var(--accent) 20%, var(--foreground)) 0%, var(--foreground) 50%, color-mix(in srgb, var(--accent) 20%, var(--foreground)) 100%)',
-				}}
-			>
-				<main className="mx-auto w-full max-w-(--page-width) py-6" style={{ paddingInline: 'var(--ui-gap)' }}>
-					{/* Site Bar + Actions */}
-					<div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-						<div className="flex flex-wrap items-center gap-2">
+						{navItems.map((item) => {
+							const Icon = item.icon;
+							const active = activeTab === item.id;
+							return (
+								<button
+									key={item.id}
+									type="button"
+									title={item.label}
+									onClick={() => setActiveTab(item.id)}
+									className={`group relative flex w-full min-w-0 cursor-pointer items-center rounded-xl text-left text-[13.5px] transition-all duration-200 ${
+										active ? 'bg-(--active-accent)/50 font-semibold text-(--text) shadow-xs' : 'font-medium text-(--text-muted) hover:bg-(--foreground)/35 hover:text-(--text)'
+									} ${sidebarCollapsed ? 'justify-center px-0 py-2.5' : 'justify-start gap-3 px-3.5 py-2.5'}`}
+								>
+									{active && !sidebarCollapsed && <div className="absolute left-0 h-5 w-1 rounded-r-full bg-(--accent-readable,var(--accent))" />}
+									<Icon className={`h-4 w-4 shrink-0 transition-transform group-hover:scale-110 ${active ? 'text-(--accent)' : ''}`} />
+									{!sidebarCollapsed && <span className="min-w-0 flex-1 truncate">{item.label}</span>}
+								</button>
+							);
+						})}
+					</nav>
+
+					{/* Bottom Account & Relay Status Card (identical to Desktop) */}
+					<div className="mt-3 shrink-0 border-t border-(--border)/10 pt-3">
+						{sidebarCollapsed ? (
 							<button
 								type="button"
-								onClick={() => setSelectedSiteId('all')}
-								className={`cursor-pointer rounded-full px-4 py-1.5 text-xs font-semibold transition ${
-									selectedSiteId === 'all'
-										? 'bg-(--accent) text-(--accent-contrast) shadow-sm'
-										: 'border border-(--border)/12 bg-(--foreground)/35 text-(--text-muted) backdrop-blur-md hover:text-(--text)'
-								}`}
+								title={`${user.displayName || user.username} — ${t('common.logout')}`}
+								onClick={handleLogout}
+								className="mx-auto flex h-10 w-10 cursor-pointer items-center justify-center rounded-2xl border border-(--accent)/40 bg-(--accent)/18 text-(--accent) transition hover:border-[var(--accent-red)]/40 hover:text-[var(--accent-red)]"
 							>
-								{t('common.all')} {t('common.sites')} ({devices.length})
+								<LogOut className="h-4 w-4" />
 							</button>
-
-							{sites.map((site) => {
-								const count = devices.filter((d) => d.siteId === site.id).length;
-								const active = selectedSiteId === site.id;
-								return (
-									<button
-										key={site.id}
-										type="button"
-										onClick={() => setSelectedSiteId(site.id)}
-										className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition ${
-											active
-												? 'bg-(--accent) text-(--accent-contrast) shadow-sm'
-												: 'border border-(--border)/12 bg-(--foreground)/35 text-(--text-muted) backdrop-blur-md hover:text-(--text)'
-										}`}
-									>
-										<Network className="h-3.5 w-3.5" />
-										<span>{site.name}</span>
-										<span className="opacity-75">({count})</span>
-									</button>
-								);
-							})}
-
-							<button
-								type="button"
-								onClick={() => setShowAddSite(true)}
-								className="flex cursor-pointer items-center gap-1 rounded-full border border-dashed border-(--border)/25 px-3.5 py-1.5 text-xs font-semibold text-(--text-muted) transition hover:border-(--accent)/50 hover:text-(--accent)"
-							>
-								<Plus className="h-3.5 w-3.5" />
-								<span>{t('modal.addSiteTitle')}</span>
-							</button>
-						</div>
-
-						<div className="flex items-center gap-2">
-							<Button
-								variant="secondary"
-								size="sm"
-								disabled={sites.length === 0}
-								onClick={() => {
-									if (selectedSiteId !== 'all') setScanSiteId(selectedSiteId);
-									setShowScanner(true);
+						) : (
+							<div
+								className="flex items-center justify-between gap-2 rounded-2xl border border-(--accent)/30 p-2.5 shadow-sm"
+								style={{
+									background: 'linear-gradient(90deg, color-mix(in srgb, var(--accent) 22%, var(--foreground)) 0%, color-mix(in srgb, var(--accent) 36%, var(--foreground)) 100%)',
 								}}
 							>
-								<Radar className="h-4 w-4 text-(--accent)" />
-								<span>{t('modal.remoteLanScan')}</span>
-							</Button>
-
-							<Button
-								variant="primary"
-								size="sm"
-								disabled={sites.length === 0}
-								onClick={() => {
-									if (selectedSiteId !== 'all') setNewDevSiteId(selectedSiteId);
-									setShowAddDevice(true);
-								}}
-							>
-								<Plus className="h-4 w-4" />
-								<span>{t('common.device')}</span>
-							</Button>
-						</div>
-					</div>
-
-					{/* Search + Filter Glass Panel */}
-					<div className="mb-6 flex flex-wrap items-center gap-3 rounded-3xl border border-(--border)/10 bg-(--foreground)/30 p-3.5 backdrop-blur-md">
-						<Input
-							variant="search"
-							shortcut
-							value={searchQuery}
-							onChange={(e) => setSearchQuery(e.target.value)}
-							placeholder={t('modal.searchCloudPlaceholder')}
-							className="min-w-[220px] flex-1"
-						/>
-
-						<div className="flex flex-wrap items-center gap-1.5 text-xs">
-							{['all', 'workstation', 'server', 'desktop', 'laptop', 'nas', 'generic'].map((typeKey) => (
-								<button
-									key={typeKey}
-									type="button"
-									onClick={() => setTypeFilter(typeKey)}
-									className={`cursor-pointer rounded-full px-3 py-1 font-semibold capitalize transition ${
-										typeFilter === typeKey ? 'border border-(--accent)/35 bg-(--accent)/15 text-(--accent)' : 'text-(--text-muted) hover:text-(--text)'
-									}`}
-								>
-									{typeKey === 'all' ? t('type.all') : typeKey}
-								</button>
-							))}
-						</div>
-
-						<div className="hidden h-5 w-px bg-(--border)/15 lg:block" />
-
-						<div className="flex flex-wrap items-center gap-1.5 text-xs">
-							{['all', 'windows', 'linux', 'macos'].map((o) => (
-								<button
-									key={o}
-									type="button"
-									onClick={() => setOsFilter(o)}
-									className={`cursor-pointer rounded-full px-3 py-1 font-semibold transition ${
-										osFilter === o ? 'border border-(--accent)/35 bg-(--accent)/15 text-(--accent)' : 'text-(--text-muted) hover:text-(--text)'
-									}`}
-								>
-									{o === 'all' ? t('os.all') : OS_LABELS[o as DeviceOs]}
-								</button>
-							))}
-						</div>
-					</div>
-
-					{/* Devices Grid */}
-					{sites.length === 0 ? (
-						<div className="flex flex-col items-center justify-center px-6 py-20 text-center">
-							<Network className="mb-3 h-10 w-10 text-(--accent)" />
-							<h2 className="text-lg font-bold text-(--text)">{t('modal.firstSiteTitle')}</h2>
-							<p className="mx-auto mt-1 max-w-md text-sm text-(--text-muted)">{t('modal.firstSiteBody')}</p>
-							<Button className="mt-5" onClick={() => setShowAddSite(true)}>
-								<Plus className="h-4 w-4" />
-								<span>{t('modal.firstSiteBtn')}</span>
-							</Button>
-						</div>
-					) : filteredDevices.length === 0 ? (
-						<div className="py-20 text-center text-sm text-(--text-muted)">{t('devices.noFilterMatches')}</div>
-					) : (
-						<div className="grid md:grid-cols-2 lg:grid-cols-3" style={{ gap: 'var(--ui-gap)' }}>
-							{filteredDevices.map((device) => {
-								const site = siteById.get(device.siteId);
-								const isManaged = device.kind === 'managed';
-								return (
-									<div
-										key={device.id}
-										className={`flex flex-col justify-between rounded-3xl border bg-(--foreground)/30 backdrop-blur-md transition ${
-											device.online
-												? 'border-(--accent)/30 shadow-[0_0_20px_color-mix(in_srgb,var(--accent)_14%,transparent)]'
-												: 'border-(--border)/10 hover:border-(--accent)/25'
-										}`}
-										style={{ padding: 'var(--ui-gap)' }}
-									>
-										<div>
-											<div className="flex items-start justify-between gap-2">
-												<div className="flex items-center gap-3">
-													<div
-														className={`flex h-11 w-11 items-center justify-center rounded-2xl border ${
-															device.online
-																? 'border-[var(--accent-green)]/35 bg-[var(--accent-green)]/12 text-[var(--accent-green)]'
-																: 'border-(--border)/12 bg-(--background)/60 text-(--text-muted)'
-														}`}
-													>
-														<DeviceTypeIcon type={device.deviceType} className="h-5 w-5" />
-													</div>
-													<div>
-														<div className="flex items-center gap-2">
-															<h3 className="font-bold text-(--text)">{device.name}</h3>
-															<span className={`h-2 w-2 rounded-full ${device.online ? 'bg-[var(--accent-green)]' : 'bg-(--text-muted)/40'}`} />
-														</div>
-														<p className="text-xs text-(--text-muted)">
-															{site?.name || 'Site'} • {device.lanIp || 'Geen LAN IP'}
-														</p>
-													</div>
-												</div>
-
-												<button
-													type="button"
-													onClick={() => requestDeleteDevice(device)}
-													className="rounded-full p-2 text-(--text-muted) transition hover:bg-[var(--accent-red)]/12 hover:text-[var(--accent-red)]"
-													title="Verwijderen"
-												>
-													<Trash2 className="h-4 w-4" />
-												</button>
-											</div>
-
-											<div className="mt-3.5 flex flex-wrap gap-1.5">
-												<Badge variant={isManaged ? 'accent' : 'muted'}>{isManaged ? 'App Device' : 'Generic'}</Badge>
-												<Badge variant={device.deviceType === 'server' ? 'orange' : 'muted'}>{DEVICE_TYPE_LABELS[device.deviceType]}</Badge>
-												<Badge variant="muted">{device.osVersion || OS_LABELS[device.os]}</Badge>
-												{device.capabilities.wolBridge && (
-													<Badge variant="green">
-														<Shield className="h-3 w-3" /> WOL-Bridge
-													</Badge>
-												)}
-											</div>
-
-											<div className="mt-4 space-y-1.5 rounded-2xl border border-(--border)/10 bg-(--background)/50 p-3.5 text-xs text-(--text-muted)">
-												<div className="flex justify-between">
-													<span>MAC</span>
-													<span className="font-mono text-(--text)">{device.macAddress}</span>
-												</div>
-												{device.tailscaleIp && (
-													<div className="flex justify-between">
-														<span>Tailscale</span>
-														<span className="font-mono text-(--accent)">{device.tailscaleIp}</span>
-													</div>
-												)}
-												{device.telemetry && (
-													<div className="mt-2 grid grid-cols-3 gap-2 border-t border-(--border)/10 pt-2 text-center">
-														<div>
-															<div className="flex items-center justify-center gap-1 text-[10px]">
-																<Cpu className="h-3 w-3" /> CPU
-															</div>
-															<div className="font-bold text-(--text)">{device.telemetry.cpuPercent}%</div>
-														</div>
-														<div>
-															<div className="text-[10px]">RAM</div>
-															<div className="font-bold text-(--text)">{device.telemetry.ramPercent}%</div>
-														</div>
-														<div>
-															<div className="text-[10px]">Uptime</div>
-															<div className="font-bold text-(--text)">{formatUptime(device.telemetry.uptimeSeconds)}</div>
-														</div>
-													</div>
-												)}
-											</div>
-										</div>
-
-										<div className="mt-4 space-y-2">
-											<Button className="w-full" onClick={() => handleWake(device)}>
-												<Zap className="h-4 w-4" />
-												<span>Wake-on-LAN</span>
-											</Button>
-
-											{isManaged ? (
-												<div className="grid grid-cols-3 gap-1.5">
-													<Button variant="secondary" size="sm" disabled={!device.online || !device.powerPolicy.allowSleep} onClick={() => requestPower(device, 'sleep')}>
-														{device.powerPolicy.allowSleep ? <Moon className="h-3.5 w-3.5" /> : <Lock className="h-3 w-3 text-[var(--accent-orange)]" />}
-														<span>Sleep</span>
-													</Button>
-
-													<Button variant="secondary" size="sm" disabled={!device.online || !device.powerPolicy.allowRestart} onClick={() => requestPower(device, 'restart')}>
-														{device.powerPolicy.allowRestart ? <RotateCcw className="h-3.5 w-3.5" /> : <Lock className="h-3 w-3 text-[var(--accent-orange)]" />}
-														<span>Restart</span>
-													</Button>
-
-													<Button variant="danger" size="sm" disabled={!device.online || !device.powerPolicy.allowShutdown} onClick={() => requestPower(device, 'shutdown')}>
-														{device.powerPolicy.allowShutdown ? <Power className="h-3.5 w-3.5" /> : <Lock className="h-3 w-3" />}
-														<span>Off</span>
-													</Button>
-												</div>
-											) : (
-												<div className="flex items-center justify-center gap-1.5 rounded-2xl border border-(--border)/10 bg-(--background)/40 py-2 text-[11px] text-(--text-muted)">
-													<Terminal className="h-3.5 w-3.5" />
-													<span>Generic Device — alleen WOL &amp; Ping</span>
-												</div>
-											)}
-										</div>
+								<div className="flex min-w-0 items-center gap-2.5">
+									<div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-(--background)/70 text-(--accent)">
+										<Cloud className="h-4 w-4" />
+										<span
+											className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-(--background) ${
+												relayConnected ? 'bg-[var(--accent-green)]' : 'bg-[var(--accent-orange)]'
+											}`}
+										/>
 									</div>
-								);
-							})}
+									<div className="min-w-0">
+										<div className="truncate text-xs font-bold text-(--text)">{user.displayName || user.username}</div>
+										<div className="truncate text-[10px] text-(--text-muted)">{relayConnected ? t('modal.relayLive') : t('modal.relayOffline')}</div>
+									</div>
+								</div>
+								<button
+									type="button"
+									title={t('common.logout')}
+									onClick={handleLogout}
+									className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-(--background)/50 text-(--text-muted) transition hover:text-[var(--accent-red)]"
+								>
+									<LogOut className="h-3.5 w-3.5" />
+								</button>
+							</div>
+						)}
+					</div>
+				</aside>
+
+				{/* Xernerx Suite Inset Rounded Body Viewport */}
+				<div id="main-scroll-container" className="relative h-full min-h-0 flex-1 overflow-y-auto overscroll-y-contain rounded-tl-2xl shadow-inner" style={suiteBodyStyle}>
+					<main className="relative z-10" style={{ padding: 'var(--ui-gap)' }}>
+						<div className="mx-auto w-full max-w-(--page-width)">
+							{/* TAB 1: MY DEVICES */}
+							{activeTab === 'devices' && (
+								<div className="space-y-5">
+									{sites.length === 0 ? (
+										<div className="flex min-h-[75vh] flex-col items-center justify-center px-6 text-center">
+											<Network className="mb-3 h-10 w-10 text-(--accent)" />
+											<h2 className="text-base font-bold text-(--text)">{t('modal.firstSiteTitle')}</h2>
+											<p className="mx-auto mt-1 max-w-md text-xs text-(--text-muted)">{t('modal.firstSiteBody')}</p>
+											<Button className="mt-5" onClick={() => setShowAddSite(true)}>
+												<Plus className="h-4 w-4" />
+												<span>{t('modal.firstSiteBtn')}</span>
+											</Button>
+										</div>
+									) : visibleDevices.length === 0 ? (
+										<div className="flex min-h-[75vh] flex-col items-center justify-center px-6 text-center">
+											<Monitor className="mb-3 h-10 w-10 text-(--accent)" />
+											<h2 className="text-base font-bold text-(--text)">{devices.length === 0 ? t('devices.emptyTitle') : t('devices.noFilterMatches')}</h2>
+											<p className="mx-auto mt-1 max-w-md text-xs text-(--text-muted)">{t('devices.emptyBody')}</p>
+											<div className="mt-5 flex flex-wrap justify-center gap-2.5">
+												<Button onClick={() => setActiveTab('scanner')}>{t('modal.remoteLanScan')}</Button>
+												<Button variant="secondary" onClick={() => setShowAddDevice(true)}>
+													{t('devices.addManualBtn')}
+												</Button>
+											</div>
+										</div>
+									) : (
+										<div className="grid lg:grid-cols-2 xl:grid-cols-3" style={{ gap: 'var(--ui-gap)' }}>
+											{visibleDevices.map((device) => {
+												const isManaged = device.kind === 'managed';
+												return (
+													<div
+														key={device.id}
+														className={`flex flex-col justify-between rounded-3xl border bg-(--foreground)/30 backdrop-blur-md transition ${
+															device.online
+																? 'border-(--accent)/35 shadow-[0_0_20px_color-mix(in_srgb,var(--accent)_16%,transparent)]'
+																: 'border-(--border)/10 hover:border-(--accent)/25'
+														}`}
+														style={{ padding: 'var(--ui-gap)' }}
+													>
+														<div>
+															<div className="flex items-start justify-between">
+																<div className="flex items-center gap-3">
+																	<div
+																		className={`flex h-11 w-11 items-center justify-center rounded-2xl border ${
+																			device.online
+																				? 'border-[var(--accent-green)]/35 bg-[var(--accent-green)]/12 text-[var(--accent-green)]'
+																				: 'border-(--border)/12 bg-(--background)/55 text-(--accent)'
+																		}`}
+																	>
+																		<DeviceTypeIcon type={device.deviceType} className="h-5 w-5" />
+																	</div>
+																	<div>
+																		<div className="flex items-center gap-2">
+																			<h3 className="font-bold text-(--text)">{device.name}</h3>
+																			<span className={`h-2 w-2 rounded-full ${device.online ? 'bg-[var(--accent-green)]' : 'bg-(--text-muted)/40'}`} />
+																		</div>
+																		<p className="text-[11px] text-(--text-muted)">
+																			{siteById.get(device.siteId)?.name || t('common.cloud')} • {device.lanIp || t('common.noIp')}
+																		</p>
+																	</div>
+																</div>
+																<button
+																	type="button"
+																	onClick={() => requestDeleteDevice(device)}
+																	className="cursor-pointer rounded-full p-1.5 text-(--text-muted) transition hover:bg-[var(--accent-red)]/12 hover:text-[var(--accent-red)]"
+																	title={t('common.delete')}
+																>
+																	<Trash2 className="h-4 w-4" />
+																</button>
+															</div>
+
+															<div className="mt-3 flex flex-wrap gap-1.5">
+																<Badge variant={isManaged ? 'accent' : 'muted'}>{isManaged ? t('devices.appDevice') : t('devices.generic')}</Badge>
+																<Badge variant={device.deviceType === 'server' ? 'orange' : 'muted'}>{deviceTypeLabels[device.deviceType]}</Badge>
+																<Badge variant="muted">{device.osVersion || osLabels[device.os]}</Badge>
+																{device.capabilities.wolBridge && (
+																	<Badge variant="green">
+																		<Shield className="h-3 w-3" /> {t('devices.bridge')}
+																	</Badge>
+																)}
+															</div>
+
+															<div className="mt-3.5 rounded-2xl border border-(--border)/10 bg-(--background)/50 p-3 text-xs text-(--text-muted)">
+																<div className="flex justify-between">
+																	<span>MAC</span>
+																	<span className="font-mono text-(--text)">{device.macAddress}</span>
+																</div>
+																{device.telemetry && (
+																	<div className="mt-2 grid grid-cols-3 gap-2 border-t border-(--border)/10 pt-2 text-center text-(--text)">
+																		<div>
+																			<div className="flex items-center justify-center gap-1 text-[10px] text-(--text-muted)">
+																				<Cpu className="h-3 w-3 text-(--accent)" /> CPU
+																			</div>
+																			<div className="font-bold">{device.telemetry.cpuPercent}%</div>
+																		</div>
+																		<div>
+																			<div className="text-[10px] text-(--text-muted)">RAM</div>
+																			<div className="font-bold">{device.telemetry.ramPercent}%</div>
+																		</div>
+																		<div>
+																			<div className="text-[10px] text-(--text-muted)">Uptime</div>
+																			<div className="font-bold">{formatUptime(device.telemetry.uptimeSeconds)}</div>
+																		</div>
+																	</div>
+																)}
+															</div>
+														</div>
+
+														<div className="mt-4 space-y-2">
+															<Button className="w-full" onClick={() => handleWake(device)}>
+																<Zap className="h-4 w-4" />
+																<span>{t('devices.wakeCloud')}</span>
+															</Button>
+
+															{isManaged ? (
+																<div className="grid grid-cols-3 gap-1.5">
+																	{(
+																		[
+																			['sleep', t('devices.sleep'), device.powerPolicy.allowSleep, Moon, 'secondary'],
+																			['restart', t('devices.restart'), device.powerPolicy.allowRestart, RotateCcw, 'secondary'],
+																			['shutdown', t('devices.shutdown'), device.powerPolicy.allowShutdown, Power, 'danger'],
+																		] as const
+																	).map(([action, label, allowed, Icon, btnVar]) => (
+																		<Button
+																			key={action}
+																			variant={btnVar}
+																			size="sm"
+																			disabled={!device.online || !allowed}
+																			onClick={() => requestPower(device, action)}
+																		>
+																			{allowed ? <Icon className="h-3 w-3" /> : <Lock className="h-3 w-3 text-[var(--accent-orange)]" />}
+																			<span>{label}</span>
+																		</Button>
+																	))}
+																</div>
+															) : (
+																<div className="flex items-center justify-center gap-1.5 rounded-2xl border border-(--border)/10 bg-(--background)/40 py-2 text-[11px] text-(--text-muted)">
+																	<Terminal className="h-3.5 w-3.5" />
+																	<span>{t('devices.genericHint')}</span>
+																</div>
+															)}
+														</div>
+													</div>
+												);
+											})}
+										</div>
+									)}
+								</div>
+							)}
+
+							{/* TAB 2: MY NETWORKS (MESH WEB + TABLE) */}
+							{activeTab === 'networks' && (
+								<div className="space-y-4">
+									{(() => {
+										const allBridges = devices.filter((d) => d.capabilities.wolBridge || d.kind === 'managed');
+										const onlineBridgesCount = allBridges.filter((d) => d.online).length;
+
+										return (
+											<>
+												<div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-(--border)/10 bg-(--foreground)/30 px-3 py-2.5 backdrop-blur-md">
+													<div className="flex flex-wrap items-center gap-2.5">
+														<div className="grid h-8 grid-cols-2 items-center rounded-xl border border-(--border)/15 bg-(--background)/65 p-0.5 text-xs font-semibold">
+															<button
+																type="button"
+																onClick={() => setNetworksView('mesh')}
+																className={`flex h-full cursor-pointer items-center justify-center rounded-lg px-3 transition ${
+																	networksView === 'mesh' ? 'bg-(--accent) text-(--accent-contrast)' : 'text-(--text-muted) hover:text-(--text)'
+																}`}
+															>
+																{t('networks.viewMesh')}
+															</button>
+															<button
+																type="button"
+																onClick={() => setNetworksView('list')}
+																className={`flex h-full cursor-pointer items-center justify-center rounded-lg px-3 transition ${
+																	networksView === 'list' ? 'bg-(--accent) text-(--accent-contrast)' : 'text-(--text-muted) hover:text-(--text)'
+																}`}
+															>
+																{t('networks.viewTable')}
+															</button>
+														</div>
+
+														<Badge variant={onlineBridgesCount > 0 ? 'green' : 'muted'}>
+															<Shield className="h-3 w-3" />
+															<span>{onlineBridgesCount === 1 ? t('networks.bridgeOnlineSingle') : t('networks.bridgeOnlinePlural', { count: onlineBridgesCount })}</span>
+														</Badge>
+													</div>
+
+													<Button size="sm" onClick={() => setShowAddSite(true)} className="rounded-xl px-3.5">
+														<Plus className="h-3.5 w-3.5" />
+														<span>{t('networks.newNetwork')}</span>
+													</Button>
+												</div>
+
+												{sites.length === 0 ? (
+													<div className="flex min-h-[55vh] flex-col items-center justify-center px-6 text-center">
+														<Network className="mb-3 h-10 w-10 text-(--accent)" />
+														<h2 className="text-base font-bold text-(--text)">{t('networks.emptyTitle')}</h2>
+														<p className="mt-1 max-w-md text-xs text-(--text-muted)">{t('networks.emptyBody')}</p>
+														<Button className="mt-5" onClick={() => setShowAddSite(true)}>
+															<Plus className="h-4 w-4" />
+															<span>{t('networks.createFirst')}</span>
+														</Button>
+													</div>
+												) : networksView === 'mesh' ? (
+													<NetworkMesh
+														sites={sites}
+														devices={devices}
+														isCloudConnected
+														relayLive={relayConnected}
+														cloudUsername={user.displayName || user.username}
+														onWakeDevice={(d) => void handleWake(d)}
+														onScanSite={(siteId) => {
+															setScanSiteId(siteId);
+															setActiveTab('scanner');
+														}}
+														onViewSiteDevices={(siteId) => {
+															setSelectedSiteId(siteId);
+															setActiveTab('devices');
+														}}
+														onAddSite={() => setShowAddSite(true)}
+														t={t}
+													/>
+												) : (
+													<div className="space-y-4">
+														{sites.map((site) => {
+															const siteDevices = devices.filter((d) => d.siteId === site.id);
+															const siteBridges = siteDevices.filter((d) => d.capabilities.wolBridge || d.kind === 'managed');
+															const onlineCount = siteBridges.filter((d) => d.online).length;
+
+															return (
+																<div key={site.id} className="space-y-4 rounded-3xl border border-(--border)/10 bg-(--foreground)/30 p-5 backdrop-blur-md">
+																	<div className="flex flex-wrap items-center justify-between gap-3">
+																		<div className="flex items-center gap-3">
+																			<div
+																				className={`flex h-10 w-10 items-center justify-center rounded-2xl border ${
+																					onlineCount > 0
+																						? 'border-[var(--accent-green)]/35 bg-[var(--accent-green)]/12 text-[var(--accent-green)]'
+																						: 'border-(--border)/12 bg-(--background)/55 text-(--accent)'
+																				}`}
+																			>
+																				<Network className="h-5 w-5" />
+																			</div>
+																			<div>
+																				<div className="flex flex-wrap items-center gap-2">
+																					<h3 className="text-sm font-bold text-(--text)">{site.name}</h3>
+																					{onlineCount > 0 ? (
+																						<Badge variant="green">{t('networks.remoteReady', { count: onlineCount })}</Badge>
+																					) : siteBridges.length > 0 ? (
+																						<Badge variant="orange">{t('networks.noBridgeOnline')}</Badge>
+																					) : (
+																						<Badge variant="muted">{t('networks.noBridgeSetup')}</Badge>
+																					)}
+																				</div>
+																				<p className="mt-0.5 text-xs text-(--text-muted)">
+																					{siteDevices.length}{' '}
+																					{siteDevices.length === 1 ? t('common.device').toLowerCase() : t('common.devices').toLowerCase()} •{' '}
+																					{siteBridges.length} {siteBridges.length === 1 ? 'bridge' : 'bridges'}
+																					{site.subnetCidr ? ` • ${site.subnetCidr}` : ''}
+																				</p>
+																			</div>
+																		</div>
+
+																		<div className="flex items-center gap-2">
+																			<Button
+																				variant="secondary"
+																				size="sm"
+																				onClick={() => {
+																					setScanSiteId(site.id);
+																					setActiveTab('scanner');
+																				}}
+																				className="rounded-xl"
+																			>
+																				<Radar className="h-3.5 w-3.5 text-(--accent)" />
+																				<span>{t('networks.scanAction')}</span>
+																			</Button>
+																			<Button
+																				variant="secondary"
+																				size="sm"
+																				onClick={() => {
+																					setSelectedSiteId(site.id);
+																					setActiveTab('devices');
+																				}}
+																				className="rounded-xl"
+																			>
+																				<Monitor className="h-3.5 w-3.5" />
+																				<span>{t('networks.devicesAction')}</span>
+																			</Button>
+																		</div>
+																	</div>
+
+																	{siteBridges.length > 0 && (
+																		<div className="overflow-x-auto rounded-2xl border border-(--border)/10 bg-(--background)/40">
+																			<table className="w-full border-collapse text-left text-xs">
+																				<thead>
+																					<tr className="border-b border-(--border)/10 text-[10px] font-bold tracking-wider uppercase text-(--text-muted)">
+																						<th className="px-4 py-2.5">{t('networks.colBridge')}</th>
+																						<th className="px-4 py-2.5">{t('networks.colStatus')}</th>
+																						<th className="px-4 py-2.5">{t('networks.colIpMac')}</th>
+																						<th className="px-4 py-2.5">{t('networks.colRoles')}</th>
+																						<th className="px-4 py-2.5 text-right">{t('networks.colSystem')}</th>
+																					</tr>
+																				</thead>
+																				<tbody className="divide-y divide-(--border)/10">
+																					{siteBridges.map((bridge) => (
+																						<tr key={bridge.id} className="transition-colors hover:bg-(--foreground)/25">
+																							<td className="px-4 py-3 font-semibold text-(--text)">{bridge.name}</td>
+																							<td className="whitespace-nowrap px-4 py-3">
+																								<Badge variant={bridge.online ? 'green' : 'muted'}>
+																									{bridge.online ? t('networks.statusOnline') : t('networks.statusOffline')}
+																								</Badge>
+																							</td>
+																							<td className="whitespace-nowrap px-4 py-3 font-mono">
+																								<div className="text-xs text-(--text)">{bridge.lanIp || '-'}</div>
+																								<div className="text-[11px] text-(--text-muted)">{bridge.macAddress}</div>
+																							</td>
+																							<td className="px-4 py-3">
+																								<div className="flex flex-wrap gap-1">
+																									{bridge.capabilities.wolBridge && (
+																										<Badge variant="green">
+																											<Shield className="h-3 w-3" /> WOL-Bridge
+																										</Badge>
+																									)}
+																									{bridge.capabilities.lanScanner && <Badge variant="muted">LAN Scanner</Badge>}
+																									{bridge.capabilities.remotePower && <Badge variant="muted">Remote Power</Badge>}
+																								</div>
+																							</td>
+																							<td className="whitespace-nowrap px-4 py-3 text-right font-mono text-[11px] text-(--text-muted)">
+																								{bridge.telemetry ? `CPU ${bridge.telemetry.cpuPercent}% • RAM ${bridge.telemetry.ramPercent}%` : '-'}
+																							</td>
+																						</tr>
+																					))}
+																				</tbody>
+																			</table>
+																		</div>
+																	)}
+																</div>
+															);
+														})}
+													</div>
+												)}
+											</>
+										);
+									})()}
+								</div>
+							)}
+
+							{/* TAB 3: NETWORK SCANNER (TABLE RENDER) */}
+							{activeTab === 'scanner' && (
+								<div className="space-y-4">
+									<div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-(--border)/10 bg-(--foreground)/30 p-2.5 backdrop-blur-md">
+										<div className="flex flex-wrap items-center gap-2.5">
+											<Selector
+												size="sm"
+												value={scanSiteId}
+												options={sites.map((s) => ({ value: s.id, label: t('scanner.sitePrefix', { name: s.name }) }))}
+												onChange={setScanSiteId}
+												className="min-w-[190px]"
+											/>
+										</div>
+
+										<Button size="sm" loading={scanning} disabled={sites.length === 0} onClick={handleRemoteScan} className="rounded-xl px-3.5">
+											<Radar className={`h-3.5 w-3.5 ${scanning ? 'animate-spin' : ''}`} />
+											<span>{scanning ? t('scanner.scanning') : t('scanner.startScan')}</span>
+										</Button>
+									</div>
+
+									{scanResults.length === 0 ? (
+										<div className="flex min-h-[55vh] flex-col items-center justify-center px-6 text-center">
+											<Radar className={`mb-3 h-10 w-10 text-(--accent) ${scanning ? 'animate-spin' : ''}`} />
+											<h2 className="text-base font-bold text-(--text)">{scanning ? t('scanner.emptyScanningTitle') : t('scanner.emptyTitle')}</h2>
+											<p className="mt-1 max-w-md text-xs text-(--text-muted)">{scanning ? t('scanner.emptyScanningBody') : t('scanner.emptyBody')}</p>
+										</div>
+									) : (
+										<div className="rounded-3xl border border-(--border)/10 bg-(--foreground)/30 backdrop-blur-md">
+											<table className="w-full border-collapse text-left text-xs">
+												<thead>
+													<tr className="border-b border-(--border)/10 text-[10px] font-bold tracking-wider uppercase text-(--text-muted)">
+														<th className="px-4 py-3">{t('scanner.colName')}</th>
+														<th className="px-4 py-3">{t('scanner.colIpMac')}</th>
+														<th className="px-4 py-3">{t('scanner.colKind')}</th>
+														<th className="px-4 py-3">{t('scanner.colType')}</th>
+														<th className="px-4 py-3">{t('scanner.colOs')}</th>
+														<th className="px-4 py-3 text-right">{t('scanner.colAction')}</th>
+													</tr>
+												</thead>
+												<tbody className="divide-y divide-(--border)/10">
+													{scanResults.map((item) => (
+														<tr key={item.macAddress} className="transition-colors hover:bg-(--background)/30">
+															<td className="px-4 py-3 font-semibold text-(--text)">{item.hostname || `Device ${item.ip}`}</td>
+															<td className="whitespace-nowrap px-4 py-3 font-mono">
+																<div className="text-xs font-semibold text-(--text)">{item.ip}</div>
+																<div className="text-[11px] text-(--text-muted)">{item.macAddress}</div>
+															</td>
+															<td className="whitespace-nowrap px-4 py-3">
+																<Badge variant={item.kind === 'managed' ? 'accent' : 'muted'}>
+																	{item.kind === 'managed' ? t('devices.withApp') : t('devices.generic')}
+																</Badge>
+															</td>
+															<td className="whitespace-nowrap px-4 py-3 text-(--text-muted)">{deviceTypeLabels[item.deviceTypeHint || 'other']}</td>
+															<td className="whitespace-nowrap px-4 py-3 text-(--text-muted)">{item.osVersionHint || osLabels[item.osHint || 'unknown']}</td>
+															<td className="whitespace-nowrap px-4 py-3 text-right">
+																{item.alreadySaved ? (
+																	<Badge variant="green">{t('common.saved')}</Badge>
+																) : (
+																	<Button size="sm" onClick={() => handleSaveScanned(item)}>
+																		{t('scanner.addBtn')}
+																	</Button>
+																)}
+															</td>
+														</tr>
+													))}
+												</tbody>
+											</table>
+										</div>
+									)}
+								</div>
+							)}
 						</div>
-					)}
-				</main>
+					</main>
+				</div>
 			</div>
 
+			<ToastBanner toast={toast} />
+
 			{/* Add Site Modal */}
-			<Modal open={showAddSite} onClose={() => setShowAddSite(false)} title="Nieuwe Site toevoegen" subtitle="Bijvoorbeeld Home LAN of Work LAN" maxWidth="max-w-md">
+			<Modal open={showAddSite} onClose={() => setShowAddSite(false)} title={t('modal.addSiteTitle')} subtitle={t('modal.addSiteSub')} maxWidth="max-w-md">
 				<form onSubmit={handleCreateSite} className="space-y-3.5">
 					<div>
-						<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">Sitenaam</label>
-						<Input required value={newSiteName} onChange={(e) => setNewSiteName(e.target.value)} placeholder="Home LAN" />
+						<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('modal.siteNameLabel')}</label>
+						<Input required value={newSiteName} onChange={(e) => setNewSiteName(e.target.value)} placeholder={t('modal.siteNamePlaceholder')} />
 					</div>
 					<div className="grid grid-cols-2 gap-3">
 						<div>
-							<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">Subnet CIDR</label>
+							<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('modal.subnetLabel')}</label>
 							<Input value={newSiteSubnet} onChange={(e) => setNewSiteSubnet(e.target.value)} placeholder="192.168.1.0/24" className="font-mono" />
 						</div>
 						<div>
-							<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">Broadcast IP</label>
+							<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('modal.broadcastLabel')}</label>
 							<Input value={newSiteBroadcast} onChange={(e) => setNewSiteBroadcast(e.target.value)} placeholder="192.168.1.255" className="font-mono" />
 						</div>
 					</div>
 					<div className="flex justify-end gap-2 pt-2">
 						<Button variant="secondary" onClick={() => setShowAddSite(false)}>
-							Annuleren
+							{t('common.cancel')}
 						</Button>
-						<Button type="submit">Opslaan</Button>
+						<Button type="submit">{t('common.save')}</Button>
 					</div>
 				</form>
 			</Modal>
 
-			{/* Add Generic Device Modal */}
-			<Modal open={showAddDevice} onClose={() => setShowAddDevice(false)} title="Generic Apparaat toevoegen" subtitle="Voor PC's, servers of NAS zonder Pulse app" maxWidth="max-w-md">
-				<form onSubmit={handleCreateGenericDevice} className="space-y-3.5">
+			{/* Add Device Modal */}
+			<Modal open={showAddDevice} onClose={() => setShowAddDevice(false)} title={t('modal.addDeviceTitle')} subtitle={t('modal.addDeviceSubCloud')} maxWidth="max-w-md">
+				<form onSubmit={handleCreateDevice} className="space-y-3.5">
 					<div>
-						<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">Site</label>
+						<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('common.site')}</label>
 						<Selector value={newDevSiteId} options={sites.map((s) => ({ value: s.id, label: s.name }))} onChange={setNewDevSiteId} />
 					</div>
 					<div>
-						<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">Naam</label>
-						<Input required value={newDevName} onChange={(e) => setNewDevName(e.target.value)} placeholder="Synology NAS" />
+						<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('modal.nameLabel')}</label>
+						<Input required value={newDevName} onChange={(e) => setNewDevName(e.target.value)} placeholder="POWERDUMMI" />
 					</div>
 					<div className="grid grid-cols-2 gap-3">
 						<div>
-							<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">MAC-adres</label>
+							<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('modal.macLabel')}</label>
 							<Input required value={newDevMac} onChange={(e) => setNewDevMac(e.target.value)} placeholder="C8:7F:54:CE:8B:4F" className="font-mono" />
 						</div>
 						<div>
-							<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">LAN IP</label>
-							<Input value={newDevIp} onChange={(e) => setNewDevIp(e.target.value)} placeholder="192.168.1.50" className="font-mono" />
+							<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('modal.lanIpLabel')}</label>
+							<Input value={newDevIp} onChange={(e) => setNewDevIp(e.target.value)} placeholder="192.168.1.58" className="font-mono" />
 						</div>
 					</div>
 					<div className="grid grid-cols-2 gap-3">
 						<div>
-							<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">Type</label>
-							<Selector value={newDevType} options={DEVICE_TYPE_OPTIONS} onChange={setNewDevType} />
+							<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('modal.typeLabel')}</label>
+							<Selector value={newDevType} options={deviceTypeOptions} onChange={setNewDevType} />
 						</div>
 						<div>
-							<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">Besturingssysteem</label>
-							<Selector value={newDevOs} options={OS_OPTIONS} onChange={setNewDevOs} />
+							<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('modal.osLabel')}</label>
+							<Selector value={newDevOs} options={osOptions} onChange={setNewDevOs} />
 						</div>
 					</div>
 					<div className="flex justify-end gap-2 pt-2">
 						<Button variant="secondary" onClick={() => setShowAddDevice(false)}>
-							Annuleren
+							{t('common.cancel')}
 						</Button>
-						<Button type="submit">Opslaan</Button>
+						<Button type="submit">{t('common.save')}</Button>
 					</div>
 				</form>
 			</Modal>
 
-			{/* Remote LAN Scanner Modal */}
-			<Modal
-				open={showScanner}
-				onClose={() => setShowScanner(false)}
-				title="Remote LAN Scanner"
-				subtitle="Laat een online WOL-Bridge op de gekozen site het lokale netwerk scannen"
-				maxWidth="max-w-2xl"
-			>
-				<div className="flex flex-wrap gap-2">
-					<Selector value={scanSiteId} options={sites.map((s) => ({ value: s.id, label: s.name }))} onChange={setScanSiteId} className="min-w-[200px] flex-1" />
-					<Button loading={scanning} onClick={handleRemoteScan}>
-						<Radar className={`h-4 w-4 ${scanning ? 'animate-spin' : ''}`} />
-						<span>{scanning ? 'Scannen...' : 'Start Scan'}</span>
-					</Button>
-				</div>
-
-				{scanError && <div className="mt-3 rounded-2xl border border-[var(--accent-red)]/35 bg-[var(--accent-red)]/12 px-4 py-2.5 text-xs text-[var(--accent-red)]">{scanError}</div>}
-
-				<div className="mt-4 max-h-80 space-y-2 overflow-y-auto">
-					{scanResults.length === 0 && !scanning ? (
-						<p className="py-8 text-center text-xs text-(--text-muted)">Klik op &quot;Start Scan&quot; om apparaten op dit netwerk te ontdekken.</p>
-					) : (
-						scanResults.map((item) => (
-							<div key={item.macAddress} className="flex items-center justify-between gap-3 rounded-2xl border border-(--border)/10 bg-(--background)/50 px-4 py-3">
-								<div>
-									<div className="flex items-center gap-2">
-										<span className="text-sm font-bold text-(--text)">{item.hostname || item.ip}</span>
-										<Badge variant={item.kind === 'managed' ? 'accent' : 'muted'}>{item.kind === 'managed' ? 'Met App' : 'Generic'}</Badge>
-										{item.osHint && item.osHint !== 'unknown' && <Badge variant="muted">{item.osVersionHint || OS_LABELS[item.osHint]}</Badge>}
-									</div>
-									<p className="mt-0.5 font-mono text-xs text-(--text-muted)">
-										{item.ip} • {item.macAddress}
-									</p>
-								</div>
-
-								{item.alreadySaved ? (
-									<Badge variant="green">Opgeslagen</Badge>
-								) : (
-									<Button size="sm" onClick={() => handleSaveDiscovered(item)}>
-										+ Opslaan
-									</Button>
-								)}
-							</div>
-						))
-					)}
-				</div>
-			</Modal>
-
-			{/* Glassmorphic Confirm Modal (replaces window.confirm!) */}
+			{/* Confirm Modal */}
 			<ConfirmModal
 				open={Boolean(confirmDialog)}
 				title={confirmDialog?.title || ''}
 				message={confirmDialog?.message || ''}
 				confirmLabel={confirmDialog?.confirmLabel}
+				cancelLabel={t('common.cancel')}
 				danger={confirmDialog?.danger}
 				onConfirm={() => {
 					void confirmDialog?.onConfirm();

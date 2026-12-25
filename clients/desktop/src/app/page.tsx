@@ -54,9 +54,7 @@ import {
 	type PulseLocalePreference,
 	type UserProfile,
 } from '@xernerx/pulse-shared';
-import { Badge, Button, ConfirmModal, Input, Modal, Selector, ToastBanner, Toggle, XernerxLogo } from '@xernerx/pulse-ui';
-import { HeaderSearch } from '@/components/HeaderSearch';
-import { NetworkMesh } from '@/components/NetworkMesh';
+import { Badge, Button, ConfirmModal, HeaderSearch, Input, Modal, NetworkMesh, Selector, ToastBanner, Toggle, XernerxLogo } from '@xernerx/pulse-ui';
 import { PermissionWizard, type WizardCompletionPayload } from '@/components/PermissionWizard';
 import type { AgentStatusSnapshot, DesktopPersistedState, SystemInfoSnapshot } from '@/types';
 

@@ -5,7 +5,7 @@
 import React, { useMemo, useState } from 'react';
 import { Cloud, CloudOff, Monitor, Network, Radar, Server, Shield, Wifi, Zap } from 'lucide-react';
 import type { Device, NetworkSite, PulseTranslator } from '@xernerx/pulse-shared';
-import { Badge, Button } from '@xernerx/pulse-ui';
+import { Badge, Button } from './primitives';
 
 interface MeshPoint {
 	x: number;
@@ -43,9 +43,9 @@ export interface NetworkMeshProps {
 	onWakeDevice: (device: Device) => void;
 	onScanSite: (siteId: string) => void;
 	onViewSiteDevices: (siteId: string) => void;
-	onSetupBridge: (siteId: string) => void;
+	onSetupBridge?: (siteId: string) => void;
 	onAddSite: () => void;
-	onOpenCloudSync: () => void;
+	onOpenCloudSync?: () => void;
 	t: PulseTranslator;
 }
 
@@ -170,7 +170,7 @@ export function NetworkMesh({
 					</Badge>
 				</div>
 
-				{!isCloudConnected && (
+				{!isCloudConnected && onOpenCloudSync && (
 					<div className="absolute right-4 top-4 z-10">
 						<Button size="sm" variant="secondary" onClick={onOpenCloudSync} className="rounded-xl">
 							<Cloud className="h-3.5 w-3.5 text-(--accent)" />
@@ -494,7 +494,7 @@ export function NetworkMesh({
 					</div>
 
 					<div className="flex flex-wrap items-center gap-2">
-						{activeSelectedSite.bridges.length === 0 && (
+						{activeSelectedSite.bridges.length === 0 && onSetupBridge && (
 							<Button size="sm" onClick={() => onSetupBridge(activeSelectedSite.site.id)} className="rounded-xl">
 								<Shield className="h-3.5 w-3.5" />
 								<span>{t('networks.setThisPcAsBridge')}</span>
@@ -516,7 +516,7 @@ export function NetworkMesh({
 						{isCloudConnected ? <Wifi className="h-3.5 w-3.5 text-[var(--accent-green)]" /> : <CloudOff className="h-3.5 w-3.5 text-(--accent)" />}
 						<span>{t('networks.meshHint')}</span>
 					</div>
-					{sites[0] && totalOnlineBridges === 0 && (
+					{sites[0] && totalOnlineBridges === 0 && onSetupBridge && (
 						<Button size="sm" variant="secondary" onClick={() => onSetupBridge(sites[0].id)} className="rounded-xl">
 							{t('networks.setThisPcAsBridgeLong')}
 						</Button>
