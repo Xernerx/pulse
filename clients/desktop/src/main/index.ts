@@ -322,7 +322,7 @@ function createTrayIcon(): Electron.NativeImage {
 	}
 	const svg =
 		'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">' +
-		'<rect width="32" height="32" rx="8" fill="#09090b"/>' +
+		'<circle cx="16" cy="16" r="15.5" fill="#09090b"/>' +
 		'<path d="M10 8 A10 10 0 1 0 22 8" fill="none" stroke="#8b7cf6" stroke-width="2.5" stroke-linecap="round"/>' +
 		'<line x1="16" y1="5" x2="16" y2="12" stroke="#8b7cf6" stroke-width="2.5" stroke-linecap="round"/>' +
 		'</svg>';
