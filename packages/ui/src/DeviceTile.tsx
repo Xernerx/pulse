@@ -7,6 +7,7 @@ import {
 	Activity,
 	Bell,
 	BellRing,
+	Camera,
 	Cloud,
 	Code2,
 	Cpu,
@@ -23,12 +24,18 @@ import {
 	Monitor,
 	Moon,
 	Power,
+	Printer,
 	RotateCw,
+	Router,
 	Server,
 	Shield,
 	SlidersHorizontal,
+	Smartphone,
+	Speaker,
+	Tablet,
 	Terminal,
 	Trash2,
+	Tv,
 	Wind,
 	X,
 	Zap,
@@ -76,6 +83,24 @@ function getFallbackBackdrop(device: Device): string {
 	if (device.deviceType === 'nas') {
 		return 'radial-gradient(circle at 20% 25%, rgba(16, 185, 129, 0.32), transparent 60%), radial-gradient(circle at 85% 80%, rgba(56, 189, 248, 0.22), transparent 55%), linear-gradient(135deg, #0d1917 0%, #101520 100%)';
 	}
+	if (device.deviceType === 'router') {
+		return 'radial-gradient(circle at 20% 20%, rgba(14, 165, 233, 0.38), transparent 58%), radial-gradient(circle at 85% 80%, rgba(16, 185, 129, 0.26), transparent 58%), linear-gradient(135deg, #091622 0%, #0b191d 100%)';
+	}
+	if (device.deviceType === 'tv') {
+		return 'radial-gradient(circle at 22% 20%, rgba(236, 72, 153, 0.34), transparent 58%), radial-gradient(circle at 82% 80%, rgba(139, 124, 246, 0.32), transparent 58%), linear-gradient(135deg, #190e1d 0%, #121024 100%)';
+	}
+	if (device.deviceType === 'iot') {
+		return 'radial-gradient(circle at 20% 20%, rgba(245, 158, 11, 0.32), transparent 58%), radial-gradient(circle at 85% 80%, rgba(16, 185, 129, 0.26), transparent 58%), linear-gradient(135deg, #19150d 0%, #0f1916 100%)';
+	}
+	if (device.deviceType === 'phone' || device.deviceType === 'tablet') {
+		return 'radial-gradient(circle at 20% 20%, rgba(56, 189, 248, 0.34), transparent 58%), radial-gradient(circle at 85% 80%, rgba(168, 85, 247, 0.28), transparent 58%), linear-gradient(135deg, #0d1522 0%, #161124 100%)';
+	}
+	if (device.deviceType === 'camera') {
+		return 'radial-gradient(circle at 20% 20%, rgba(239, 68, 68, 0.32), transparent 58%), radial-gradient(circle at 85% 80%, rgba(99, 102, 241, 0.24), transparent 58%), linear-gradient(135deg, #1c1012 0%, #111320 100%)';
+	}
+	if (device.deviceType === 'printer' || device.deviceType === 'audio') {
+		return 'radial-gradient(circle at 20% 20%, rgba(20, 184, 166, 0.32), transparent 58%), radial-gradient(circle at 85% 80%, rgba(139, 124, 246, 0.24), transparent 58%), linear-gradient(135deg, #0d1a19 0%, #131122 100%)';
+	}
 	if (device.os === 'windows') {
 		return 'radial-gradient(circle at 18% 20%, rgba(139, 124, 246, 0.42), transparent 58%), radial-gradient(circle at 85% 75%, rgba(59, 130, 246, 0.32), transparent 58%), linear-gradient(135deg, #121024 0%, #0f172a 100%)';
 	}
@@ -85,11 +110,19 @@ function getFallbackBackdrop(device: Device): string {
 	return 'radial-gradient(circle at 22% 20%, rgba(139, 124, 246, 0.3), transparent 60%), radial-gradient(circle at 85% 80%, rgba(148, 163, 184, 0.16), transparent 55%), linear-gradient(135deg, #13131b 0%, #0d0e14 100%)';
 }
 
-function DeviceTypeIcon({ type, className = 'h-4 w-4' }: { type: Device['deviceType']; className?: string }) {
+export function DeviceTypeIcon({ type, className = 'h-4 w-4' }: { type: Device['deviceType']; className?: string }) {
 	if (type === 'server') return <Server className={className} />;
 	if (type === 'laptop') return <Laptop className={className} />;
 	if (type === 'nas') return <HardDrive className={className} />;
 	if (type === 'console') return <Gamepad2 className={className} />;
+	if (type === 'router') return <Router className={className} />;
+	if (type === 'phone') return <Smartphone className={className} />;
+	if (type === 'tablet') return <Tablet className={className} />;
+	if (type === 'tv') return <Tv className={className} />;
+	if (type === 'iot') return <Cpu className={className} />;
+	if (type === 'printer') return <Printer className={className} />;
+	if (type === 'camera') return <Camera className={className} />;
+	if (type === 'audio') return <Speaker className={className} />;
 	return <Monitor className={className} />;
 }
 
@@ -207,6 +240,16 @@ export function DeviceTile({
 				title: rdpTitle,
 				icon: rdpTarget.mode === 'cloudflare' ? <Cloud className="h-3.5 w-3.5 text-(--accent)" /> : <Monitor className="h-3.5 w-3.5" />,
 				onClick: () => onRdp(rdpTarget.host, rdpTarget),
+			});
+		}
+		if (host && onOpenUrl && ['router', 'nas', 'printer', 'iot', 'camera'].includes(device.deviceType)) {
+			const webUrl = `http://${host}`;
+			enabledShortcuts.push({
+				key: 'web',
+				label: 'Web',
+				title: `${t('scanner.openInBrowser')} (${webUrl})`,
+				icon: <ExternalLink className="h-3.5 w-3.5" />,
+				onClick: () => onOpenUrl(webUrl),
 			});
 		}
 	}

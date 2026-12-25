@@ -43,7 +43,7 @@ const DeviceSchema = new Schema<IDevice>(
 		kind: { type: String, enum: ['managed', 'generic'], default: 'generic', required: true },
 		deviceType: {
 			type: String,
-			enum: ['workstation', 'server', 'desktop', 'laptop', 'nas', 'console', 'other'],
+			enum: ['workstation', 'server', 'desktop', 'laptop', 'nas', 'console', 'router', 'phone', 'tablet', 'tv', 'iot', 'printer', 'camera', 'audio', 'other'],
 			default: 'other',
 			required: true,
 		},

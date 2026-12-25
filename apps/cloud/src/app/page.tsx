@@ -8,7 +8,9 @@ import {
 	Cloud,
 	Cpu,
 	Download,
+	ExternalLink,
 	Gamepad2,
+	Globe,
 	HardDrive,
 	Laptop,
 	Lock,
@@ -44,7 +46,7 @@ import {
 	type PulseLocale,
 	type UserProfile,
 } from '@xernerx/pulse-shared';
-import { Badge, Button, ConfirmModal, DeviceTile, DownloadAppsModal, HeaderSearch, Input, Modal, NetworkMesh, Selector, ToastBanner, XernerxLogo } from '@xernerx/pulse-ui';
+import { Badge, Button, ConfirmModal, DeviceTile, DeviceTypeIcon, DownloadAppsModal, HeaderSearch, Input, Modal, NetworkMesh, Selector, ToastBanner, XernerxLogo } from '@xernerx/pulse-ui';
 
 const STORAGE_TOKEN_KEY = 'xernerx_pulse_token';
 
@@ -58,21 +60,6 @@ function formatUptime(seconds?: number): string {
 	if (days > 0) return `${days}d ${hours}h`;
 	if (hours > 0) return `${hours}h ${mins}m`;
 	return `${mins}m`;
-}
-
-function DeviceTypeIcon({ type, className }: { type: DeviceType; className?: string }) {
-	switch (type) {
-		case 'server':
-			return <Server className={className} />;
-		case 'laptop':
-			return <Laptop className={className} />;
-		case 'nas':
-			return <HardDrive className={className} />;
-		case 'console':
-			return <Gamepad2 className={className} />;
-		default:
-			return <Monitor className={className} />;
-	}
 }
 
 export default function PulseCloudDashboard() {
@@ -91,6 +78,14 @@ export default function PulseCloudDashboard() {
 			{ value: 'laptop', label: t('type.laptop') },
 			{ value: 'nas', label: t('type.nas') },
 			{ value: 'console', label: t('type.console') },
+			{ value: 'router', label: t('type.router') },
+			{ value: 'phone', label: t('type.phone') },
+			{ value: 'tablet', label: t('type.tablet') },
+			{ value: 'tv', label: t('type.tv') },
+			{ value: 'iot', label: t('type.iot') },
+			{ value: 'printer', label: t('type.printer') },
+			{ value: 'camera', label: t('type.camera') },
+			{ value: 'audio', label: t('type.audio') },
 			{ value: 'other', label: t('type.other') },
 		],
 		[t]
@@ -1460,44 +1455,96 @@ export default function PulseCloudDashboard() {
 											<p className="mt-1 max-w-md text-xs text-(--text-muted)">{scanning ? t('scanner.emptyScanningBody') : t('scanner.emptyBody')}</p>
 										</div>
 									) : (
-										<div className="rounded-3xl border border-(--border)/10 bg-(--foreground)/30 backdrop-blur-md">
+										<div className="overflow-x-auto rounded-3xl border border-(--border)/10 bg-(--foreground)/30 backdrop-blur-md">
 											<table className="w-full border-collapse text-left text-xs">
 												<thead>
 													<tr className="border-b border-(--border)/10 text-[10px] font-bold tracking-wider uppercase text-(--text-muted)">
 														<th className="px-4 py-3">{t('scanner.colName')}</th>
 														<th className="px-4 py-3">{t('scanner.colIpMac')}</th>
-														<th className="px-4 py-3">{t('scanner.colKind')}</th>
 														<th className="px-4 py-3">{t('scanner.colType')}</th>
 														<th className="px-4 py-3">{t('scanner.colOs')}</th>
+														<th className="px-4 py-3">{t('scanner.colServices')}</th>
 														<th className="px-4 py-3 text-right">{t('scanner.colAction')}</th>
 													</tr>
 												</thead>
 												<tbody className="divide-y divide-(--border)/10">
-													{scanResults.map((item) => (
-														<tr key={item.macAddress} className="transition-colors hover:bg-(--background)/30">
-															<td className="px-4 py-3 font-semibold text-(--text)">{item.hostname || `Device ${item.ip}`}</td>
-															<td className="whitespace-nowrap px-4 py-3 font-mono">
-																<div className="text-xs font-semibold text-(--text)">{item.ip}</div>
-																<div className="text-[11px] text-(--text-muted)">{item.macAddress}</div>
-															</td>
-															<td className="whitespace-nowrap px-4 py-3">
-																<Badge variant={item.kind === 'managed' ? 'accent' : 'muted'}>
-																	{item.kind === 'managed' ? t('devices.withApp') : t('devices.generic')}
-																</Badge>
-															</td>
-															<td className="whitespace-nowrap px-4 py-3 text-(--text-muted)">{deviceTypeLabels[item.deviceTypeHint || 'other']}</td>
-															<td className="whitespace-nowrap px-4 py-3 text-(--text-muted)">{item.osVersionHint || osLabels[item.osHint || 'unknown']}</td>
-															<td className="whitespace-nowrap px-4 py-3 text-right">
-																{item.alreadySaved ? (
-																	<Badge variant="green">{t('common.saved')}</Badge>
-																) : (
-																	<Button size="sm" onClick={() => handleSaveScanned(item)}>
-																		{t('scanner.addBtn')}
-																	</Button>
-																)}
-															</td>
-														</tr>
-													))}
+													{scanResults.map((item) => {
+														const webServices = (item.services || []).filter((s) => Boolean(s.url));
+														const otherServices = (item.services || []).filter((s) => !s.url);
+														const primaryTitle = webServices.find((s) => s.title)?.title;
+														const displayName = item.hostname || `Device ${item.ip}`;
+
+														return (
+															<tr key={item.macAddress} className="group transition-colors hover:bg-(--background)/30">
+																<td className="px-4 py-3">
+																	<div className="flex items-center gap-2.5">
+																		<div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-(--border)/15 bg-(--background)/60 text-(--accent)">
+																			<DeviceTypeIcon type={item.deviceTypeHint || 'other'} className="h-4 w-4" />
+																		</div>
+																		<div className="min-w-0">
+																			<div className="flex items-center gap-1.5">
+																				<span className="truncate font-semibold text-(--text)">{displayName}</span>
+																				{item.kind === 'managed' && <Badge variant="accent">{t('devices.withApp')}</Badge>}
+																			</div>
+																			{primaryTitle && primaryTitle.toLowerCase() !== displayName.toLowerCase() && (
+																				<div className="truncate text-[11px] text-(--text-muted)">{primaryTitle}</div>
+																			)}
+																		</div>
+																	</div>
+																</td>
+																<td className="whitespace-nowrap px-4 py-3 font-mono">
+																	<div className="flex items-center gap-1.5">
+																		<span className="text-xs font-semibold text-(--text)">{item.ip}</span>
+																		<button
+																			type="button"
+																			title={`${t('scanner.openInBrowser')} (http://${item.ip})`}
+																			onClick={() => window.open(`http://${item.ip}`, '_blank', 'noopener,noreferrer')}
+																			className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-md text-(--text-muted) opacity-45 transition hover:bg-(--accent)/15 hover:text-(--accent) group-hover:opacity-100"
+																		>
+																			<ExternalLink className="h-3 w-3" />
+																		</button>
+																	</div>
+																	<div className="text-[11px] text-(--text-muted)">{item.macAddress}</div>
+																</td>
+																<td className="whitespace-nowrap px-4 py-3 text-(--text-muted)">{deviceTypeLabels[item.deviceTypeHint || 'other']}</td>
+																<td className="whitespace-nowrap px-4 py-3 text-(--text-muted)">{item.osVersionHint || osLabels[item.osHint || 'unknown']}</td>
+																<td className="px-4 py-3">
+																	<div className="flex flex-wrap items-center gap-1.5">
+																		{webServices.map((svc) => (
+																			<button
+																				key={`${svc.protocol}-${svc.port}`}
+																				type="button"
+																				title={`${t('scanner.openInBrowser')}: ${svc.url}${svc.title ? ` — ${svc.title}` : ''}`}
+																				onClick={() => svc.url && window.open(svc.url, '_blank', 'noopener,noreferrer')}
+																				className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-(--accent)/35 bg-(--accent)/12 px-2.5 py-0.5 text-[11px] font-semibold text-(--accent-readable,var(--accent)) transition hover:border-(--accent) hover:bg-(--accent) hover:text-(--accent-contrast)"
+																			>
+																				<Globe className="h-3 w-3" />
+																				<span>{svc.label}</span>
+																			</button>
+																		))}
+																		{otherServices.map((svc) => (
+																			<span
+																				key={`${svc.protocol}-${svc.port}`}
+																				className="inline-flex items-center rounded-full border border-(--border)/14 bg-(--background)/40 px-2 py-0.5 font-mono text-[10px] text-(--text-muted)"
+																			>
+																				{svc.label}
+																			</span>
+																		))}
+																		{webServices.length === 0 && otherServices.length === 0 && <span className="text-[11px] text-(--text-muted)/60">-</span>}
+																	</div>
+																</td>
+																<td className="whitespace-nowrap px-4 py-3 text-right">
+																	{item.alreadySaved ? (
+																		<Badge variant="green">{t('common.saved')}</Badge>
+																	) : (
+																		<Button size="sm" onClick={() => handleSaveScanned(item)}>
+																			{t('scanner.addBtn')}
+																		</Button>
+																	)}
+																</td>
+															</tr>
+														);
+													})}
 												</tbody>
 											</table>
 										</div>

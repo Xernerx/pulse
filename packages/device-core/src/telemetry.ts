@@ -54,9 +54,17 @@ export function detectOsInfo(): DetectedOsInfo {
 	}
 
 	if (platform === 'linux') {
+		let prettyName: string | undefined;
+		try {
+			const osRelease = fs.readFileSync('/etc/os-release', 'utf8');
+			const match = /^PRETTY_NAME="?([^"\r\n]+)"?/m.exec(osRelease);
+			prettyName = match?.[1]?.trim();
+		} catch {
+			// ignore
+		}
 		return {
 			os: 'linux',
-			osVersion: rawVersion || `Linux ${release}`,
+			osVersion: prettyName || rawVersion || `Linux ${release}`,
 			hostname,
 			suggestedDeviceType: 'workstation',
 		};

@@ -1,11 +1,11 @@
 /** @format */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import type { DiscoveredLanDevice } from '@xernerx/pulse-shared';
-import { RadarIcon } from '../src/components/PulseIcons';
+import { DeviceTypeIcon, RadarIcon } from '../src/components/PulseIcons';
 import { usePulseSidebar } from '../src/components/PulseSidebar';
 import { usePulseI18n } from '../src/i18n';
 import { inferDefaultSubnet, normalizeSubnetPrefix, scanLocalWifiSubnet, type LocalWifiHost } from '../src/lanScan';
@@ -378,26 +378,56 @@ export default function MobileScanScreen() {
 							<Text style={[styles.emptySub, { color: palette.textMuted }]}>{bridgeScanning ? t('scanner.emptyScanningBody') : t('scanner.emptyBody')}</Text>
 						</View>
 					) : (
-						bridgeResults.map((item) => (
-							<View key={item.macAddress} style={[styles.resultCard, { backgroundColor: palette.cardSurface, borderColor: palette.borderSubtle }]}>
-								<View style={{ flex: 1 }}>
-									<Text style={[styles.itemName, { color: palette.text }]}>
-										{item.hostname || item.ip}{' '}
-										<Text style={{ color: palette.accentReadable, fontSize: 11 }}>[{item.kind === 'managed' ? t('devices.withApp') : t('devices.generic')}]</Text>
-									</Text>
-									<Text style={[styles.itemMeta, { color: palette.textMuted, fontFamily: FONTS.mono }]}>
-										{item.ip} • {item.macAddress}
-									</Text>
+						bridgeResults.map((item) => {
+							const webServices = (item.services || []).filter((s) => Boolean(s.url));
+							return (
+								<View key={item.macAddress} style={[styles.resultCardWrap, { backgroundColor: palette.cardSurface, borderColor: palette.borderSubtle }]}>
+									<View style={styles.resultRow}>
+										<View
+											style={{ marginRight: 10, width: 30, height: 30, borderRadius: 10, backgroundColor: palette.wellSurface, alignItems: 'center', justifyContent: 'center' }}
+										>
+											<DeviceTypeIcon type={item.deviceTypeHint || 'other'} size={15} color={palette.accent} />
+										</View>
+										<View style={{ flex: 1 }}>
+											<Text style={[styles.itemName, { color: palette.text }]}>
+												{item.hostname || item.ip}{' '}
+												<Text style={{ color: palette.accentReadable, fontSize: 11 }}>[{item.kind === 'managed' ? t('devices.withApp') : t('devices.generic')}]</Text>
+											</Text>
+											<Text style={[styles.itemMeta, { color: palette.textMuted, fontFamily: FONTS.mono }]}>
+												{item.ip} • {item.osVersionHint || item.deviceTypeHint || 'other'}
+											</Text>
+										</View>
+										{item.alreadySaved ? (
+											<Text style={[styles.savedLabel, { color: palette.accentGreen }]}>Opgeslagen</Text>
+										) : (
+											<Pressable onPress={() => handleSaveBridgeDevice(item)} style={[styles.addBtn, { backgroundColor: palette.accent }]}>
+												<Text style={[styles.addBtnText, { color: palette.accentContrast }]}>{t('scanner.addBtn')}</Text>
+											</Pressable>
+										)}
+									</View>
+									{webServices.length > 0 && (
+										<View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: palette.borderSubtle }}>
+											{webServices.map((svc) => (
+												<Pressable
+													key={`${svc.protocol}-${svc.port}`}
+													onPress={() => svc.url && void Linking.openURL(svc.url)}
+													style={{
+														paddingHorizontal: 10,
+														paddingVertical: 4,
+														borderRadius: 999,
+														borderWidth: 1,
+														borderColor: palette.accent,
+														backgroundColor: palette.accentSoft,
+													}}
+												>
+													<Text style={{ fontSize: 11, fontWeight: '700', color: palette.accentReadable }}>{svc.label} ↗</Text>
+												</Pressable>
+											))}
+										</View>
+									)}
 								</View>
-								{item.alreadySaved ? (
-									<Text style={[styles.savedLabel, { color: palette.accentGreen }]}>Opgeslagen</Text>
-								) : (
-									<Pressable onPress={() => handleSaveBridgeDevice(item)} style={[styles.addBtn, { backgroundColor: palette.accent }]}>
-										<Text style={[styles.addBtnText, { color: palette.accentContrast }]}>{t('scanner.addBtn')}</Text>
-									</Pressable>
-								)}
-							</View>
-						))
+							);
+						})
 					)}
 				</>
 			)}

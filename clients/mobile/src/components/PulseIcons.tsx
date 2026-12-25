@@ -410,11 +410,84 @@ export function NasIcon({ size = 16, color }: IconProps) {
 	);
 }
 
+export function PhoneIcon({ size = 16, color = '#ffffff' }: IconProps) {
+	const bw = Math.max(1.4, size * 0.1);
+	return (
+		<View style={[styles.box, { width: size, height: size }]}>
+			<View
+				style={{
+					width: size * 0.56,
+					height: size * 0.86,
+					borderRadius: size * 0.15,
+					borderWidth: bw,
+					borderColor: color,
+					alignItems: 'center',
+					justifyContent: 'flex-end',
+					paddingBottom: size * 0.1,
+				}}
+			>
+				<View style={{ width: size * 0.16, height: bw, borderRadius: bw, backgroundColor: color }} />
+			</View>
+		</View>
+	);
+}
+
+export function RouterIcon({ size = 16, color = '#ffffff' }: IconProps) {
+	const bw = Math.max(1.4, size * 0.1);
+	return (
+		<View style={[styles.box, { width: size, height: size }]}>
+			<View
+				style={{
+					width: size * 0.44,
+					height: size * 0.22,
+					borderTopWidth: bw,
+					borderLeftWidth: bw,
+					borderRightWidth: bw,
+					borderColor: color,
+					borderTopLeftRadius: size * 0.25,
+					borderTopRightRadius: size * 0.25,
+					marginBottom: size * 0.08,
+				}}
+			/>
+			<View
+				style={{
+					width: size * 0.86,
+					height: size * 0.36,
+					borderRadius: size * 0.1,
+					borderWidth: bw,
+					borderColor: color,
+					flexDirection: 'row',
+					alignItems: 'center',
+					paddingHorizontal: size * 0.12,
+					gap: size * 0.08,
+				}}
+			>
+				<View style={{ width: bw * 1.1, height: bw * 1.1, borderRadius: bw, backgroundColor: color }} />
+				<View style={{ width: bw * 1.1, height: bw * 1.1, borderRadius: bw, backgroundColor: color }} />
+			</View>
+		</View>
+	);
+}
+
+export function TvIcon({ size = 16, color = '#ffffff' }: IconProps) {
+	const bw = Math.max(1.4, size * 0.1);
+	return (
+		<View style={[styles.box, { width: size, height: size }]}>
+			<View style={{ width: size * 0.88, height: size * 0.6, borderRadius: size * 0.12, borderWidth: bw, borderColor: color }} />
+			<View style={{ width: size * 0.48, height: bw, backgroundColor: color, borderRadius: bw, marginTop: size * 0.1 }} />
+		</View>
+	);
+}
+
 export function DeviceTypeIcon({ type, size = 16, color }: IconProps & { type?: string }) {
 	if (type === 'server') return <ServerIcon size={size} color={color} />;
 	if (type === 'laptop') return <LaptopIcon size={size} color={color} />;
 	if (type === 'nas') return <NasIcon size={size} color={color} />;
 	if (type === 'console') return <GamepadIcon size={size} color={color} />;
+	if (type === 'router') return <RouterIcon size={size} color={color} />;
+	if (type === 'phone' || type === 'tablet') return <PhoneIcon size={size} color={color} />;
+	if (type === 'tv') return <TvIcon size={size} color={color} />;
+	if (type === 'iot' || type === 'printer' || type === 'camera' || type === 'audio') return <GlobeIcon size={size} color={color} />;
 	return <MonitorIcon size={size} color={color} />;
 }
 

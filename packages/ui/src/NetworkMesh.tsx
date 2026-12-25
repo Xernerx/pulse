@@ -4,6 +4,7 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+	Camera,
 	Check,
 	Clock,
 	Cloud,
@@ -22,12 +23,18 @@ import {
 	Network,
 	Pencil,
 	Power,
+	Printer,
 	Radar,
 	RotateCw,
+	Router,
 	Server,
 	Shield,
+	Smartphone,
+	Speaker,
+	Tablet,
 	Terminal,
 	Trash2,
+	Tv,
 	Wifi,
 	X,
 	Zap,
@@ -152,6 +159,79 @@ function SvgDeviceNodeIcon({ type, color, scale = 1 }: { type: Device['deviceTyp
 			</g>
 		);
 	}
+	if (type === 'router') {
+		return (
+			<g transform={t} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+				<rect x="3" y="13" width="18" height="7" rx="2" />
+				<line x1="7" y1="16.5" x2="7.01" y2="16.5" />
+				<line x1="11" y1="16.5" x2="11.01" y2="16.5" />
+				<path d="M8 9a5.5 5.5 0 0 1 8 0" />
+				<path d="M5 6a10 10 0 0 1 14 0" />
+			</g>
+		);
+	}
+	if (type === 'phone') {
+		return (
+			<g transform={t} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+				<rect x="6" y="2.5" width="12" height="19" rx="2.5" />
+				<line x1="11" y1="18" x2="13" y2="18" />
+			</g>
+		);
+	}
+	if (type === 'tablet') {
+		return (
+			<g transform={t} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+				<rect x="4" y="3" width="16" height="18" rx="2" />
+				<line x1="11" y1="17.5" x2="13" y2="17.5" />
+			</g>
+		);
+	}
+	if (type === 'tv') {
+		return (
+			<g transform={t} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+				<rect x="2.5" y="5" width="19" height="13" rx="2" />
+				<line x1="8" y1="21" x2="16" y2="21" />
+			</g>
+		);
+	}
+	if (type === 'iot') {
+		return (
+			<g transform={t} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+				<rect x="6" y="6" width="12" height="12" rx="2" />
+				<rect x="9.5" y="9.5" width="5" height="5" rx="0.5" />
+				<line x1="9" y1="2" x2="9" y2="6" />
+				<line x1="15" y1="2" x2="15" y2="6" />
+				<line x1="9" y1="18" x2="9" y2="22" />
+				<line x1="15" y1="18" x2="15" y2="22" />
+			</g>
+		);
+	}
+	if (type === 'printer') {
+		return (
+			<g transform={t} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+				<path d="M6 9V3h12v6" />
+				<rect x="3" y="9" width="18" height="8" rx="2" />
+				<rect x="6" y="14" width="12" height="7" rx="1" />
+			</g>
+		);
+	}
+	if (type === 'camera') {
+		return (
+			<g transform={t} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+				<path d="M3 8a2 2 0 0 1 2-2h2l2-2h6l2 2h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+				<circle cx="12" cy="12.5" r="3.2" />
+			</g>
+		);
+	}
+	if (type === 'audio') {
+		return (
+			<g transform={t} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+				<rect x="5" y="2.5" width="14" height="19" rx="2.5" />
+				<circle cx="12" cy="7.5" r="1.2" />
+				<circle cx="12" cy="14.5" r="3.5" />
+			</g>
+		);
+	}
 	return (
 		<g transform={t} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
 			<rect x="3" y="4" width="18" height="12" rx="2" />
@@ -176,6 +256,14 @@ function DeviceKindIcon({ type, className = 'h-5 w-5' }: { type: Device['deviceT
 	if (type === 'laptop') return <Laptop className={className} />;
 	if (type === 'nas') return <HardDrive className={className} />;
 	if (type === 'console') return <Gamepad2 className={className} />;
+	if (type === 'router') return <Router className={className} />;
+	if (type === 'phone') return <Smartphone className={className} />;
+	if (type === 'tablet') return <Tablet className={className} />;
+	if (type === 'tv') return <Tv className={className} />;
+	if (type === 'iot') return <Cpu className={className} />;
+	if (type === 'printer') return <Printer className={className} />;
+	if (type === 'camera') return <Camera className={className} />;
+	if (type === 'audio') return <Speaker className={className} />;
 	return <Monitor className={className} />;
 }
 

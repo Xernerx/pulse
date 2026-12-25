@@ -15,6 +15,14 @@ const DEVICE_TYPES: Array<{ value: DeviceType; label: string }> = [
 	{ value: 'laptop', label: 'Laptop' },
 	{ value: 'nas', label: 'NAS' },
 	{ value: 'console', label: 'Console' },
+	{ value: 'router', label: 'Router' },
+	{ value: 'phone', label: 'Mobiel' },
+	{ value: 'tablet', label: 'Tablet' },
+	{ value: 'tv', label: 'Smart TV' },
+	{ value: 'iot', label: 'Smart Home' },
+	{ value: 'printer', label: 'Printer' },
+	{ value: 'camera', label: 'Camera' },
+	{ value: 'audio', label: 'Audio' },
 	{ value: 'other', label: 'Overig' },
 ];
 

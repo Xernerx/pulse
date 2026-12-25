@@ -4,7 +4,7 @@ import { isValidMacAddress, normalizeMacAddress } from './wol.js';
 export const DeviceKindSchema = z.enum(['managed', 'generic']);
 export type DeviceKind = z.infer<typeof DeviceKindSchema>;
 
-export const DeviceTypeSchema = z.enum(['workstation', 'server', 'desktop', 'laptop', 'nas', 'console', 'other']);
+export const DeviceTypeSchema = z.enum(['workstation', 'server', 'desktop', 'laptop', 'nas', 'console', 'router', 'phone', 'tablet', 'tv', 'iot', 'printer', 'camera', 'audio', 'other']);
 export type DeviceType = z.infer<typeof DeviceTypeSchema>;
 
 export const DeviceOsSchema = z.enum(['windows', 'linux', 'macos', 'playstation', 'unknown']);
@@ -42,7 +42,7 @@ export type PowerPolicy = z.infer<typeof PowerPolicySchema>;
  * Servers disable Sleep and Shutdown by default to prevent accidental downtime.
  */
 export function getDefaultPowerPolicy(deviceType: DeviceType): PowerPolicy {
-	if (deviceType === 'server' || deviceType === 'nas') {
+	if (deviceType === 'server' || deviceType === 'nas' || deviceType === 'router') {
 		return {
 			allowSleep: false,
 			allowRestart: true,
@@ -494,6 +494,15 @@ export type PowerCommandInput = z.infer<typeof PowerCommandInputSchema>;
 
 // --- LAN Discovery ---
 
+export const DiscoveredServiceSchema = z.object({
+	protocol: z.enum(['http', 'https', 'ssh', 'rdp', 'smb', 'ftp', 'rtsp', 'vnc', 'ipp']),
+	port: z.number().int().min(1).max(65535),
+	label: z.string().max(64),
+	url: z.string().max(256).optional(),
+	title: z.string().max(128).optional(),
+});
+export type DiscoveredService = z.infer<typeof DiscoveredServiceSchema>;
+
 export const DiscoveredLanDeviceSchema = z.object({
 	ip: z.string(),
 	macAddress: MacAddressSchema,
@@ -503,6 +512,8 @@ export const DiscoveredLanDeviceSchema = z.object({
 	deviceTypeHint: DeviceTypeSchema.optional(),
 	osHint: DeviceOsSchema.optional(),
 	osVersionHint: z.string().optional(),
+	vendorHint: z.string().max(80).optional(),
+	services: z.array(DiscoveredServiceSchema).max(12).optional(),
 	consolePlatformHint: ConsolePlatformSchema.optional(),
 	nowPlayingHint: z.string().optional(),
 	latencyMs: z.number().nonnegative().optional(),

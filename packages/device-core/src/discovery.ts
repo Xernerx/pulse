@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { isValidMacAddress, normalizeMacAddress, type DeviceOs, type DeviceType, type DiscoveredLanDevice } from '@xernerx/pulse-shared';
 import { checkTcpPort, detectCurrentNetworkFingerprint, getPrimaryNetworkInfo } from './telemetry.js';
 import { discoverPlayStations, pollPs3Webman } from './playstation.js';
-import { discoverMdnsDevices, discoverSsdpDevices, fingerprintLanDevice } from './fingerprint.js';
+import { discoverMdnsDevices, discoverSsdpDevices, fingerprintLanDevice, probeDeviceServices } from './fingerprint.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -193,6 +193,17 @@ export async function scanLocalNetwork(options?: { timeoutMs?: number; excludeMa
 		merged.set(dev.macAddress, dev);
 	}
 
+	// Enrich beacon ("With App") devices with open web/service ports so Open-in-Browser works on them too
+	await Promise.all(
+		Array.from(merged.values()).map(async (dev) => {
+			if (!dev.ip) return;
+			const { services } = await probeDeviceServices(dev.ip).catch(() => ({ services: [] }));
+			if (services.length > 0) {
+				dev.services = services;
+			}
+		})
+	);
+
 	const arpEntries = parseArpTable(arpOutput).filter((e) => !merged.has(e.macAddress) && (!excludeMac || e.macAddress !== excludeMac));
 
 	const limited = arpEntries.slice(0, 64);
@@ -227,6 +238,7 @@ export async function scanLocalNetwork(options?: { timeoutMs?: number; excludeMa
 						deviceTypeHint: 'console',
 						osHint: 'playstation',
 						osVersionHint: 'PS3 (HEN / webMAN)',
+						services: [{ protocol: 'http', port: 80, label: 'webMAN', url: `http://${entry.ip}` }],
 						consolePlatformHint: 'ps3',
 						nowPlayingHint: ps3.nowPlaying,
 						source: 'webman',
@@ -251,6 +263,8 @@ export async function scanLocalNetwork(options?: { timeoutMs?: number; excludeMa
 				deviceTypeHint: fp.deviceTypeHint,
 				osHint: fp.osHint,
 				osVersionHint: fp.osVersionHint,
+				vendorHint: fp.vendorHint,
+				services: fp.services.length > 0 ? fp.services : undefined,
 				source: 'arp',
 			};
 		})
