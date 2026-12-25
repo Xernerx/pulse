@@ -2145,9 +2145,11 @@ export default function DesktopAppPage() {
 		try {
 			const nextStatus = await window.pulseDesktop.updateCloudflareBinary();
 			setCfStatus(nextStatus);
-			const ver = nextStatus.currentVersion || nextStatus.latestVersion || 'latest';
+			const ver = nextStatus.currentVersion || nextStatus.latestVersion;
 			if (nextStatus.lastError) {
 				showToast('err', nextStatus.lastError);
+			} else if (!ver) {
+				showToast('ok', 'cloudflared updated');
 			} else if (hadUpdate || nextStatus.managedByBootService) {
 				showToast('ok', t('cf.updatedToast', { version: ver }));
 			} else {
@@ -3366,8 +3368,8 @@ export default function DesktopAppPage() {
 									<div className="space-y-4">
 										{window.pulseDesktop && (
 											<div className="space-y-3 rounded-3xl border border-(--border)/10 bg-(--foreground)/30 p-5 backdrop-blur-md">
-												<div className="flex flex-wrap items-start justify-between gap-2">
-													<div>
+												<div className="flex items-start justify-between gap-3">
+													<div className="min-w-0">
 														<div className="flex flex-wrap items-center gap-2">
 															<h3 className="text-sm font-bold text-(--text)">{t('cf.title')}</h3>
 															{cfStatus.updating ? (
@@ -3384,15 +3386,19 @@ export default function DesktopAppPage() {
 															) : (
 																<Badge variant="muted">{t('cf.statusStopped')}</Badge>
 															)}
-															{cfStatus.currentVersion &&
-																(cfStatus.updateAvailable && cfStatus.latestVersion ? (
-																	<Badge variant="orange">{t('cf.updateAvailable', { current: cfStatus.currentVersion, latest: cfStatus.latestVersion })}</Badge>
-																) : (
-																	<Badge variant="green">{t('cf.upToDate', { version: cfStatus.currentVersion })}</Badge>
-																))}
 														</div>
 														<p className="mt-0.5 text-xs text-(--text-muted)">{t('cf.subtitle')}</p>
 													</div>
+													{cfStatus.currentVersion &&
+														(cfStatus.updateAvailable && cfStatus.latestVersion ? (
+															<Badge variant="orange" className="shrink-0 font-mono">
+																{t('cf.updateAvailable', { current: cfStatus.currentVersion, latest: cfStatus.latestVersion })}
+															</Badge>
+														) : (
+															<Badge variant="green" className="shrink-0 font-mono">
+																{t('cf.upToDate', { version: cfStatus.currentVersion })}
+															</Badge>
+														))}
 												</div>
 
 												<Toggle

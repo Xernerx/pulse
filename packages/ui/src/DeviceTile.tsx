@@ -334,6 +334,14 @@ export function DeviceTile({
 					</div>
 
 					<div className="flex items-center gap-1.5">
+						{device.appVersion && (
+							<span
+								title={`Xernerx Pulse v${device.appVersion}`}
+								className="inline-flex h-6 items-center rounded-full border border-white/15 bg-black/55 px-2 font-mono text-[10px] font-semibold text-white/80 backdrop-blur-md"
+							>
+								v{device.appVersion}
+							</span>
+						)}
 						{onToggleNotify && (
 							<button
 								type="button"

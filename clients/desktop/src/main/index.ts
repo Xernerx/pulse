@@ -122,19 +122,25 @@ function getCloudflareManager() {
 function getEffectiveCloudflareStatus(localOverride?: CloudflareTunnelStatus) {
 	const state = loadState();
 	const bootLive = readBootAgentLiveStatus();
+	const localBase = localOverride ?? getCloudflareManager().getStatus();
 	if (bootLive.alive && bootLive.cloudflare && (bootLive.cloudflare.enabled || bootLive.cloudflare.running)) {
+		const currentVersion = bootLive.cloudflare.currentVersion || localBase.currentVersion;
+		const latestVersion = bootLive.cloudflare.latestVersion || localBase.latestVersion;
+		const updateAvailable = bootLive.cloudflare.currentVersion ? bootLive.cloudflare.updateAvailable : localBase.updateAvailable;
 		return {
 			...bootLive.cloudflare,
+			currentVersion,
+			latestVersion,
+			updateAvailable,
 			configured: Boolean(state.cloudflareTunnel?.token) || bootLive.cloudflare.configured,
 			hostname: state.cloudflareTunnel?.hostname || bootLive.cloudflare.hostname,
 			managedByBootService: true,
 		};
 	}
-	const base = localOverride ?? getCloudflareManager().getStatus();
 	return {
-		...base,
-		configured: Boolean(state.cloudflareTunnel?.token) || base.configured,
-		hostname: state.cloudflareTunnel?.hostname || base.hostname,
+		...localBase,
+		configured: Boolean(state.cloudflareTunnel?.token) || localBase.configured,
+		hostname: state.cloudflareTunnel?.hostname || localBase.hostname,
 		managedByBootService: false,
 	};
 }
