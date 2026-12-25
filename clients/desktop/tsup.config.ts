@@ -10,5 +10,5 @@ export default defineConfig({
 	splitting: false,
 	clean: true,
 	external: ['electron', 'bufferutil', 'utf-8-validate'],
-	noExternal: [/.*/],
+	noExternal: [/^(?!electron$|electron\/|bufferutil$|utf-8-validate$|node:).+/],
 });
