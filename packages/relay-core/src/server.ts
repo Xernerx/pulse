@@ -23,6 +23,8 @@ export interface RelayServerConfig {
 	jwtSecret: string;
 	internalSecret: string;
 	commandTimeoutMs?: number;
+	heartbeatIntervalMs?: number;
+	deviceStaleTimeoutMs?: number;
 	logger?: boolean;
 }
 
@@ -40,6 +42,8 @@ interface ConnectedDevice {
 	roaming: boolean;
 	socket: WebSocket;
 	lastSeenAt: string;
+	lastActivityAtMs: number;
+	awaitingPong: boolean;
 	telemetry?: DeviceTelemetry;
 }
 
@@ -66,40 +70,14 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 	getConnectedDevices: (userId?: string) => RelayDevicePresence[];
 }> {
 	const commandTimeoutMs = config.commandTimeoutMs ?? 8000;
+	const heartbeatIntervalMs = config.heartbeatIntervalMs ?? 15_000;
+	const deviceStaleTimeoutMs = config.deviceStaleTimeoutMs ?? 35_000;
 	const jwtKey = new TextEncoder().encode(config.jwtSecret);
 
 	const devices = new Map<string, ConnectedDevice>();
 	const clientsByUser = new Map<string, Set<WebSocket>>();
+	const clientMissedPongs = new WeakMap<WebSocket, number>();
 	const pendingCommands = new Map<string, PendingCommand>();
-
-	// Keep WebSocket connections alive behind proxies/Cloudflare Tunnel (100s idle timeout)
-	const keepaliveTimer = setInterval(() => {
-		for (const dev of devices.values()) {
-			if (dev.socket.readyState === 1) {
-				try {
-					dev.socket.ping();
-				} catch {
-					// ignore
-				}
-			}
-		}
-		for (const sockets of clientsByUser.values()) {
-			for (const sock of sockets) {
-				if (sock.readyState === 1) {
-					try {
-						sock.ping();
-					} catch {
-						// ignore
-					}
-				}
-			}
-		}
-	}, 30_000);
-	keepaliveTimer.unref?.();
-
-	const app = Fastify({ logger: config.logger ?? false });
-	await app.register(cors, { origin: true });
-	await app.register(websocket);
 
 	const toPresence = (dev: ConnectedDevice, online = true): RelayDevicePresence => ({
 		deviceId: dev.deviceId,
@@ -122,6 +100,70 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 			}
 		}
 	};
+
+	const evictDevice = (deviceId: string, expectedSocket?: WebSocket) => {
+		const current = devices.get(deviceId);
+		if (!current) return;
+		if (expectedSocket && current.socket !== expectedSocket) return;
+		devices.delete(deviceId);
+		sendToUserClients(current.userId, {
+			type: 'presence:update',
+			device: toPresence(current, false),
+		});
+	};
+
+	// Keep WebSocket connections alive behind proxies/Cloudflare Tunnel AND actively evict
+	// half-open/zombie sockets (e.g. sleeping or powered-off PCs that never sent a TCP FIN).
+	const keepaliveTimer = setInterval(() => {
+		const nowMs = Date.now();
+		for (const dev of Array.from(devices.values())) {
+			const isStale = dev.awaitingPong || nowMs - dev.lastActivityAtMs > deviceStaleTimeoutMs;
+			if (dev.socket.readyState !== 1 || isStale) {
+				try {
+					dev.socket.terminate();
+				} catch {
+					// ignore
+				}
+				evictDevice(dev.deviceId, dev.socket);
+				continue;
+			}
+			dev.awaitingPong = true;
+			try {
+				dev.socket.ping();
+			} catch {
+				evictDevice(dev.deviceId, dev.socket);
+			}
+		}
+
+		for (const [userId, sockets] of Array.from(clientsByUser.entries())) {
+			for (const sock of Array.from(sockets)) {
+				const missed = clientMissedPongs.get(sock) ?? 0;
+				if (sock.readyState !== 1 || missed >= 2) {
+					try {
+						sock.terminate();
+					} catch {
+						// ignore
+					}
+					sockets.delete(sock);
+					continue;
+				}
+				clientMissedPongs.set(sock, missed + 1);
+				try {
+					sock.ping();
+				} catch {
+					sockets.delete(sock);
+				}
+			}
+			if (sockets.size === 0) {
+				clientsByUser.delete(userId);
+			}
+		}
+	}, heartbeatIntervalMs);
+	keepaliveTimer.unref?.();
+
+	const app = Fastify({ logger: config.logger ?? false });
+	await app.register(cors, { origin: true });
+	await app.register(websocket);
 
 	const sendCommandToDevice = (device: ConnectedDevice, message: RelayServerToDeviceMessage, requestId: string): Promise<RelayCommandResultMessage> => {
 		return new Promise((resolve) => {
@@ -175,6 +217,16 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 	app.get('/ws/device', { websocket: true }, (socket) => {
 		let registeredDeviceId: string | null = null;
 
+		socket.on('pong', () => {
+			if (!registeredDeviceId) return;
+			const dev = devices.get(registeredDeviceId);
+			if (dev && dev.socket === socket) {
+				// Only clear awaitingPong — do NOT refresh lastActivityAtMs here so
+				// proxy-synthesized pongs (e.g. Cloudflare Tunnel) cannot keep a dead PC online forever.
+				dev.awaitingPong = false;
+			}
+		});
+
 		socket.on('message', (rawData) => {
 			let json: unknown;
 			try {
@@ -212,6 +264,8 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 					roaming: Boolean(msg.roaming),
 					socket,
 					lastSeenAt: now,
+					lastActivityAtMs: Date.now(),
+					awaitingPong: false,
 					telemetry: existing?.telemetry,
 				};
 
@@ -241,6 +295,8 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 					dev.roaming = msg.telemetry.roaming;
 				}
 				dev.lastSeenAt = new Date().toISOString();
+				dev.lastActivityAtMs = Date.now();
+				dev.awaitingPong = false;
 				sendToUserClients(dev.userId, {
 					type: 'presence:update',
 					device: toPresence(dev, true),
@@ -249,6 +305,13 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 			}
 
 			if (msg.type === 'command:result') {
+				if (registeredDeviceId) {
+					const dev = devices.get(registeredDeviceId);
+					if (dev && dev.socket === socket) {
+						dev.lastActivityAtMs = Date.now();
+						dev.awaitingPong = false;
+					}
+				}
 				const pending = pendingCommands.get(msg.requestId);
 				if (pending) {
 					clearTimeout(pending.timer);
@@ -258,16 +321,14 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 			}
 		});
 
+		socket.on('error', () => {
+			if (!registeredDeviceId) return;
+			evictDevice(registeredDeviceId, socket);
+		});
+
 		socket.on('close', () => {
 			if (!registeredDeviceId) return;
-			const current = devices.get(registeredDeviceId);
-			if (current && current.socket === socket) {
-				devices.delete(registeredDeviceId);
-				sendToUserClients(current.userId, {
-					type: 'presence:update',
-					device: toPresence(current, false),
-				});
-			}
+			evictDevice(registeredDeviceId, socket);
 		});
 	});
 
@@ -300,6 +361,10 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 			clientsByUser.set(userId, userSet);
 		}
 		userSet.add(socket);
+		clientMissedPongs.set(socket, 0);
+		socket.on('pong', () => {
+			clientMissedPongs.set(socket, 0);
+		});
 
 		const snapshot: RelayDevicePresence[] = [];
 		for (const dev of devices.values()) {

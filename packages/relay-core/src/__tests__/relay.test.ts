@@ -305,4 +305,81 @@ describe('Relay Core multi-site bridge dispatch & policy enforcement', () => {
 
 		workServer.close();
 	});
+
+	it('evicts stale/zombie device sockets and broadcasts offline presence to subscribed clients', async () => {
+		const fastRelay = await createRelayServer({
+			jwtSecret: JWT_SECRET,
+			internalSecret: INTERNAL_SECRET,
+			heartbeatIntervalMs: 80,
+			deviceStaleTimeoutMs: 220,
+		});
+		const fastAddr = await fastRelay.start(0, '127.0.0.1');
+		const fastWsBase = fastAddr.replace('http://', 'ws://');
+
+		try {
+			const token = await new SignJWT({ username: 'Dummi' })
+				.setProtectedHeader({ alg: 'HS256' })
+				.setSubject('user-dummi')
+				.setIssuedAt()
+				.setExpirationTime('1h')
+				.sign(new TextEncoder().encode(JWT_SECRET));
+
+			// Connect client first to observe presence updates
+			const clientMessages: Array<{ type: string; device?: { deviceId: string; online: boolean } }> = [];
+			const clientWs = new WebSocket(`${fastWsBase}/ws/client?token=${encodeURIComponent(token)}`);
+			await new Promise<void>((resolve, reject) => {
+				clientWs.once('error', reject);
+				clientWs.on('message', (data) => {
+					const parsed = JSON.parse(data.toString('utf8'));
+					clientMessages.push(parsed);
+					if (parsed.type === 'presence:snapshot') resolve();
+				});
+			});
+
+			// Connect a device that auto-pongs (simulating a proxy) but stops sending device:telemetry
+			const zombieWs = await connectMockDevice(
+				fastWsBase,
+				{
+					userId: 'user-dummi',
+					deviceId: 'dev-zombie-pc',
+					siteId: 'site-home',
+					name: 'POWERDUMMI',
+					deviceType: 'workstation',
+					os: 'windows',
+					macAddress: 'AA:BB:CC:DD:EE:99',
+					capabilities: {
+						wolBridge: true,
+						lanScanner: true,
+						remotePower: true,
+						autostart: true,
+						wolConfigured: true,
+					},
+					powerPolicy: { allowSleep: true, allowRestart: true, allowShutdown: true },
+				},
+				() => {}
+			);
+
+			expect(fastRelay.getConnectedDevices('user-dummi').some((d) => d.deviceId === 'dev-zombie-pc')).toBe(true);
+
+			// Wait for stale eviction + offline broadcast
+			await new Promise<void>((resolve, reject) => {
+				const timeout = setTimeout(() => reject(new Error('Timed out waiting for offline presence:update')), 1500);
+				const check = () => {
+					if (clientMessages.some((m) => m.type === 'presence:update' && m.device?.deviceId === 'dev-zombie-pc' && m.device.online === false)) {
+						clearTimeout(timeout);
+						resolve();
+					}
+				};
+				clientWs.on('message', check);
+				check();
+			});
+
+			expect(fastRelay.getConnectedDevices('user-dummi')).toHaveLength(0);
+
+			zombieWs.terminate();
+			clientWs.close();
+		} finally {
+			await fastRelay.stop();
+		}
+	});
 });
