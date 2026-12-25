@@ -1,0 +1,9 @@
+{
+	"installCommand": "pnpm install --filter @xernerx/pulse-root --filter @xernerx/pulse-cloud...",
+	"buildCommand": "pnpm --filter @xernerx/pulse-shared build && pnpm --filter @xernerx/pulse-cloud build",
+	"git": {
+		"deploymentEnabled": {
+			"main": true
+		}
+	}
+}

@@ -1,0 +1,43 @@
+name: Shared Build Test
+
+on:
+    workflow_call:
+        inputs:
+            ref:
+                description: 'Git ref to check out and build (defaults to triggering ref)'
+                required: false
+                type: string
+                default: ''
+    pull_request:
+
+env:
+    FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+    build-test:
+        name: Workspace Build & Test
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ inputs.ref }}
+
+            - name: Setup Node
+              uses: actions/setup-node@v4
+              with:
+                  node-version: 24
+
+            - name: Install pnpm
+              run: npm install -g pnpm@12.30.1
+
+            - name: Install deps
+              run: pnpm install --frozen-lockfile
+
+            - name: Typecheck
+              run: pnpm typecheck
+
+            - name: Test
+              run: pnpm test
+
+            - name: Build
+              run: pnpm build

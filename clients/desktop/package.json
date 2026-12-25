@@ -1,14 +1,18 @@
 {
 	"name": "@xernerx/pulse-desktop",
+	"productName": "Xernerx Pulse",
 	"version": "0.1.0",
 	"private": true,
+	"description": "Xernerx Pulse — Local-first Wake-on-LAN & Device Mesh",
+	"author": "Xernerx Studios",
 	"main": "dist-electron/index.js",
 	"scripts": {
 		"dev": "node scripts/dev-electron.mjs",
 		"dev:renderer": "next dev -p 4001",
-		"build:electron": "tsup src/main/index.ts src/main/preload.ts --out-dir dist-electron --format cjs --platform node --external electron --no-splitting",
+		"build:electron": "tsup",
 		"build:renderer": "next build",
 		"build": "pnpm build:electron && pnpm build:renderer",
+		"dist": "pnpm build && electron-builder --publish never",
 		"start": "pnpm build && electron .",
 		"typecheck": "tsc -p tsconfig.json --noEmit",
 		"test": "vitest run --passWithNoTests"
@@ -29,9 +33,69 @@
 		"@types/react": "^19.1.6",
 		"@types/react-dom": "^19.1.5",
 		"electron": "^36.3.1",
+		"electron-builder": "^26.18.0",
 		"tailwindcss": "^4.3.5",
-		"tsup": "^8.5.0",
+		"tsup": "^8.5.1",
 		"typescript": "^5.8.3",
 		"vitest": "^3.2.4"
+	},
+	"build": {
+		"nodeGypRebuild": false,
+		"buildDependenciesFromSource": false,
+		"asar": true,
+		"appId": "com.xernerx.pulse.desktop",
+		"productName": "Xernerx Pulse",
+		"icon": "public/brand/icon.png",
+		"compression": "maximum",
+		"files": [
+			"dist-electron/**/*",
+			"out/**/*",
+			"public/brand/**/*",
+			"package.json"
+		],
+		"publish": [
+			{
+				"provider": "github",
+				"owner": "Xernerx",
+				"repo": "pulse",
+				"releaseType": "release"
+			}
+		],
+		"directories": {
+			"output": "release"
+		},
+		"win": {
+			"target": "nsis",
+			"icon": "public/brand/icon.png",
+			"artifactName": "Xernerx-Pulse-${version}-setup.${ext}"
+		},
+		"mac": {
+			"target": [
+				{
+					"target": "dmg",
+					"arch": [
+						"universal"
+					]
+				}
+			],
+			"icon": "public/brand/icon.png",
+			"artifactName": "Xernerx-Pulse-${version}-setup.${ext}"
+		},
+		"linux": {
+			"target": "AppImage",
+			"icon": "public/brand/icon.png",
+			"executableName": "xernerx-pulse",
+			"artifactName": "Xernerx-Pulse-${version}-setup.${ext}"
+		},
+		"nsis": {
+			"oneClick": false,
+			"differentialPackage": true,
+			"perMachine": false,
+			"allowToChangeInstallationDirectory": true,
+			"runAfterFinish": true,
+			"createDesktopShortcut": true,
+			"createStartMenuShortcut": true,
+			"shortcutName": "Xernerx Pulse"
+		}
 	}
 }
