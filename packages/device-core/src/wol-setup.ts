@@ -151,40 +151,64 @@ export async function configureWindowsWol(): Promise<{
 const DEFAULT_RUN_KEY = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 const DEFAULT_APP_NAME = 'XernerxPulse';
 
-export async function getWindowsAutostartStatus(appName = DEFAULT_APP_NAME): Promise<boolean> {
-	if (os.platform() !== 'win32') return false;
+export interface WindowsAutostartConfig {
+	enabled: boolean;
+	startHidden: boolean;
+}
+
+export async function getWindowsAutostartConfig(appName = DEFAULT_APP_NAME): Promise<WindowsAutostartConfig> {
+	if (os.platform() !== 'win32') return { enabled: false, startHidden: true };
 	try {
 		const { stdout } = await execFileAsync(
 			'powershell.exe',
 			['-NoProfile', '-NonInteractive', '-Command', `(Get-ItemProperty -Path '${DEFAULT_RUN_KEY}' -Name '${appName}' -ErrorAction SilentlyContinue).'${appName}'`],
 			{ timeout: 5000 }
 		);
-		return stdout.trim().length > 0;
+		const val = stdout.trim();
+		if (!val) return { enabled: false, startHidden: true };
+		return {
+			enabled: true,
+			startHidden: val.includes('--hidden'),
+		};
 	} catch {
-		return false;
+		return { enabled: false, startHidden: true };
 	}
 }
 
-export async function setWindowsAutostart(enabled: boolean, executablePath: string, appName = DEFAULT_APP_NAME): Promise<{ ok: boolean; enabled: boolean; error?: string }> {
+export async function getWindowsAutostartStatus(appName = DEFAULT_APP_NAME): Promise<boolean> {
+	const cfg = await getWindowsAutostartConfig(appName);
+	return cfg.enabled;
+}
+
+export async function setWindowsAutostart(
+	enabled: boolean,
+	executablePath: string,
+	options?: { startHidden?: boolean; appName?: string } | string
+): Promise<{ ok: boolean; enabled: boolean; startHidden: boolean; error?: string }> {
+	const appName = typeof options === 'string' ? options : (options?.appName ?? DEFAULT_APP_NAME);
+	const startHidden = typeof options === 'string' ? true : (options?.startHidden ?? true);
+
 	if (os.platform() !== 'win32') {
-		return { ok: false, enabled: false, error: 'Autostart registry helper is Windows-only' };
+		return { ok: false, enabled: false, startHidden, error: 'Autostart registry helper is Windows-only' };
 	}
 
 	const escapedPath = executablePath.replace(/'/g, "''");
+	const launchValue = startHidden ? `"${escapedPath}" --hidden` : `"${escapedPath}"`;
 	const cmd = enabled
-		? `Set-ItemProperty -Path '${DEFAULT_RUN_KEY}' -Name '${appName}' -Value '"${escapedPath}" --hidden'`
+		? `Set-ItemProperty -Path '${DEFAULT_RUN_KEY}' -Name '${appName}' -Value '${launchValue}'`
 		: `Remove-ItemProperty -Path '${DEFAULT_RUN_KEY}' -Name '${appName}' -ErrorAction SilentlyContinue`;
 
 	try {
 		await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd], {
 			timeout: 5000,
 		});
-		const active = await getWindowsAutostartStatus(appName);
-		return { ok: true, enabled: active };
+		const active = await getWindowsAutostartConfig(appName);
+		return { ok: true, enabled: active.enabled, startHidden: enabled ? active.startHidden : startHidden };
 	} catch (err) {
 		return {
 			ok: false,
 			enabled: false,
+			startHidden,
 			error: err instanceof Error ? err.message : 'Failed to update Windows autostart',
 		};
 	}

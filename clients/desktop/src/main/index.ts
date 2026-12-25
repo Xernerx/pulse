@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, safeStorage, shell, Tray } from 'electron';
@@ -8,7 +9,7 @@ import {
 	createDeviceAgent,
 	detectOsInfo,
 	getPrimaryNetworkInfo,
-	getWindowsAutostartStatus,
+	getWindowsAutostartConfig,
 	getWindowsWolStatus,
 	pingTargets,
 	scanLocalNetwork,
@@ -48,6 +49,7 @@ export interface DesktopPersistedState {
 	powerPolicy?: PowerPolicy;
 	wizardCompleted?: boolean;
 	localServerEnabled?: boolean;
+	startHidden?: boolean;
 	locale?: PulseLocalePreference;
 	actionButtons?: {
 		ssh: boolean;
@@ -61,6 +63,7 @@ const DEFAULT_STATE: DesktopPersistedState = {
 	relayWsUrl: process.env.NEXT_PUBLIC_RELAY_WS_URL || 'wss://relay.pulse.xernerx.com',
 	wizardCompleted: false,
 	localServerEnabled: false,
+	startHidden: true,
 	locale: 'auto',
 	actionButtons: {
 		ssh: false,
@@ -215,8 +218,100 @@ function registerStaticExportProtocol() {
 	});
 }
 
+function getLinuxAutostartFilePath(): string {
+	const configHome = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+	return path.join(configHome, 'autostart', 'xernerx-pulse.desktop');
+}
+
+async function getAutostartConfig(): Promise<{ enabled: boolean; startHidden: boolean }> {
+	const savedHidden = loadState().startHidden ?? true;
+	if (process.platform === 'win32') {
+		const cfg = await getWindowsAutostartConfig();
+		return { enabled: cfg.enabled, startHidden: cfg.enabled ? cfg.startHidden : savedHidden };
+	}
+	if (process.platform === 'darwin') {
+		const settings = app.getLoginItemSettings();
+		return {
+			enabled: Boolean(settings.openAtLogin),
+			startHidden: settings.openAtLogin ? Boolean(settings.openAsHidden) : savedHidden,
+		};
+	}
+	const desktopFile = getLinuxAutostartFilePath();
+	if (!fs.existsSync(desktopFile)) {
+		return { enabled: false, startHidden: savedHidden };
+	}
+	try {
+		const raw = fs.readFileSync(desktopFile, 'utf8');
+		return { enabled: true, startHidden: raw.includes('--hidden') };
+	} catch {
+		return { enabled: true, startHidden: savedHidden };
+	}
+}
+
+async function applyAutostartConfig(enabled: boolean, startHidden: boolean): Promise<{ ok: boolean; enabled: boolean; startHidden: boolean; error?: string }> {
+	saveState({ startHidden });
+	if (process.platform === 'win32') {
+		return setWindowsAutostart(enabled, process.execPath, { startHidden });
+	}
+	if (process.platform === 'darwin') {
+		app.setLoginItemSettings({
+			openAtLogin: enabled,
+			openAsHidden: startHidden,
+			args: startHidden ? ['--hidden'] : [],
+		});
+		return { ok: true, enabled, startHidden };
+	}
+	const desktopFile = getLinuxAutostartFilePath();
+	try {
+		if (!enabled) {
+			if (fs.existsSync(desktopFile)) fs.unlinkSync(desktopFile);
+			return { ok: true, enabled: false, startHidden };
+		}
+		const execBin = process.env.APPIMAGE || process.execPath;
+		const execLine = startHidden ? `"${execBin}" --hidden` : `"${execBin}"`;
+		fs.mkdirSync(path.dirname(desktopFile), { recursive: true });
+		fs.writeFileSync(
+			desktopFile,
+			[
+				'[Desktop Entry]',
+				'Type=Application',
+				'Version=1.0',
+				'Name=Xernerx Pulse',
+				'Comment=Wake-on-LAN & Device Mesh',
+				`Exec=${execLine}`,
+				'Terminal=false',
+				'X-GNOME-Autostart-enabled=true',
+			].join('\n') + '\n',
+			'utf8'
+		);
+		return { ok: true, enabled: true, startHidden };
+	} catch (err) {
+		return {
+			ok: false,
+			enabled: false,
+			startHidden,
+			error: err instanceof Error ? err.message : 'Failed to update Linux autostart entry',
+		};
+	}
+}
+
+function showMainWindow() {
+	if (!mainWindow) return;
+	if (process.platform === 'darwin') {
+		app.dock?.show();
+	}
+	if (mainWindow.isMinimized()) {
+		mainWindow.restore();
+	}
+	mainWindow.show();
+	mainWindow.focus();
+}
+
 function createMainWindow() {
-	const startHidden = process.argv.includes('--hidden');
+	const startHidden = process.argv.includes('--hidden') || Boolean(app.getLoginItemSettings().wasOpenedAsHidden);
+	if (startHidden && process.platform === 'darwin') {
+		app.dock?.hide();
+	}
 	const windowIconPath = path.resolve(__dirname, '../public/brand/icon.png');
 	mainWindow = new BrowserWindow({
 		width: 1240,
@@ -269,8 +364,7 @@ function createTray() {
 		{
 			label: 'Open Xernerx Pulse',
 			click: () => {
-				mainWindow?.show();
-				mainWindow?.focus();
+				showMainWindow();
 			},
 		},
 		{ type: 'separator' },
@@ -285,9 +379,11 @@ function createTray() {
 		},
 	]);
 	tray.setContextMenu(contextMenu);
+	tray.on('click', () => {
+		showMainWindow();
+	});
 	tray.on('double-click', () => {
-		mainWindow?.show();
-		mainWindow?.focus();
+		showMainWindow();
 	});
 }
 
@@ -335,12 +431,13 @@ function registerIpcHandlers() {
 	ipcMain.handle('pulse:getSystemInfo', async () => {
 		const osInfo = detectOsInfo();
 		const netInfo = getPrimaryNetworkInfo();
-		const [wolStatus, autostartEnabled] = await Promise.all([getWindowsWolStatus(), getWindowsAutostartStatus()]);
+		const [wolStatus, autostartConfig] = await Promise.all([getWindowsWolStatus(), getAutostartConfig()]);
 		return {
 			osInfo,
 			netInfo,
 			wolStatus,
-			autostartEnabled,
+			autostartEnabled: autostartConfig.enabled,
+			startHidden: autostartConfig.startHidden,
 			platform: process.platform,
 		};
 	});
@@ -349,12 +446,9 @@ function registerIpcHandlers() {
 		return configureWindowsWol();
 	});
 
-	ipcMain.handle('pulse:setAutostart', async (_event, enabled: boolean) => {
-		if (process.platform === 'win32') {
-			return setWindowsAutostart(enabled, process.execPath);
-		}
-		app.setLoginItemSettings({ openAtLogin: enabled });
-		return { ok: true, enabled };
+	ipcMain.handle('pulse:setAutostart', async (_event, enabled: boolean, startHidden?: boolean) => {
+		const resolvedHidden = typeof startHidden === 'boolean' ? startHidden : (loadState().startHidden ?? true);
+		return applyAutostartConfig(enabled, resolvedHidden);
 	});
 
 	ipcMain.handle('pulse:getAgentStatus', () => agentStatus);
@@ -440,20 +534,29 @@ function registerIpcHandlers() {
 	});
 }
 
-app.whenReady().then(() => {
-	Menu.setApplicationMenu(null);
-	if (!process.env.ELECTRON_RENDERER_URL) {
-		registerStaticExportProtocol();
-	}
-	registerIpcHandlers();
-	createMainWindow();
-	createTray();
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+	app.quit();
+} else {
+	app.on('second-instance', () => {
+		showMainWindow();
+	});
 
-	const initial = loadState();
-	if (initial.deviceId && initial.siteId && initial.userId) {
-		startAgentFromState(initial);
-	}
-});
+	app.whenReady().then(() => {
+		Menu.setApplicationMenu(null);
+		if (!process.env.ELECTRON_RENDERER_URL) {
+			registerStaticExportProtocol();
+		}
+		registerIpcHandlers();
+		createMainWindow();
+		createTray();
+
+		const initial = loadState();
+		if (initial.deviceId && initial.siteId && initial.userId) {
+			startAgentFromState(initial);
+		}
+	});
+}
 
 app.on('before-quit', () => {
 	isQuitting = true;

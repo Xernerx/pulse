@@ -14,6 +14,7 @@ export interface WizardCompletionPayload {
 	deviceType: DeviceType;
 	capabilities: DeviceCapabilities;
 	powerPolicy: PowerPolicy;
+	startHidden: boolean;
 }
 
 interface PermissionWizardProps {
@@ -43,6 +44,7 @@ export function PermissionWizard({ systemInfo, sites, initialSiteId, onCreateSit
 	const [remotePower, setRemotePower] = useState(true);
 	const [powerPolicy, setPowerPolicy] = useState<PowerPolicy>(getDefaultPowerPolicy(systemInfo.osInfo.suggestedDeviceType));
 	const [autostart, setAutostart] = useState(systemInfo.autostartEnabled);
+	const [startHidden, setStartHidden] = useState(systemInfo.startHidden ?? true);
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 
@@ -90,7 +92,7 @@ export function PermissionWizard({ systemInfo, sites, initialSiteId, onCreateSit
 		try {
 			let finalAutostart = enableAutostart;
 			if (window.pulseDesktop) {
-				const autoRes = await window.pulseDesktop.setAutostart(enableAutostart);
+				const autoRes = await window.pulseDesktop.setAutostart(enableAutostart, startHidden);
 				finalAutostart = autoRes.enabled;
 			}
 			setAutostart(finalAutostart);
@@ -113,6 +115,7 @@ export function PermissionWizard({ systemInfo, sites, initialSiteId, onCreateSit
 					wolConfigured,
 				},
 				powerPolicy,
+				startHidden,
 			});
 		} catch (err) {
 			setError(err instanceof Error ? err.message : 'Opslaan mislukt');
@@ -397,6 +400,8 @@ export function PermissionWizard({ systemInfo, sites, initialSiteId, onCreateSit
 							<p className="text-xs text-(--text-muted)">{t('wizard.step5Sub')}</p>
 						</div>
 					</div>
+
+					<Toggle checked={startHidden} onChange={setStartHidden} label={t('machine.permSilentLaunchLabel')} description={t('machine.permSilentLaunchDesc')} />
 
 					<div className="rounded-2xl border border-(--border)/10 bg-(--background)/55 p-4 text-xs text-(--text-muted)">
 						{t('wizard.currentStatus')} <strong className="text-(--text)">{autostart ? t('common.enabled') : t('common.disabled')}</strong>. {t('wizard.changeLaterHint')}

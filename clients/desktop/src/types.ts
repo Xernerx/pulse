@@ -15,6 +15,7 @@ export interface DesktopPersistedState {
 	powerPolicy?: PowerPolicy;
 	wizardCompleted?: boolean;
 	localServerEnabled?: boolean;
+	startHidden?: boolean;
 	locale?: PulseLocalePreference;
 	actionButtons?: {
 		ssh: boolean;
@@ -50,6 +51,7 @@ export interface SystemInfoSnapshot {
 		details?: string;
 	};
 	autostartEnabled: boolean;
+	startHidden: boolean;
 	platform: string;
 }
 
@@ -75,7 +77,7 @@ export interface PulseDesktopBridge {
 		status: SystemInfoSnapshot['wolStatus'];
 		error?: string;
 	}>;
-	setAutostart: (enabled: boolean) => Promise<{ ok: boolean; enabled: boolean; error?: string }>;
+	setAutostart: (enabled: boolean, startHidden?: boolean) => Promise<{ ok: boolean; enabled: boolean; startHidden: boolean; error?: string }>;
 	getAgentStatus: () => Promise<AgentStatusSnapshot>;
 	restartAgent: () => Promise<AgentStatusSnapshot>;
 	sendLocalWol: (macAddress: string, broadcastIp?: string) => Promise<{ packetsSent: number }>;

@@ -798,6 +798,7 @@ export default function DesktopAppPage() {
 						capabilities: enrolled.device.capabilities,
 						powerPolicy: enrolled.device.powerPolicy,
 						relayWsUrl: nextRelay,
+						startHidden: payload.startHidden,
 						wizardCompleted: true,
 					})
 				: state;
@@ -816,6 +817,7 @@ export default function DesktopAppPage() {
 					deviceType: payload.deviceType,
 					capabilities: payload.capabilities,
 					powerPolicy: payload.powerPolicy,
+					startHidden: payload.startHidden,
 					wizardCompleted: true,
 				})
 			: {
@@ -825,6 +827,7 @@ export default function DesktopAppPage() {
 					deviceType: payload.deviceType,
 					capabilities: payload.capabilities,
 					powerPolicy: payload.powerPolicy,
+					startHidden: payload.startHidden,
 					wizardCompleted: true,
 				};
 		setState(saved);
@@ -1002,8 +1005,9 @@ export default function DesktopAppPage() {
 	};
 
 	const handleTogglePermission = async (field: 'wolBridge' | 'remotePower' | 'autostart', nextVal: boolean) => {
+		const startHiddenPref = state.startHidden ?? systemInfo?.startHidden ?? true;
 		if (field === 'autostart' && window.pulseDesktop) {
-			await window.pulseDesktop.setAutostart(nextVal);
+			await window.pulseDesktop.setAutostart(nextVal, startHiddenPref);
 		}
 		const nextCaps = {
 			wolBridge: state.capabilities?.wolBridge ?? false,
@@ -1020,6 +1024,48 @@ export default function DesktopAppPage() {
 			}
 			const saved = window.pulseDesktop ? await window.pulseDesktop.saveState({ capabilities: nextCaps }) : { ...state, capabilities: nextCaps };
 			setState(saved);
+			if (field === 'autostart') {
+				setSystemInfo((prev) => (prev ? { ...prev, autostartEnabled: nextVal } : prev));
+			}
+			showToast('ok', t('toast.settingSaved'));
+		} catch (err) {
+			showToast('err', err instanceof Error ? err.message : 'Update failed');
+		}
+	};
+
+	const handleToggleSilentLaunch = async (nextHidden: boolean) => {
+		const autostartActive = Boolean(state.capabilities?.autostart ?? systemInfo?.autostartEnabled);
+		const enableAutostartToo = nextHidden && !autostartActive;
+		const finalAutostart = autostartActive || enableAutostartToo;
+		try {
+			if (window.pulseDesktop) {
+				if (finalAutostart) {
+					await window.pulseDesktop.setAutostart(true, nextHidden);
+				}
+				const nextCaps = enableAutostartToo
+					? {
+							wolBridge: state.capabilities?.wolBridge ?? false,
+							lanScanner: state.capabilities?.lanScanner ?? false,
+							remotePower: state.capabilities?.remotePower ?? false,
+							autostart: true,
+							wolConfigured: state.capabilities?.wolConfigured ?? false,
+						}
+					: state.capabilities;
+				if (enableAutostartToo && user && state.deviceId && nextCaps) {
+					await clientRef.current.updateDevice(state.deviceId, { capabilities: nextCaps });
+				}
+				const saved = await window.pulseDesktop.saveState({
+					startHidden: nextHidden,
+					...(nextCaps ? { capabilities: nextCaps } : {}),
+				});
+				setState(saved);
+			} else {
+				setState((prev) => ({
+					...prev,
+					startHidden: nextHidden,
+				}));
+			}
+			setSystemInfo((prev) => (prev ? { ...prev, startHidden: nextHidden, autostartEnabled: finalAutostart } : prev));
 			showToast('ok', t('toast.settingSaved'));
 		} catch (err) {
 			showToast('err', err instanceof Error ? err.message : 'Update failed');
@@ -2089,10 +2135,16 @@ export default function DesktopAppPage() {
 												description={t('machine.permPowerDesc')}
 											/>
 											<Toggle
-												checked={Boolean(state.capabilities?.autostart)}
+												checked={Boolean(state.capabilities?.autostart ?? systemInfo?.autostartEnabled)}
 												onChange={(v) => handleTogglePermission('autostart', v)}
 												label={t('machine.permAutostartLabel')}
 												description={t('machine.permAutostartDesc')}
+											/>
+											<Toggle
+												checked={Boolean(state.capabilities?.autostart ?? systemInfo?.autostartEnabled) && (state.startHidden ?? systemInfo?.startHidden ?? true)}
+												onChange={(v) => handleToggleSilentLaunch(v)}
+												label={t('machine.permSilentLaunchLabel')}
+												description={t('machine.permSilentLaunchDesc')}
 											/>
 										</div>
 
