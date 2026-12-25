@@ -31,6 +31,14 @@ export function getBootStatusPath(): string {
 	return path.join(getBootStateDir(), 'status.json');
 }
 
+export function getBootInstalledMarkerPath(): string {
+	return path.join(getBootStateDir(), 'installed.json');
+}
+
+export function getBootLogPath(): string {
+	return path.join(getBootStateDir(), 'boot-agent.log');
+}
+
 export function getBootScriptPath(): string {
 	return path.join(getBootBinDir(), 'boot-agent.js');
 }
@@ -89,12 +97,26 @@ export function readBootAgentLiveStatus(): BootAgentLiveStatus {
 	}
 }
 
+function hasInstalledMarker(): boolean {
+	try {
+		const markerPath = getBootInstalledMarkerPath();
+		if (!fs.existsSync(markerPath)) return false;
+		const parsed = JSON.parse(fs.readFileSync(markerPath, 'utf8')) as { installed?: boolean };
+		return Boolean(parsed.installed) && fs.existsSync(getBootScriptPath()) && fs.existsSync(getBootLauncherPath());
+	} catch {
+		return false;
+	}
+}
+
 export async function getBootServiceStatus(): Promise<BootServiceStatus> {
 	if (process.platform !== 'win32') {
 		return { supported: false, installed: false, running: false, connected: false };
 	}
 
 	const live = readBootAgentLiveStatus();
+	// Note: Windows hides NT AUTHORITY\SYSTEM scheduled tasks from non-elevated `schtasks /Query` calls
+	// (returning Access Denied / File Not Found). Check `schtasks` first, then fall back to the
+	// ProgramData installed marker written by the elevated installer and live status heartbeat.
 	try {
 		await execFileAsync('schtasks.exe', ['/Query', '/TN', BOOT_TASK_NAME], {
 			timeout: 3500,
@@ -107,9 +129,10 @@ export async function getBootServiceStatus(): Promise<BootServiceStatus> {
 			connected: live.connected,
 		};
 	} catch {
+		const installed = hasInstalledMarker() || live.alive;
 		return {
 			supported: true,
-			installed: false,
+			installed,
 			running: live.alive,
 			connected: live.connected,
 		};
@@ -176,12 +199,74 @@ function psSingleQuote(val: string): string {
 	return `'${val.replace(/'/g, "''")}'`;
 }
 
+function cleanupFiles(paths: string[]): void {
+	for (const p of paths) {
+		try {
+			if (fs.existsSync(p)) fs.unlinkSync(p);
+		} catch {
+			// ignore
+		}
+	}
+}
+
+async function runElevatedPs1(scriptBody: string, resultPath: string): Promise<{ ok: boolean; error?: string }> {
+	const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+	const ps1Path = path.join(os.tmpdir(), `xernerx-pulse-boot-elevated-${stamp}.ps1`);
+	const wrapped = [
+		`$ErrorActionPreference = 'Stop'`,
+		`try {`,
+		scriptBody,
+		`  Set-Content -Path ${psSingleQuote(resultPath)} -Value '{"ok":true}' -Encoding UTF8`,
+		`  exit 0`,
+		`} catch {`,
+		`  $errObj = @{ ok = $false; error = $_.Exception.Message } | ConvertTo-Json -Compress`,
+		`  try { Set-Content -Path ${psSingleQuote(resultPath)} -Value $errObj -Encoding UTF8 } catch {}`,
+		`  exit 1`,
+		`}`,
+	].join('\r\n');
+
+	fs.writeFileSync(ps1Path, wrapped, 'utf8');
+	const quotedPs1Arg = `'"${ps1Path.replace(/'/g, "''")}"'`;
+	const launcher = `$p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',${quotedPs1Arg}; exit $p.ExitCode`;
+
+	try {
+		await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', launcher], {
+			timeout: 60_000,
+			windowsHide: true,
+		});
+		if (fs.existsSync(resultPath)) {
+			try {
+				const parsed = JSON.parse(fs.readFileSync(resultPath, 'utf8').replace(/^\uFEFF/, '')) as { ok?: boolean; error?: string };
+				return { ok: Boolean(parsed.ok), error: parsed.error };
+			} catch {
+				// fall through
+			}
+		}
+		return { ok: true };
+	} catch (err) {
+		if (fs.existsSync(resultPath)) {
+			try {
+				const parsed = JSON.parse(fs.readFileSync(resultPath, 'utf8').replace(/^\uFEFF/, '')) as { ok?: boolean; error?: string };
+				if (parsed.error) return { ok: false, error: parsed.error };
+			} catch {
+				// fall through
+			}
+		}
+		return {
+			ok: false,
+			error: err instanceof Error ? err.message : 'UAC elevation cancelled or failed',
+		};
+	} finally {
+		cleanupFiles([ps1Path, resultPath]);
+	}
+}
+
 /**
  * Installs or removes the Windows Scheduled Task ("XernerxPulseBootAgent") running as SYSTEM at PC boot.
  * Uses a single Windows UAC prompt.
  *
  * Security: `bin\boot-agent.js` is locked to SYSTEM/Administrators only; only the non-executable
- * `state\agent-config.json` directory is writable by Users so the Desktop UI can sync permissions silently.
+ * `state\` directory is writable by Users so the Desktop UI can sync permissions silently.
  */
 export async function setWindowsBootService(
 	enabled: boolean,
@@ -201,8 +286,19 @@ export async function setWindowsBootService(
 	const binDir = getBootBinDir();
 	const stateDir = getBootStateDir();
 	const targetScript = getBootScriptPath();
+	const targetLauncher = getBootLauncherPath();
 	const targetConfig = getBootConfigPath();
 	const targetStatus = getBootStatusPath();
+	const targetInstalled = getBootInstalledMarkerPath();
+	const targetLog = getBootLogPath();
+	const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+	const resultPath = path.join(os.tmpdir(), `xernerx-pulse-boot-result-${stamp}.json`);
+
+	const stopRunningBootAgentSnippet = [
+		`Stop-ScheduledTask -TaskName ${psSingleQuote(BOOT_TASK_NAME)} -ErrorAction SilentlyContinue`,
+		`Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine -like '*boot-agent.js*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`,
+		`Start-Sleep -Milliseconds 300`,
+	].join('\r\n');
 
 	if (enabled) {
 		if (!state.userId || !state.deviceId || !state.siteId || !state.relayWsUrl) {
@@ -214,20 +310,37 @@ export async function setWindowsBootService(
 			};
 		}
 
-		// Stage bundled boot-agent.js + launcher .cmd + config JSON in temp so elevated PowerShell
-		// can copy them cleanly even when Electron runs packaged inside app.asar.
-		const targetLauncher = getBootLauncherPath();
-		const stamp = Date.now();
+		// Stage bundled boot-agent.js + launcher .cmd + config JSON + installed marker in temp
+		// so elevated PowerShell can copy them cleanly even when Electron runs inside app.asar.
 		const stageScript = path.join(os.tmpdir(), `xernerx-pulse-boot-agent-${stamp}.js`);
 		const stageLauncher = path.join(os.tmpdir(), `xernerx-pulse-boot-launcher-${stamp}.cmd`);
 		const stageConfig = path.join(os.tmpdir(), `xernerx-pulse-boot-config-${stamp}.json`);
+		const stageInstalled = path.join(os.tmpdir(), `xernerx-pulse-boot-installed-${stamp}.json`);
+
 		try {
 			const scriptContent = fs.readFileSync(bundledBootAgentPath);
 			fs.writeFileSync(stageScript, scriptContent);
-			const launcherBody = ['@echo off', 'set ELECTRON_RUN_AS_NODE=1', `"${electronExecPath}" "${targetScript}"`, ''].join('\r\n');
+			const launcherBody = ['@echo off', 'set "ELECTRON_RUN_AS_NODE=1"', `set "PULSE_BOOT_STATE_DIR=${stateDir}"`, `"${electronExecPath}" "${targetScript}" >> "${targetLog}" 2>&1`, ''].join(
+				'\r\n'
+			);
 			fs.writeFileSync(stageLauncher, launcherBody, 'utf8');
 			fs.writeFileSync(stageConfig, JSON.stringify(buildBootConfigPayload(state), null, 2), 'utf8');
+			fs.writeFileSync(
+				stageInstalled,
+				JSON.stringify(
+					{
+						installed: true,
+						taskName: BOOT_TASK_NAME,
+						electronExecPath,
+						installedAt: new Date().toISOString(),
+					},
+					null,
+					2
+				),
+				'utf8'
+			);
 		} catch (err) {
+			cleanupFiles([stageScript, stageLauncher, stageConfig, stageInstalled]);
 			const status = await getBootServiceStatus();
 			return {
 				ok: false,
@@ -238,69 +351,66 @@ export async function setWindowsBootService(
 
 		// Use well-known Windows SIDs (*S-1-5-18 SYSTEM, *S-1-5-32-544 Administrators, *S-1-5-32-545 Users)
 		// so icacls works identically on English, Dutch, and all other Windows locales.
-		const elevatedScript = [
-			`$ErrorActionPreference = 'Stop'`,
+		const cmdArg = `/d /c "${targetLauncher}"`;
+		const elevatedBody = [
 			`New-Item -ItemType Directory -Force -Path ${psSingleQuote(binDir)} | Out-Null`,
 			`New-Item -ItemType Directory -Force -Path ${psSingleQuote(stateDir)} | Out-Null`,
-			`Stop-ScheduledTask -TaskName ${psSingleQuote(BOOT_TASK_NAME)} -ErrorAction SilentlyContinue`,
+			stopRunningBootAgentSnippet,
 			`Copy-Item -Force -Path ${psSingleQuote(stageScript)} -Destination ${psSingleQuote(targetScript)}`,
 			`Copy-Item -Force -Path ${psSingleQuote(stageLauncher)} -Destination ${psSingleQuote(targetLauncher)}`,
 			`Copy-Item -Force -Path ${psSingleQuote(stageConfig)} -Destination ${psSingleQuote(targetConfig)}`,
-			`Remove-Item -Force -ErrorAction SilentlyContinue ${psSingleQuote(stageScript)}, ${psSingleQuote(stageLauncher)}, ${psSingleQuote(stageConfig)}`,
-			`icacls ${psSingleQuote(binDir)} /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null`,
-			`icacls ${psSingleQuote(stateDir)} /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)M' | Out-Null`,
-			`$action = New-ScheduledTaskAction -Execute ${psSingleQuote(targetLauncher)} -WorkingDirectory ${psSingleQuote(baseDir)}`,
+			`Copy-Item -Force -Path ${psSingleQuote(stageInstalled)} -Destination ${psSingleQuote(targetInstalled)}`,
+			`Remove-Item -Force -ErrorAction SilentlyContinue ${psSingleQuote(targetStatus)}`,
+			`icacls ${psSingleQuote(binDir)} /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /T | Out-Null`,
+			`icacls ${psSingleQuote(stateDir)} /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)M' /T | Out-Null`,
+			`$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument ${psSingleQuote(cmdArg)} -WorkingDirectory ${psSingleQuote(baseDir)}`,
 			`$trigger = New-ScheduledTaskTrigger -AtStartup`,
 			`$principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\\SYSTEM' -LogonType ServiceAccount -RunLevel Highest`,
 			`$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)`,
 			`Register-ScheduledTask -TaskName ${psSingleQuote(BOOT_TASK_NAME)} -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Xernerx Pulse pre-login background WOL-Bridge & Remote Power agent' -Force | Out-Null`,
+			`$verify = Get-ScheduledTask -TaskName ${psSingleQuote(BOOT_TASK_NAME)} -ErrorAction Stop`,
+			`if (-not $verify) { throw 'Scheduled task verification failed' }`,
 			`Start-ScheduledTask -TaskName ${psSingleQuote(BOOT_TASK_NAME)}`,
-		].join('; ');
+		].join('\r\n');
 
-		const encoded = Buffer.from(elevatedScript, 'utf16le').toString('base64');
-		const launcher = `Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand','${encoded}'`;
+		const execRes = await runElevatedPs1(elevatedBody, resultPath);
+		cleanupFiles([stageScript, stageLauncher, stageConfig, stageInstalled]);
 
-		try {
-			await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', launcher], { timeout: 60_000 });
-			// Give the boot agent a brief moment to write status.json
-			await new Promise((r) => setTimeout(r, 1500));
-			const status = await getBootServiceStatus();
-			return { ok: status.installed, status, ...(status.installed ? {} : { error: 'Scheduled task was not registered' }) };
-		} catch (err) {
-			try {
-				if (fs.existsSync(stageScript)) fs.unlinkSync(stageScript);
-				if (fs.existsSync(stageLauncher)) fs.unlinkSync(stageLauncher);
-				if (fs.existsSync(stageConfig)) fs.unlinkSync(stageConfig);
-			} catch {}
+		if (!execRes.ok) {
 			const status = await getBootServiceStatus();
 			return {
 				ok: false,
 				status,
-				error: err instanceof Error ? err.message : 'UAC elevation cancelled or failed',
+				error: execRes.error || 'Scheduled task installation failed',
 			};
 		}
+
+		// Wait up to ~4.5s for the newly started boot-agent to write its first live status.json
+		let status = await getBootServiceStatus();
+		for (let i = 0; i < 9 && !status.running; i += 1) {
+			await new Promise((r) => setTimeout(r, 500));
+			status = await getBootServiceStatus();
+		}
+
+		return {
+			ok: status.installed,
+			status,
+			...(status.installed ? {} : { error: 'Scheduled task was not registered' }),
+		};
 	}
 
 	// Disable & clean up
 	const elevatedRemove = [
-		`Stop-ScheduledTask -TaskName ${psSingleQuote(BOOT_TASK_NAME)} -ErrorAction SilentlyContinue`,
+		stopRunningBootAgentSnippet,
 		`Unregister-ScheduledTask -TaskName ${psSingleQuote(BOOT_TASK_NAME)} -Confirm:$false -ErrorAction SilentlyContinue`,
-		`Remove-Item -Force -ErrorAction SilentlyContinue ${psSingleQuote(targetConfig)}, ${psSingleQuote(targetStatus)}`,
-	].join('; ');
+		`Remove-Item -Force -ErrorAction SilentlyContinue ${psSingleQuote(targetConfig)}, ${psSingleQuote(targetStatus)}, ${psSingleQuote(targetInstalled)}`,
+	].join('\r\n');
 
-	const encoded = Buffer.from(elevatedRemove, 'utf16le').toString('base64');
-	const launcher = `Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand','${encoded}'`;
-
-	try {
-		await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', launcher], { timeout: 60_000 });
-		const status = await getBootServiceStatus();
-		return { ok: !status.installed, status };
-	} catch (err) {
-		const status = await getBootServiceStatus();
-		return {
-			ok: false,
-			status,
-			error: err instanceof Error ? err.message : 'UAC elevation cancelled or failed',
-		};
-	}
+	const removeRes = await runElevatedPs1(elevatedRemove, resultPath);
+	const status = await getBootServiceStatus();
+	return {
+		ok: removeRes.ok && !status.installed,
+		status,
+		...(removeRes.ok ? {} : { error: removeRes.error }),
+	};
 }

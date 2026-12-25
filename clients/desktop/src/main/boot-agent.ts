@@ -23,6 +23,24 @@ const PROGRAM_DATA = process.env.ProgramData || 'C:\\ProgramData';
 const STATE_DIR = process.env.PULSE_BOOT_STATE_DIR || path.join(PROGRAM_DATA, 'Xernerx Pulse', 'state');
 const CONFIG_PATH = process.env.PULSE_BOOT_CONFIG_PATH || path.join(STATE_DIR, 'agent-config.json');
 const STATUS_PATH = process.env.PULSE_BOOT_STATUS_PATH || path.join(STATE_DIR, 'status.json');
+const LOG_PATH = path.join(STATE_DIR, 'boot-agent.log');
+
+function log(message: string) {
+	try {
+		console.log(`[${new Date().toISOString()}] [boot-agent] ${message}`);
+	} catch {
+		// ignore stdout errors in detached Session 0
+	}
+}
+
+// Keep boot-agent.log bounded on startup
+try {
+	if (fs.existsSync(LOG_PATH) && fs.statSync(LOG_PATH).size > 512 * 1024) {
+		fs.writeFileSync(LOG_PATH, '', 'utf8');
+	}
+} catch {
+	// ignore
+}
 
 let agent: ReturnType<typeof createDeviceAgent> | null = null;
 let currentRawConfig = '';
@@ -55,18 +73,27 @@ function writeStatusFile() {
 function readConfig(): { raw: string; cfg: BootAgentConfigFile } | null {
 	try {
 		if (!fs.existsSync(CONFIG_PATH)) return null;
-		const raw = fs.readFileSync(CONFIG_PATH, 'utf8');
+		const raw = fs.readFileSync(CONFIG_PATH, 'utf8').replace(/^\uFEFF/, '');
 		const cfg = JSON.parse(raw) as BootAgentConfigFile;
 		return { raw, cfg };
-	} catch {
+	} catch (err) {
+		log(`Failed to read config: ${err instanceof Error ? err.message : String(err)}`);
 		return null;
 	}
 }
 
 function syncFromConfigFile() {
+	if (!fs.existsSync(CONFIG_PATH)) {
+		// Config removed (service uninstalled): shut down cleanly
+		log('Config file removed; shutting down boot agent.');
+		shutdown();
+		return;
+	}
+
 	const loaded = readConfig();
 	if (!loaded || loaded.cfg.disabled || !loaded.cfg.userId || !loaded.cfg.deviceId || !loaded.cfg.siteId || !loaded.cfg.relayWsUrl) {
 		if (agent) {
+			log('Config disabled or incomplete; stopping agent.');
 			agent.stop();
 			agent = null;
 			currentRawConfig = '';
@@ -117,6 +144,7 @@ function syncFromConfigFile() {
 		agent = null;
 	}
 
+	log(`Starting pre-login agent for "${cfg.name || osInfo.hostname}" (${cfg.deviceId}) -> ${cfg.relayWsUrl}`);
 	latestStatus = { connected: false, relayWsUrl: cfg.relayWsUrl! };
 	agent = createDeviceAgent({
 		relayWsUrl: cfg.relayWsUrl!,
@@ -129,6 +157,7 @@ function syncFromConfigFile() {
 		roaming: Boolean(cfg.roaming),
 		capabilities: nextCapabilities,
 		powerPolicy: nextPowerPolicy,
+		onLog: (entry) => log(entry),
 		onStatusChange: (next) => {
 			latestStatus = next;
 			writeStatusFile();
@@ -140,6 +169,7 @@ function syncFromConfigFile() {
 	writeStatusFile();
 }
 
+log(`Boot agent started (pid=${process.pid}, stateDir=${STATE_DIR})`);
 syncFromConfigFile();
 
 const pollTimer = setInterval(() => {
@@ -157,6 +187,14 @@ function shutdown() {
 	} catch {}
 	process.exit(0);
 }
+
+process.on('uncaughtException', (err) => {
+	log(`Uncaught exception: ${err.stack || err.message}`);
+});
+
+process.on('unhandledRejection', (reason) => {
+	log(`Unhandled rejection: ${reason instanceof Error ? reason.stack || reason.message : String(reason)}`);
+});
 
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
