@@ -80,9 +80,9 @@ const en = {
 	// Sidebar & Navigation
 	'nav.section.navigation': 'Navigation',
 	'nav.section.system': 'System',
-	'nav.devices': 'My Devices',
+	'nav.devices': 'Devices',
 	'nav.devicesSub': 'Dashboard & Wake-on-LAN',
-	'nav.networks': 'My Networks',
+	'nav.networks': 'Networks',
 	'nav.scanner': 'Network Scanner',
 	'nav.scannerSub': 'Find devices on your network',
 	'nav.thisMachine': 'This Machine',
@@ -439,9 +439,9 @@ const nl: Record<PulseTranslationKey, string> = {
 	// Sidebar & Navigation
 	'nav.section.navigation': 'Navigatie',
 	'nav.section.system': 'Systeem',
-	'nav.devices': 'Mijn Apparaten',
+	'nav.devices': 'Apparaten',
 	'nav.devicesSub': 'Dashboard & Wake-on-LAN',
-	'nav.networks': 'Mijn Netwerken',
+	'nav.networks': 'Netwerken',
 	'nav.scanner': 'Netwerk Scanner',
 	'nav.scannerSub': 'Apparaten in je netwerk vinden',
 	'nav.thisMachine': 'Deze Machine',

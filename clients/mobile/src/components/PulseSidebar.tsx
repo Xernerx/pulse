@@ -406,8 +406,8 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 		list.push(
 			{
 				id: 'nav-devices',
-				section: 'Navigatie',
-				label: 'Mijn Apparaten',
+				section: t('nav.section.navigation'),
+				label: t('nav.devices'),
 				iconText: '▣',
 				onSelect: () => {
 					setSelectedSiteId('all');
@@ -416,9 +416,9 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 			},
 			{
 				id: 'nav-scanner',
-				section: 'Navigatie',
-				label: 'Netwerk Scanner',
-				subtitle: 'Scan LAN voor App Devices & Generic apparaten',
+				section: t('nav.section.navigation'),
+				label: t('nav.scanner'),
+				subtitle: t('nav.scannerSub'),
 				iconText: '◎',
 				onSelect: () => {
 					if (pathname !== '/scan') router.replace('/scan');
