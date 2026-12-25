@@ -1,7 +1,7 @@
 {
 	"name": "@xernerx/pulse-desktop",
 	"productName": "Xernerx Pulse",
-	"version": "0.1.29",
+	"version": "0.1.30",
 	"private": true,
 	"description": "Xernerx Pulse — Local-first Wake-on-LAN & Device Mesh",
 	"author": "Xernerx Studios",
@@ -88,6 +88,7 @@
 			"artifactName": "Xernerx-Pulse-${version}-setup.${ext}"
 		},
 		"nsis": {
+			"include": "build/installer.nsh",
 			"oneClick": false,
 			"differentialPackage": true,
 			"perMachine": false,
