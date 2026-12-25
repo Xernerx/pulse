@@ -33,6 +33,9 @@ jobs:
             - name: Install deps
               run: pnpm install --frozen-lockfile
 
+            - name: Build Shared Packages
+              run: pnpm build:packages
+
             - name: Typecheck
               run: pnpm typecheck
 

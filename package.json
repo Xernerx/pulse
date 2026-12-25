@@ -12,7 +12,7 @@
 		"dev:mobile": "pnpm --filter @xernerx/pulse-mobile start",
 		"build:packages": "pnpm --filter @xernerx/pulse-shared build && pnpm --filter @xernerx/pulse-device-core build && pnpm --filter @xernerx/pulse-relay-core build",
 		"build": "pnpm --filter @xernerx/pulse-shared build && pnpm --filter @xernerx/pulse-device-core build && pnpm --filter @xernerx/pulse-relay-core build && pnpm --filter @xernerx/pulse-relay build && pnpm --filter @xernerx/pulse-headless build && pnpm --filter @xernerx/pulse-cloud build && pnpm --filter @xernerx/pulse-desktop build",
-		"typecheck": "pnpm -r typecheck",
+		"typecheck": "pnpm build:packages && pnpm -r typecheck",
 		"test": "pnpm --filter @xernerx/pulse-shared test && pnpm --filter @xernerx/pulse-relay-core test && pnpm --filter @xernerx/pulse-cloud test",
 		"format": "prettier --write .",
 		"commit": "node scripts/commit.mjs",
