@@ -1,51 +1,96 @@
-import { createDeviceAgent, detectOsInfo } from '@xernerx/pulse-device-core';
-import { getDefaultPowerPolicy, type DeviceType } from '@xernerx/pulse-shared';
+/** @format */
 
-const relayWsUrl = process.env.PULSE_RELAY_WS_URL || 'wss://relay.pulse.xernerx.com';
-const userId = process.env.PULSE_USER_ID;
-const deviceId = process.env.PULSE_DEVICE_ID;
-const siteId = process.env.PULSE_SITE_ID;
-const deviceToken = process.env.PULSE_DEVICE_TOKEN;
+import { createDeviceAgent, getPrimaryNetworkInfo, type DeviceAgent, type DeviceAgentStatus } from '@xernerx/pulse-device-core';
+import { buildDefaultConfig, deleteHeadlessConfig, getConfigFilePath, isEnrolledConfig, loadHeadlessConfig, saveHeadlessConfig, type HeadlessConfig } from './config.js';
+import { startHeadlessWebUi } from './web-ui.js';
 
-if (!userId || !deviceId || !siteId) {
-	console.error('[xernerx-pulse-headless] Missing required env vars: PULSE_USER_ID, PULSE_DEVICE_ID, PULSE_SITE_ID');
+let currentConfig: HeadlessConfig = loadHeadlessConfig();
+let activeAgent: DeviceAgent | null = null;
+let agentStatus: DeviceAgentStatus = {
+	connected: false,
+	relayWsUrl: currentConfig.relayWsUrl,
+};
+
+function startAgent(config: HeadlessConfig): void {
+	if (activeAgent) {
+		activeAgent.stop();
+		activeAgent = null;
+	}
+
+	if (!isEnrolledConfig(config)) {
+		agentStatus = { connected: false, relayWsUrl: config.relayWsUrl };
+		return;
+	}
+
+	activeAgent = createDeviceAgent({
+		relayWsUrl: config.relayWsUrl,
+		userId: config.userId!,
+		deviceId: config.deviceId!,
+		siteId: config.siteId!,
+		name: config.name,
+		deviceType: config.deviceType,
+		deviceToken: config.deviceToken,
+		capabilities: config.capabilities,
+		powerPolicy: config.powerPolicy,
+		onLog: (msg) => console.log(msg),
+		onStatusChange: (status) => {
+			agentStatus = status;
+			console.log(`[xernerx-pulse-headless] connected=${status.connected} relay=${status.relayWsUrl}`);
+		},
+	});
+
+	activeAgent.start();
+}
+
+startAgent(currentConfig);
+
+const webUiEnabled = process.env.PULSE_WEB_UI !== 'false';
+const webHost = process.env.PULSE_WEB_HOST || '0.0.0.0';
+const webPort = Number(process.env.PULSE_WEB_PORT || 4050);
+
+let webServer: Awaited<ReturnType<typeof startHeadlessWebUi>> | null = null;
+
+if (webUiEnabled) {
+	startHeadlessWebUi(
+		{
+			getConfig: () => currentConfig,
+			getAgentStatus: () => agentStatus,
+			applyConfig: (next) => {
+				currentConfig = next;
+				saveHeadlessConfig(next);
+				startAgent(next);
+			},
+			resetConfig: () => {
+				deleteHeadlessConfig();
+				currentConfig = buildDefaultConfig();
+				startAgent(currentConfig);
+			},
+			reconnect: () => {
+				startAgent(currentConfig);
+			},
+		},
+		{ host: webHost, port: webPort }
+	)
+		.then((srv) => {
+			webServer = srv;
+			const netInfo = getPrimaryNetworkInfo();
+			const lanUrl = netInfo?.lanIp ? `http://${netInfo.lanIp}:${webPort}` : `http://localhost:${webPort}`;
+			console.log(`[xernerx-pulse-headless] Setup & Status Web UI listening on ${lanUrl} (config: ${getConfigFilePath()})`);
+			if (!isEnrolledConfig(currentConfig)) {
+				console.log(`[xernerx-pulse-headless] Not enrolled yet — open ${lanUrl} in your browser to sign in and link this machine.`);
+			}
+		})
+		.catch((err) => {
+			console.error('[xernerx-pulse-headless] Failed to start Setup Web UI:', err);
+		});
+} else if (!isEnrolledConfig(currentConfig)) {
+	console.error('[xernerx-pulse-headless] Not enrolled and PULSE_WEB_UI=false. Provide PULSE_USER_ID, PULSE_DEVICE_ID, PULSE_SITE_ID or enable the Setup Web UI.');
 	process.exit(1);
 }
 
-const osInfo = detectOsInfo();
-const deviceType = (process.env.PULSE_DEVICE_TYPE as DeviceType | undefined) || osInfo.suggestedDeviceType;
-const defaultPolicy = getDefaultPowerPolicy(deviceType);
-
-const agent = createDeviceAgent({
-	relayWsUrl,
-	userId,
-	deviceId,
-	siteId,
-	name: process.env.PULSE_DEVICE_NAME || osInfo.hostname,
-	deviceType,
-	deviceToken,
-	capabilities: {
-		wolBridge: process.env.PULSE_WOL_BRIDGE !== 'false',
-		lanScanner: process.env.PULSE_LAN_SCANNER !== 'false',
-		remotePower: process.env.PULSE_REMOTE_POWER === 'true',
-		autostart: true,
-		wolConfigured: true,
-	},
-	powerPolicy: {
-		allowSleep: process.env.PULSE_ALLOW_SLEEP !== undefined ? process.env.PULSE_ALLOW_SLEEP === 'true' : defaultPolicy.allowSleep,
-		allowRestart: process.env.PULSE_ALLOW_RESTART !== undefined ? process.env.PULSE_ALLOW_RESTART === 'true' : defaultPolicy.allowRestart,
-		allowShutdown: process.env.PULSE_ALLOW_SHUTDOWN !== undefined ? process.env.PULSE_ALLOW_SHUTDOWN === 'true' : defaultPolicy.allowShutdown,
-	},
-	onLog: (msg) => console.log(msg),
-	onStatusChange: (status) => {
-		console.log(`[xernerx-pulse-headless] connected=${status.connected} relay=${status.relayWsUrl}`);
-	},
-});
-
-agent.start();
-
 const shutdown = () => {
-	agent.stop();
+	activeAgent?.stop();
+	webServer?.close();
 	process.exit(0);
 };
 process.on('SIGINT', shutdown);

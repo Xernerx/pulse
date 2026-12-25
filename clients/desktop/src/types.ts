@@ -83,7 +83,9 @@ export interface PulseDesktopBridge {
 	restartAgent: () => Promise<AgentStatusSnapshot>;
 	sendLocalWol: (macAddress: string, broadcastIp?: string) => Promise<{ packetsSent: number }>;
 	scanLocalLan: () => Promise<DiscoveredLanDevice[]>;
-	pingDevices: (targets: Array<{ deviceId: string; ip: string; ports?: number[] }>) => Promise<Array<{ deviceId: string; ip: string; online: boolean; latencyMs?: number }>>;
+	pingDevices: (
+		targets: Array<{ deviceId: string; ip?: string; macAddress?: string; ports?: number[]; forceSweep?: boolean }>
+	) => Promise<Array<{ deviceId: string; ip?: string; resolvedIp?: string; online: boolean; latencyMs?: number }>>;
 	toggleLocalServer: (enabled: boolean, config?: { port?: number; jwtSecret?: string; internalSecret?: string }) => Promise<{ running: boolean; port?: number }>;
 	getLocalServerStatus: () => Promise<{ running: boolean; port: number; connectedDevices: number }>;
 	launchSsh: (target: { host: string; user?: string; port?: number }) => Promise<{ ok: boolean }>;
