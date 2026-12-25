@@ -798,6 +798,18 @@ function registerIpcHandlers() {
 		return syncCloudflareFromState(updated);
 	});
 
+	ipcMain.handle('pulse:updateCloudflareBinary', async () => {
+		const currentState = loadState();
+		const bootLive = readBootAgentLiveStatus();
+		if (bootLive.alive && bootLive.cloudflare && (bootLive.cloudflare.enabled || bootLive.cloudflare.running)) {
+			syncBootAgentConfig(currentState, { cloudflareUpdateRequestedAt: Date.now() });
+		}
+		const updatedStatus = await getCloudflareManager().updateBinary(false);
+		const effective = getEffectiveCloudflareStatus(updatedStatus);
+		mainWindow?.webContents.send('pulse:cloudflareStatus', effective);
+		return effective;
+	});
+
 	ipcMain.handle('pulse:getAgentStatus', () => agentStatus);
 
 	ipcMain.handle('pulse:restartAgent', () => {

@@ -2136,6 +2136,29 @@ export default function DesktopAppPage() {
 		}
 	};
 
+	const handleUpdateCloudflareBinary = async () => {
+		if (!window.pulseDesktop?.updateCloudflareBinary) return;
+		const hadUpdate = Boolean(cfStatus.updateAvailable || !cfStatus.currentVersion);
+		setCfBusy(true);
+		showToast('pending', t('cf.statusUpdating'));
+		try {
+			const nextStatus = await window.pulseDesktop.updateCloudflareBinary();
+			setCfStatus(nextStatus);
+			const ver = nextStatus.currentVersion || nextStatus.latestVersion || 'latest';
+			if (nextStatus.lastError) {
+				showToast('err', nextStatus.lastError);
+			} else if (hadUpdate || nextStatus.managedByBootService) {
+				showToast('ok', t('cf.updatedToast', { version: ver }));
+			} else {
+				showToast('ok', t('cf.alreadyLatestToast', { version: ver }));
+			}
+		} catch (err) {
+			showToast('err', err instanceof Error ? err.message : 'Failed to update cloudflared');
+		} finally {
+			setCfBusy(false);
+		}
+	};
+
 	const handleToggleBootService = async (nextEnabled: boolean) => {
 		if (!window.pulseDesktop?.setBootService) return;
 		if (nextEnabled && (!user || !state.deviceId || !state.siteId)) {
@@ -3346,7 +3369,9 @@ export default function DesktopAppPage() {
 													<div>
 														<div className="flex flex-wrap items-center gap-2">
 															<h3 className="text-sm font-bold text-(--text)">{t('cf.title')}</h3>
-															{cfStatus.downloading ? (
+															{cfStatus.updating ? (
+																<Badge variant="accent">{t('cf.statusUpdating')}</Badge>
+															) : cfStatus.downloading ? (
 																<Badge variant="accent">{t('cf.statusDownloading')}</Badge>
 															) : cfStatus.connected ? (
 																<Badge variant="green">
@@ -3358,6 +3383,12 @@ export default function DesktopAppPage() {
 															) : (
 																<Badge variant="muted">{t('cf.statusStopped')}</Badge>
 															)}
+															{cfStatus.currentVersion &&
+																(cfStatus.updateAvailable && cfStatus.latestVersion ? (
+																	<Badge variant="orange">{t('cf.updateAvailable', { current: cfStatus.currentVersion, latest: cfStatus.latestVersion })}</Badge>
+																) : (
+																	<Badge variant="green">{t('cf.upToDate', { version: cfStatus.currentVersion })}</Badge>
+																))}
 														</div>
 														<p className="mt-0.5 text-xs text-(--text-muted)">{t('cf.subtitle')}</p>
 													</div>
@@ -3401,20 +3432,29 @@ export default function DesktopAppPage() {
 												)}
 
 												<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-													{cfStatus.configured ? (
+													<div className="flex flex-wrap items-center gap-2">
+														{cfStatus.configured && (
+															<Button
+																size="sm"
+																variant="ghost"
+																disabled={cfBusy}
+																onClick={() => void handleClearCloudflareTunnel()}
+																className="text-red-400 hover:text-red-300"
+															>
+																<Trash2 className="h-3.5 w-3.5" />
+																<span>{t('cf.clear')}</span>
+															</Button>
+														)}
 														<Button
 															size="sm"
-															variant="ghost"
-															disabled={cfBusy}
-															onClick={() => void handleClearCloudflareTunnel()}
-															className="text-red-400 hover:text-red-300"
+															variant={cfStatus.updateAvailable ? 'primary' : 'secondary'}
+															disabled={cfBusy || Boolean(cfStatus.updating || cfStatus.downloading)}
+															onClick={() => void handleUpdateCloudflareBinary()}
 														>
-															<Trash2 className="h-3.5 w-3.5" />
-															<span>{t('cf.clear')}</span>
+															<RefreshCw className={`h-3.5 w-3.5 ${cfStatus.updating || cfStatus.downloading ? 'animate-spin' : ''}`} />
+															<span>{t('cf.updateBtn')}</span>
 														</Button>
-													) : (
-														<div />
-													)}
+													</div>
 													<Button size="sm" loading={cfBusy} onClick={() => void handleSaveCloudflareTunnel(true)}>
 														<Cloud className="h-3.5 w-3.5" />
 														<span>{cfStatus.running ? t('cf.save') : t('cf.saveStart')}</span>

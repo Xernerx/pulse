@@ -15,6 +15,10 @@ export interface CloudflareTunnelStatus {
 	running: boolean;
 	connected: boolean;
 	downloading: boolean;
+	updating?: boolean;
+	currentVersion?: string;
+	latestVersion?: string;
+	updateAvailable?: boolean;
 	binaryPath?: string;
 	hostname?: string;
 	pid?: number;
@@ -31,15 +35,12 @@ export function extractCloudflareTunnelToken(raw?: string | null): string {
 	const trimmed = raw.trim();
 	if (!trimmed) return '';
 
-	// Look for `--token <val>` first
 	const flagMatch = /--token\s+["']?([^\s"']+)["']?/i.exec(trimmed);
 	if (flagMatch?.[1]) return flagMatch[1].trim();
 
-	// Look for `service install <val>`
 	const installMatch = /service\s+install\s+["']?([^\s"']+)["']?/i.exec(trimmed);
 	if (installMatch?.[1]) return installMatch[1].trim();
 
-	// Otherwise take the longest base64url-like token (Cloudflare tokens start with `eyJ`)
 	const parts = trimmed.split(/\s+/).map((p) => p.replace(/^["']|["']$/g, ''));
 	const eyToken = parts.find((p) => p.startsWith('eyJ') && p.length > 40);
 	if (eyToken) return eyToken;
@@ -52,35 +53,111 @@ export function getManagedCloudflaredPath(baseDir: string): string {
 	return path.join(baseDir, 'bin', binName);
 }
 
-export async function findCloudflaredBinary(managedDirs: string[] = []): Promise<string | null> {
-	const managedCandidates = managedDirs.map((dir) => getManagedCloudflaredPath(dir));
-	const systemCandidates =
-		process.platform === 'win32'
-			? [
-					'C:\\Program Files (x86)\\cloudflared\\cloudflared.exe',
-					'C:\\Program Files\\cloudflared\\cloudflared.exe',
-					path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WinGet', 'Links', 'cloudflared.exe'),
-					path.join(process.env.USERPROFILE || '', 'scoop', 'shims', 'cloudflared.exe'),
-				]
-			: ['/opt/homebrew/bin/cloudflared', '/usr/local/bin/cloudflared', '/usr/bin/cloudflared'];
+/**
+ * Parses a CalVer version like `2026.12.2` from `cloudflared --version` output or a GitHub tag.
+ */
+export function parseCloudflaredVersion(raw?: string | null): string | undefined {
+	if (!raw) return undefined;
+	const match = /\b(20\d{2}\.\d+\.\d+)\b/.exec(raw);
+	return match?.[1];
+}
 
-	for (const candidate of [...managedCandidates, ...systemCandidates]) {
+/**
+ * Returns true if `latest` is strictly newer than `current` (e.g. `2026.12.2` > `2026.7.3`).
+ */
+export function isNewerCloudflaredVersion(latest?: string | null, current?: string | null): boolean {
+	if (!latest || !current) return false;
+	const a = latest.split('.').map((n) => Number.parseInt(n, 10) || 0);
+	const b = current.split('.').map((n) => Number.parseInt(n, 10) || 0);
+	const len = Math.max(a.length, b.length);
+	for (let i = 0; i < len; i += 1) {
+		const av = a[i] ?? 0;
+		const bv = b[i] ?? 0;
+		if (av > bv) return true;
+		if (av < bv) return false;
+	}
+	return false;
+}
+
+export async function getCloudflaredVersion(binaryPath: string): Promise<string | undefined> {
+	if (!binaryPath || !fs.existsSync(binaryPath)) return undefined;
+	try {
+		const { stdout, stderr } = await execFileAsync(binaryPath, ['--version'], {
+			timeout: 3000,
+			windowsHide: true,
+		});
+		return parseCloudflaredVersion(`${stdout || ''} ${stderr || ''}`);
+	} catch {
+		return undefined;
+	}
+}
+
+let cachedLatestVersion: { version?: string; fetchedAt: number } = { fetchedAt: 0 };
+
+/**
+ * Fetches the latest official cloudflared release version from GitHub via the
+ * `/releases/latest` redirect (zero GitHub API rate limits), cached for 1 hour.
+ */
+export async function fetchLatestCloudflaredVersion(forceRefresh = false): Promise<string | undefined> {
+	const now = Date.now();
+	if (!forceRefresh && cachedLatestVersion.version && now - cachedLatestVersion.fetchedAt < 60 * 60 * 1000) {
+		return cachedLatestVersion.version;
+	}
+
+	try {
+		const controller = new AbortController();
+		const timer = setTimeout(() => controller.abort(), 5000);
+		const res = await fetch('https://github.com/cloudflare/cloudflared/releases/latest', {
+			method: 'HEAD',
+			redirect: 'follow',
+			signal: controller.signal,
+			headers: { 'User-Agent': 'Xernerx-Pulse-Desktop' },
+		});
+		clearTimeout(timer);
+		const ver = parseCloudflaredVersion(res.url);
+		if (ver) {
+			cachedLatestVersion = { version: ver, fetchedAt: now };
+			return ver;
+		}
+	} catch {
+		// Fall through to GitHub JSON API
+	}
+
+	try {
+		const controller = new AbortController();
+		const timer = setTimeout(() => controller.abort(), 5000);
+		const res = await fetch('https://api.github.com/repos/cloudflare/cloudflared/releases/latest', {
+			signal: controller.signal,
+			headers: { 'User-Agent': 'Xernerx-Pulse-Desktop', Accept: 'application/vnd.github+json' },
+		});
+		clearTimeout(timer);
+		if (res.ok) {
+			const json = (await res.json()) as { tag_name?: string };
+			const ver = parseCloudflaredVersion(json.tag_name);
+			if (ver) {
+				cachedLatestVersion = { version: ver, fetchedAt: now };
+				return ver;
+			}
+		}
+	} catch {
+		// Non-fatal when offline
+	}
+
+	return cachedLatestVersion.version;
+}
+
+/**
+ * Looks ONLY inside Pulse-managed directories so outdated system-wide `cloudflared`
+ * installations (Program Files / WinGet) never override Pulse's up-to-date managed binary.
+ */
+export function findManagedCloudflaredBinary(managedDirs: string[] = []): string | null {
+	for (const dir of managedDirs) {
+		const candidate = getManagedCloudflaredPath(dir);
 		if (candidate && fs.existsSync(candidate)) {
 			return candidate;
 		}
 	}
-
-	try {
-		const cmd = process.platform === 'win32' ? 'where.exe' : 'which';
-		const { stdout } = await execFileAsync(cmd, ['cloudflared'], { timeout: 2500, windowsHide: true });
-		const found = stdout
-			.split(/\r?\n/)
-			.map((line) => line.trim())
-			.find((line) => Boolean(line) && fs.existsSync(line));
-		return found || null;
-	} catch {
-		return null;
-	}
+	return null;
 }
 
 function getCloudflaredDownloadAsset(): { url: string; isTgz: boolean } {
@@ -96,20 +173,48 @@ function getCloudflaredDownloadAsset(): { url: string; isTgz: boolean } {
 	return { url: `${base}/cloudflared-linux-${arch}`, isTgz: false };
 }
 
-let inFlightDownload: Promise<string> | null = null;
+async function replaceFileWithRetry(tmpPath: string, targetPath: string): Promise<void> {
+	let lastErr: unknown;
+	for (let attempt = 0; attempt < 8; attempt += 1) {
+		try {
+			if (process.platform === 'win32' && fs.existsSync(targetPath)) {
+				try {
+					fs.unlinkSync(targetPath);
+				} catch {
+					// renameSync may still succeed or retry will catch once process handle closes
+				}
+			}
+			fs.renameSync(tmpPath, targetPath);
+			return;
+		} catch (err) {
+			lastErr = err;
+			await new Promise((r) => setTimeout(r, 300));
+		}
+	}
+	try {
+		fs.unlinkSync(tmpPath);
+	} catch {}
+	throw lastErr instanceof Error ? lastErr : new Error('Could not replace cloudflared binary (file is in use)');
+}
+
+const inFlightDownloads = new Map<string, Promise<string>>();
 
 /**
- * Ensures a usable `cloudflared` binary exists, automatically downloading the official
- * Cloudflare release into `installBaseDir/bin/` if not already installed on the machine.
+ * Ensures Pulse's own managed `cloudflared` binary exists in `installBaseDir/bin/`.
+ * Pass `forceDownload: true` to download and replace with the latest official GitHub release.
  */
-export async function ensureCloudflaredBinary(installBaseDir: string, extraSearchDirs: string[] = []): Promise<string> {
-	const existing = await findCloudflaredBinary([installBaseDir, ...extraSearchDirs]);
-	if (existing) return existing;
+export async function ensureCloudflaredBinary(installBaseDir: string, options?: { forceDownload?: boolean; extraSearchDirs?: string[] }): Promise<string> {
+	const targetPath = getManagedCloudflaredPath(installBaseDir);
+	if (!options?.forceDownload) {
+		const existing = findManagedCloudflaredBinary([installBaseDir, ...(options?.extraSearchDirs || [])]);
+		if (existing) return existing;
+	}
 
-	if (inFlightDownload) return inFlightDownload;
+	const key = `${targetPath}:${options?.forceDownload ? 'force' : 'init'}`;
+	const existingFlight = inFlightDownloads.get(key);
+	if (existingFlight) return existingFlight;
 
-	inFlightDownload = (async () => {
-		const targetPath = getManagedCloudflaredPath(installBaseDir);
+	const job = (async () => {
 		const binDir = path.dirname(targetPath);
 		fs.mkdirSync(binDir, { recursive: true });
 
@@ -147,7 +252,7 @@ export async function ensureCloudflaredBinary(installBaseDir: string, extraSearc
 			if (process.platform !== 'win32') {
 				fs.chmodSync(tmpPath, 0o755);
 			}
-			fs.renameSync(tmpPath, targetPath);
+			await replaceFileWithRetry(tmpPath, targetPath);
 		}
 
 		if (process.platform !== 'win32') {
@@ -155,10 +260,11 @@ export async function ensureCloudflaredBinary(installBaseDir: string, extraSearc
 		}
 		return targetPath;
 	})().finally(() => {
-		inFlightDownload = null;
+		inFlightDownloads.delete(key);
 	});
 
-	return inFlightDownload;
+	inFlightDownloads.set(key, job);
+	return job;
 }
 
 function getFreeLocalPort(): Promise<number> {
@@ -200,6 +306,7 @@ function probeLocalTcpPort(port: number, timeoutMs = 400): Promise<boolean> {
 
 /**
  * Manages a persistent `cloudflared tunnel run --token <token>` daemon process for THIS machine,
+ * always using Pulse's own managed binary with automatic version checking & updates,
  * plus on-demand `cloudflared access rdp` local client proxies for connecting to remote PCs.
  */
 export function createCloudflareManager(options: { installBaseDir: string; extraSearchDirs?: string[]; onStatusChange?: (status: CloudflareTunnelStatus) => void; onLog?: (msg: string) => void }) {
@@ -208,6 +315,7 @@ export function createCloudflareManager(options: { installBaseDir: string; extra
 	let desiredToken = '';
 	let desiredHostname: string | undefined;
 	let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+	let updateInFlight: Promise<CloudflareTunnelStatus> | null = null;
 	const accessTunnels = new Map<string, { proc: ChildProcess; port: number; hostname: string }>();
 
 	const status: CloudflareTunnelStatus = {
@@ -216,6 +324,7 @@ export function createCloudflareManager(options: { installBaseDir: string; extra
 		running: false,
 		connected: false,
 		downloading: false,
+		updating: false,
 	};
 
 	const emit = () => {
@@ -247,18 +356,44 @@ export function createCloudflareManager(options: { installBaseDir: string; extra
 		status.pid = undefined;
 	};
 
-	const launchDaemon = async () => {
+	const refreshVersionInfo = async (binPath?: string | null, forceLatestFetch = false) => {
+		const target = binPath || findManagedCloudflaredBinary([options.installBaseDir, ...(options.extraSearchDirs || [])]);
+		const [current, latest] = await Promise.all([target ? getCloudflaredVersion(target) : Promise.resolve(undefined), fetchLatestCloudflaredVersion(forceLatestFetch)]);
+		if (current) status.currentVersion = current;
+		if (latest) status.latestVersion = latest;
+		status.updateAvailable = isNewerCloudflaredVersion(latest, current);
+		return { current, latest, updateAvailable: Boolean(status.updateAvailable) };
+	};
+
+	// Quiet 24h background auto-update check so long-running PCs stay on the latest green cloudflared
+	const periodicUpdateTimer = setInterval(
+		() => {
+			if (!desiredEnabled || !desiredToken || status.updating || status.downloading) return;
+			void (async () => {
+				const info = await refreshVersionInfo(status.binaryPath, true);
+				if (info.updateAvailable) {
+					log(`New cloudflared version detected (${info.current} -> ${info.latest}); auto-updating...`);
+					await updateBinary(true);
+				}
+			})();
+		},
+		24 * 60 * 60 * 1000
+	);
+	periodicUpdateTimer.unref?.();
+
+	const launchDaemon = async (skipAutoUpdateCheck = false) => {
 		if (!desiredEnabled || !desiredToken) return;
 		if (tunnelProc && tunnelProc.exitCode === null && !tunnelProc.killed) return;
 
 		status.lastError = undefined;
-		let bin = await findCloudflaredBinary([options.installBaseDir, ...(options.extraSearchDirs || [])]);
+		let bin = findManagedCloudflaredBinary([options.installBaseDir]);
+
 		if (!bin) {
 			status.downloading = true;
 			emit();
-			log('cloudflared not found locally; downloading official release...');
+			log('Managed cloudflared not found; downloading latest official release...');
 			try {
-				bin = await ensureCloudflaredBinary(options.installBaseDir, options.extraSearchDirs || []);
+				bin = await ensureCloudflaredBinary(options.installBaseDir, { forceDownload: true });
 				log(`Downloaded cloudflared to ${bin}`);
 			} catch (err) {
 				status.downloading = false;
@@ -270,7 +405,27 @@ export function createCloudflareManager(options: { installBaseDir: string; extra
 			} finally {
 				status.downloading = false;
 			}
+		} else if (!skipAutoUpdateCheck) {
+			// Check if our managed binary is outdated before spawning, and auto-upgrade seamlessly
+			const versionInfo = await refreshVersionInfo(bin, false);
+			if (versionInfo.updateAvailable) {
+				status.updating = true;
+				status.downloading = true;
+				emit();
+				log(`Updating managed cloudflared (${versionInfo.current} -> ${versionInfo.latest})...`);
+				try {
+					bin = await ensureCloudflaredBinary(options.installBaseDir, { forceDownload: true });
+					log(`Updated cloudflared to ${versionInfo.latest}`);
+				} catch (err) {
+					log(`Auto-update skipped (${err instanceof Error ? err.message : String(err)}); launching existing binary`);
+				} finally {
+					status.updating = false;
+					status.downloading = false;
+				}
+			}
 		}
+
+		await refreshVersionInfo(bin, false);
 
 		if (!desiredEnabled || !desiredToken) {
 			emit();
@@ -295,7 +450,7 @@ export function createCloudflareManager(options: { installBaseDir: string; extra
 				if (!status.connected) {
 					status.connected = true;
 					status.lastError = undefined;
-					log('Cloudflare tunnel connected');
+					log(`Cloudflare tunnel connected (cloudflared ${status.currentVersion || 'unknown'})`);
 					emit();
 				}
 			} else if (/ERR\b|failed to|invalid tunnel|Unauthorized/i.test(text)) {
@@ -333,14 +488,71 @@ export function createCloudflareManager(options: { installBaseDir: string; extra
 				status.lastError = `cloudflared exited with code ${code}`;
 			}
 			emit();
-			if (desiredEnabled && desiredToken) {
+			if (desiredEnabled && desiredToken && !status.updating) {
 				clearReconnect();
 				reconnectTimer = setTimeout(() => {
-					void launchDaemon();
+					void launchDaemon(true);
 				}, 6000);
 			}
 		});
 	};
+
+	const updateBinary = async (force = false): Promise<CloudflareTunnelStatus> => {
+		if (updateInFlight) return updateInFlight;
+
+		updateInFlight = (async () => {
+			status.lastError = undefined;
+			const currentBin = findManagedCloudflaredBinary([options.installBaseDir]);
+			const versionInfo = await refreshVersionInfo(currentBin, true);
+
+			if (!force && currentBin && versionInfo.current && versionInfo.latest && !versionInfo.updateAvailable) {
+				emit();
+				return { ...status };
+			}
+
+			status.updating = true;
+			status.downloading = true;
+			emit();
+
+			const wasRunning = Boolean(tunnelProc);
+			if (wasRunning) {
+				stopDaemonProcess();
+				// Stop active access proxies so Windows releases file locks on cloudflared.exe
+				for (const entry of accessTunnels.values()) {
+					try {
+						entry.proc.kill();
+					} catch {}
+				}
+				accessTunnels.clear();
+				await new Promise((r) => setTimeout(r, 450));
+			}
+
+			try {
+				const bin = await ensureCloudflaredBinary(options.installBaseDir, { forceDownload: true });
+				status.binaryPath = bin;
+				await refreshVersionInfo(bin, true);
+				log(`cloudflared binary ready (v${status.currentVersion || 'latest'})`);
+			} catch (err) {
+				status.lastError = err instanceof Error ? err.message : 'Failed to update cloudflared';
+			} finally {
+				status.updating = false;
+				status.downloading = false;
+				emit();
+			}
+
+			if (desiredEnabled && desiredToken) {
+				await launchDaemon(true);
+			}
+			return { ...status };
+		})().finally(() => {
+			updateInFlight = null;
+		});
+
+		return updateInFlight;
+	};
+
+	// Populate initial version info lazily in the background
+	void refreshVersionInfo(undefined, false).then(() => emit());
 
 	return {
 		async sync(config: { enabled: boolean; token?: string; hostname?: string }): Promise<CloudflareTunnelStatus> {
@@ -371,6 +583,8 @@ export function createCloudflareManager(options: { installBaseDir: string; extra
 			return { ...status };
 		},
 
+		updateBinary,
+
 		async openAccessRdpProxy(hostname: string): Promise<{ ok: boolean; port?: number; error?: string }> {
 			const normalizedHost = hostname
 				.trim()
@@ -393,7 +607,7 @@ export function createCloudflareManager(options: { installBaseDir: string; extra
 
 			let bin: string;
 			try {
-				bin = await ensureCloudflaredBinary(options.installBaseDir, options.extraSearchDirs || []);
+				bin = await ensureCloudflaredBinary(options.installBaseDir, { extraSearchDirs: options.extraSearchDirs || [] });
 			} catch (err) {
 				return {
 					ok: false,
@@ -454,6 +668,7 @@ export function createCloudflareManager(options: { installBaseDir: string; extra
 		},
 
 		stopAll() {
+			clearInterval(periodicUpdateTimer);
 			desiredEnabled = false;
 			stopDaemonProcess();
 			for (const entry of accessTunnels.values()) {

@@ -22,6 +22,7 @@ interface BootAgentConfigFile {
 		enabled?: boolean;
 		token?: string;
 		hostname?: string;
+		updateRequestedAt?: number;
 	};
 }
 
@@ -51,6 +52,7 @@ try {
 let agent: ReturnType<typeof createDeviceAgent> | null = null;
 let currentRawConfig = '';
 let currentCoreKey = '';
+let lastHandledCfUpdateAt = 0;
 let latestStatus: DeviceAgentStatus = {
 	connected: false,
 	relayWsUrl: '',
@@ -117,6 +119,12 @@ function syncFromConfigFile() {
 	if (!loaded || loaded.cfg.disabled) {
 		void cloudflareManager.sync({ enabled: false });
 	} else {
+		const updateReq = loaded.cfg.cloudflareTunnel?.updateRequestedAt;
+		if (typeof updateReq === 'number' && updateReq > lastHandledCfUpdateAt) {
+			lastHandledCfUpdateAt = updateReq;
+			log('Cloudflare binary update requested from Desktop UI; updating managed cloudflared...');
+			void cloudflareManager.updateBinary(true);
+		}
 		void cloudflareManager.sync({
 			enabled: Boolean(loaded.cfg.cloudflareTunnel?.enabled),
 			token: loaded.cfg.cloudflareTunnel?.token,

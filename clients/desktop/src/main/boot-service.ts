@@ -151,7 +151,7 @@ export async function getBootServiceStatus(): Promise<BootServiceStatus> {
 	}
 }
 
-function buildBootConfigPayload(state: DesktopPersistedState) {
+function buildBootConfigPayload(state: DesktopPersistedState, options?: { cloudflareUpdateRequestedAt?: number }) {
 	if (!state.userId || !state.deviceId || !state.siteId || !state.relayWsUrl) {
 		return { disabled: true };
 	}
@@ -182,6 +182,7 @@ function buildBootConfigPayload(state: DesktopPersistedState) {
 					enabled: Boolean(state.cloudflareTunnel.enabled),
 					token: state.cloudflareTunnel.token,
 					hostname: state.cloudflareTunnel.hostname,
+					...(options?.cloudflareUpdateRequestedAt ? { updateRequestedAt: options.cloudflareUpdateRequestedAt } : {}),
 				}
 			: { enabled: false },
 	};
@@ -191,12 +192,12 @@ function buildBootConfigPayload(state: DesktopPersistedState) {
  * Silently updates the Boot Agent's JSON config if the Boot Service state directory exists.
  * Never triggers UAC — the boot-agent hot-reloads changes within ~4 seconds.
  */
-export function syncBootAgentConfig(state: DesktopPersistedState): boolean {
+export function syncBootAgentConfig(state: DesktopPersistedState, options?: { cloudflareUpdateRequestedAt?: number }): boolean {
 	if (process.platform !== 'win32') return false;
 	const configPath = getBootConfigPath();
 	if (!fs.existsSync(configPath)) return false;
 	try {
-		fs.writeFileSync(configPath, JSON.stringify(buildBootConfigPayload(state), null, 2), 'utf8');
+		fs.writeFileSync(configPath, JSON.stringify(buildBootConfigPayload(state, options), null, 2), 'utf8');
 		return true;
 	} catch {
 		return false;

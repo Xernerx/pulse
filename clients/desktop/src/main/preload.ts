@@ -37,6 +37,7 @@ const pulseDesktopApi = {
 	openExplorer: (target: { host?: string; mount?: string; isLocal?: boolean }) => ipcRenderer.invoke('pulse:openExplorer', target),
 	getCloudflareStatus: () => ipcRenderer.invoke('pulse:getCloudflareStatus'),
 	configureCloudflareTunnel: (config: { enabled: boolean; token?: string; hostname?: string; clearToken?: boolean }) => ipcRenderer.invoke('pulse:configureCloudflareTunnel', config),
+	updateCloudflareBinary: () => ipcRenderer.invoke('pulse:updateCloudflareBinary'),
 	onCloudflareStatus: (listener: (status: unknown) => void) => {
 		const wrapped = (_event: unknown, status: unknown) => listener(status);
 		ipcRenderer.on('pulse:cloudflareStatus', wrapped);

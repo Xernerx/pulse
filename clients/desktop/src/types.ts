@@ -49,6 +49,10 @@ export interface CloudflareTunnelStatusSnapshot {
 	running: boolean;
 	connected: boolean;
 	downloading: boolean;
+	updating?: boolean;
+	currentVersion?: string;
+	latestVersion?: string;
+	updateAvailable?: boolean;
 	binaryPath?: string;
 	hostname?: string;
 	pid?: number;
@@ -146,6 +150,7 @@ export interface PulseDesktopBridge {
 	openExplorer: (target: { host?: string; mount?: string; isLocal?: boolean }) => Promise<{ ok: boolean; path?: string; error?: string }>;
 	getCloudflareStatus: () => Promise<CloudflareTunnelStatusSnapshot>;
 	configureCloudflareTunnel: (config: { enabled: boolean; token?: string; hostname?: string; clearToken?: boolean }) => Promise<CloudflareTunnelStatusSnapshot>;
+	updateCloudflareBinary: () => Promise<CloudflareTunnelStatusSnapshot>;
 	onCloudflareStatus: (listener: (status: CloudflareTunnelStatusSnapshot) => void) => () => void;
 	onAgentStatus: (listener: (status: AgentStatusSnapshot) => void) => () => void;
 }
