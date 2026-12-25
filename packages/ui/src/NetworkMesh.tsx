@@ -39,7 +39,7 @@ import {
 	X,
 	Zap,
 } from 'lucide-react';
-import type { Device, NetworkSite, PowerAction, PulseTranslator } from '@xernerx/pulse-shared';
+import { supportsComputerActions, supportsWakeOnLan, type Device, type NetworkSite, type PowerAction, type PulseTranslator } from '@xernerx/pulse-shared';
 import { Badge, Button, Input } from './primitives';
 
 interface MeshPoint {
@@ -912,37 +912,39 @@ export function NetworkMesh({
 
 								<div className="flex flex-wrap items-center gap-1.5">
 									{!activeSelectedDevice.isOnline ? (
-										<Button size="sm" onClick={() => handleTriggerWake(activeSelectedDevice)} className="rounded-xl">
-											<Zap className="h-3.5 w-3.5" />
-											<span>{t('devices.wakeSend')}</span>
-										</Button>
+										supportsWakeOnLan(d) ? (
+											<Button size="sm" onClick={() => handleTriggerWake(activeSelectedDevice)} className="rounded-xl">
+												<Zap className="h-3.5 w-3.5" />
+												<span>{t('devices.wakeSend')}</span>
+											</Button>
+										) : null
 									) : (
 										<>
-											{host && onSshDevice && (
+											{host && onSshDevice && (supportsComputerActions(d) || d.deviceType === 'router') && (
 												<Button size="sm" variant="secondary" onClick={() => onSshDevice(d, host)} className="rounded-xl">
 													<Terminal className="h-3.5 w-3.5" />
 													<span>SSH</span>
 												</Button>
 											)}
-											{host && onVscodeDevice && (
+											{host && onVscodeDevice && supportsComputerActions(d) && (
 												<Button size="sm" variant="secondary" onClick={() => onVscodeDevice(d, host)} className="rounded-xl">
 													<Code2 className="h-3.5 w-3.5" />
 													<span>Code</span>
 												</Button>
 											)}
-											{(host || d.rdpHost) && onRdpDevice && (
+											{(host || d.rdpHost) && onRdpDevice && supportsComputerActions(d) && (
 												<Button size="sm" variant="secondary" onClick={() => onRdpDevice(d, d.rdpHost || host || '')} className="rounded-xl">
 													{d.rdpHost && d.rdpMode === 'cloudflare' ? <Cloud className="h-3.5 w-3.5 text-(--accent)" /> : <Monitor className="h-3.5 w-3.5" />}
 													<span>RDP</span>
 												</Button>
 											)}
-											{!d.consolePlatform && onConfigureRdpDevice && (
+											{supportsComputerActions(d) && onConfigureRdpDevice && (
 												<Button size="sm" variant="ghost" onClick={() => onConfigureRdpDevice(d)} className="rounded-xl">
 													<Monitor className="h-3.5 w-3.5" />
 													<span>{t('rdp.configureBtn')}</span>
 												</Button>
 											)}
-											{!d.consolePlatform && (host || isThisPc) && onOpenExplorer && (
+											{supportsComputerActions(d) && (host || isThisPc) && onOpenExplorer && (
 												<Button size="sm" variant="secondary" onClick={() => onOpenExplorer(d)} className="rounded-xl">
 													<FolderOpen className="h-3.5 w-3.5" />
 													<span>Explorer</span>

@@ -56,6 +56,27 @@ export function getDefaultPowerPolicy(deviceType: DeviceType): PowerPolicy {
 	};
 }
 
+const NON_WOL_DEVICE_TYPES = new Set<DeviceType>(['router', 'phone', 'tablet', 'tv', 'iot', 'printer', 'camera', 'audio']);
+const COMPUTER_DEVICE_TYPES = new Set<DeviceType>(['workstation', 'server', 'desktop', 'laptop', 'nas', 'other']);
+
+/**
+ * Returns true only for device profiles that actually support Wake-on-LAN or console network wake.
+ * Smart TVs, Chromecasts, routers, phones, tablets, IoT devices, printers, cameras, speakers, and PS3 return false.
+ */
+export function supportsWakeOnLan(device: { deviceType: DeviceType; consolePlatform?: ConsolePlatform }): boolean {
+	if (device.consolePlatform === 'ps3') return false;
+	if (device.consolePlatform === 'ps4' || device.consolePlatform === 'ps5') return true;
+	return !NON_WOL_DEVICE_TYPES.has(device.deviceType);
+}
+
+/**
+ * Returns true for computer/server profiles where SSH / VS Code / RDP / Explorer actions make sense.
+ */
+export function supportsComputerActions(device: { deviceType: DeviceType; consolePlatform?: ConsolePlatform }): boolean {
+	if (device.consolePlatform) return false;
+	return COMPUTER_DEVICE_TYPES.has(device.deviceType);
+}
+
 export const DeviceCapabilitiesSchema = z.object({
 	wolBridge: z.boolean().default(false),
 	lanScanner: z.boolean().default(false),
@@ -640,6 +661,201 @@ export const RelayDevicePresenceSchema = z.object({
 });
 export type RelayDevicePresence = z.infer<typeof RelayDevicePresenceSchema>;
 
+// --- Xernerx Panel Server (Master/Slave) Schemas ---
+
+export const PanelServerTelemetrySchema = z.object({
+	cpuPercent: z.number().min(0).max(100),
+	ramPercent: z.number().min(0).max(100),
+	ramUsedMb: z.number().nonnegative(),
+	ramTotalMb: z.number().nonnegative(),
+	storagePercent: z.number().min(0).max(100).optional(),
+	uptimeSeconds: z.number().nonnegative(),
+	lanIp: z.string().optional(),
+	publicIp: z.string().optional(),
+	os: DeviceOsSchema.default('linux'),
+	osVersion: z.string().optional(),
+	dockerConnected: z.boolean().default(false),
+	dockerVersion: z.string().optional(),
+	containersTotal: z.number().int().nonnegative().default(0),
+	containersRunning: z.number().int().nonnegative().default(0),
+	projectsCount: z.number().int().nonnegative().default(0),
+	imagesCount: z.number().int().nonnegative().optional(),
+	timestamp: z.string(),
+});
+export type PanelServerTelemetry = z.infer<typeof PanelServerTelemetrySchema>;
+
+export const PanelServerSchema = z.object({
+	id: z.string(),
+	userId: z.string(),
+	siteId: z.string().nullable().optional(),
+	name: z.string().min(1).max(100),
+	hostname: z.string().max(128).optional(),
+	hostIp: z.string().max(64).optional(),
+	lanIp: z.string().max(64).optional(),
+	publicIp: z.string().max(64).optional(),
+	panelPort: z.number().int().min(1).max(65535).default(4060),
+	panelPublicUrl: z.string().max(255).optional(),
+	headlessPort: z.number().int().min(1).max(65535).default(4050),
+	os: DeviceOsSchema.default('linux'),
+	osVersion: z.string().max(128).optional(),
+	online: z.boolean().default(false),
+	appVersion: z.string().max(32).optional(),
+	lastSeenAt: z.string().nullable().optional(),
+	telemetry: PanelServerTelemetrySchema.nullable().optional(),
+	createdAt: z.string(),
+	updatedAt: z.string(),
+});
+export type PanelServer = z.infer<typeof PanelServerSchema>;
+
+export const EnrollPanelServerInputSchema = z.object({
+	serverId: z.string().optional(),
+	siteId: z.string().optional(),
+	name: z.string().trim().min(1).max(100),
+	hostname: z.string().trim().max(128).optional(),
+	hostIp: z.string().trim().max(64).optional(),
+	lanIp: z.string().trim().max(64).optional(),
+	publicIp: z.string().trim().max(64).optional(),
+	panelPort: z.number().int().min(1).max(65535).default(4060),
+	panelPublicUrl: z.string().trim().max(255).optional(),
+	headlessPort: z.number().int().min(1).max(65535).default(4050),
+	os: DeviceOsSchema.default('linux'),
+	osVersion: z.string().trim().max(128).optional(),
+});
+export type EnrollPanelServerInput = z.infer<typeof EnrollPanelServerInputSchema>;
+
+export const UpdatePanelServerInputSchema = z.object({
+	name: z.string().trim().min(1).max(100).optional(),
+	siteId: z.string().nullable().optional(),
+	hostIp: z.string().trim().max(64).optional(),
+	panelPort: z.number().int().min(1).max(65535).optional(),
+	panelPublicUrl: z.string().trim().max(255).nullable().optional(),
+});
+export type UpdatePanelServerInput = z.infer<typeof UpdatePanelServerInputSchema>;
+
+export interface ResolvedPanelTarget {
+	mode: 'public' | 'lan' | 'relay';
+	directUrl?: string;
+}
+
+export function resolvePanelTarget(
+	server: Pick<PanelServer, 'siteId' | 'lanIp' | 'hostIp' | 'panelPort' | 'panelPublicUrl'>,
+	options?: { viewerSiteId?: string | null; viewerLanIp?: string | null }
+): ResolvedPanelTarget {
+	if (server.panelPublicUrl) {
+		return { mode: 'public', directUrl: server.panelPublicUrl.replace(/\/+$/, '') };
+	}
+	const port = server.panelPort || 4060;
+	const targetIp = server.lanIp || server.hostIp;
+	const sameSite = Boolean(options?.viewerSiteId && server.siteId && options.viewerSiteId === server.siteId);
+	if (targetIp && sameSite && isSameIpv4Slash24(options?.viewerLanIp, targetIp)) {
+		return { mode: 'lan', directUrl: `http://${targetIp}:${port}` };
+	}
+	return { mode: 'relay', directUrl: targetIp ? `http://${targetIp}:${port}` : undefined };
+}
+
+export const RelayPanelServerPresenceSchema = z.object({
+	serverId: z.string(),
+	siteId: z.string().nullable().optional(),
+	online: z.boolean(),
+	appVersion: z.string().max(32).optional(),
+	panelPort: z.number().int().optional(),
+	panelPublicUrl: z.string().optional(),
+	hostIp: z.string().optional(),
+	lanIp: z.string().optional(),
+	lastSeenAt: z.string(),
+	telemetry: PanelServerTelemetrySchema.optional(),
+});
+export type RelayPanelServerPresence = z.infer<typeof RelayPanelServerPresenceSchema>;
+
+export const PanelStreamChannelSchema = z.enum(['container-logs', 'deploy-logs', 'container-stats']);
+export type PanelStreamChannel = z.infer<typeof PanelStreamChannelSchema>;
+
+export const RelayPanelHelloSchema = z.object({
+	type: z.literal('panel:hello'),
+	userId: z.string(),
+	serverId: z.string(),
+	siteId: z.string().nullable().optional(),
+	name: z.string(),
+	hostname: z.string().optional(),
+	hostIp: z.string().optional(),
+	lanIp: z.string().optional(),
+	panelPort: z.number().int().default(4060),
+	panelPublicUrl: z.string().optional(),
+	headlessPort: z.number().int().default(4050).optional(),
+	os: DeviceOsSchema.default('linux').optional(),
+	osVersion: z.string().optional(),
+	appVersion: z.string().max(32).optional(),
+	serverToken: z.string().optional(),
+});
+export type RelayPanelHello = z.infer<typeof RelayPanelHelloSchema>;
+
+export const RelayPanelTelemetryMessageSchema = z.object({
+	type: z.literal('panel:telemetry'),
+	telemetry: PanelServerTelemetrySchema,
+});
+
+export const RelayPanelStreamChunkSchema = z.object({
+	type: z.literal('panel:stream-chunk'),
+	streamId: z.string(),
+	payload: z.unknown(),
+});
+
+export const RelayPanelStreamEndSchema = z.object({
+	type: z.literal('panel:stream-end'),
+	streamId: z.string(),
+	error: z.string().optional(),
+});
+
+export const RelayPanelToServerMessageSchema = z.discriminatedUnion('type', [
+	RelayPanelHelloSchema,
+	RelayPanelTelemetryMessageSchema,
+	RelayCommandResultMessageSchema,
+	RelayPanelStreamChunkSchema,
+	RelayPanelStreamEndSchema,
+]);
+export type RelayPanelToServerMessage = z.infer<typeof RelayPanelToServerMessageSchema>;
+
+export const RelayServerToPanelMessageSchema = z.discriminatedUnion('type', [
+	z.object({
+		type: z.literal('server:welcome'),
+		connectedAt: z.string(),
+	}),
+	z.object({
+		type: z.literal('command:panel-rpc'),
+		requestId: z.string(),
+		method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']),
+		path: z.string(),
+		query: z.record(z.string(), z.string()).optional(),
+		body: z.unknown().optional(),
+	}),
+	z.object({
+		type: z.literal('panel:stream-open'),
+		streamId: z.string(),
+		channel: PanelStreamChannelSchema,
+		params: z.record(z.string(), z.unknown()).default({}),
+	}),
+	z.object({
+		type: z.literal('panel:stream-close'),
+		streamId: z.string(),
+	}),
+]);
+export type RelayServerToPanelMessage = z.infer<typeof RelayServerToPanelMessageSchema>;
+
+export const RelayClientToServerMessageSchema = z.discriminatedUnion('type', [
+	z.object({
+		type: z.literal('panel:stream-subscribe'),
+		streamId: z.string(),
+		targetServerId: z.string(),
+		channel: PanelStreamChannelSchema,
+		params: z.record(z.string(), z.unknown()).default({}),
+	}),
+	z.object({
+		type: z.literal('panel:stream-unsubscribe'),
+		streamId: z.string(),
+	}),
+]);
+export type RelayClientToServerMessage = z.infer<typeof RelayClientToServerMessageSchema>;
+
 export const RelayServerToClientMessageSchema = z.discriminatedUnion('type', [
 	z.object({
 		type: z.literal('presence:snapshot'),
@@ -649,6 +865,16 @@ export const RelayServerToClientMessageSchema = z.discriminatedUnion('type', [
 		type: z.literal('presence:update'),
 		device: RelayDevicePresenceSchema,
 	}),
+	z.object({
+		type: z.literal('server:presence:snapshot'),
+		servers: z.array(RelayPanelServerPresenceSchema),
+	}),
+	z.object({
+		type: z.literal('server:presence:update'),
+		server: RelayPanelServerPresenceSchema,
+	}),
+	RelayPanelStreamChunkSchema,
+	RelayPanelStreamEndSchema,
 ]);
 export type RelayServerToClientMessage = z.infer<typeof RelayServerToClientMessageSchema>;
 
@@ -720,6 +946,16 @@ export const RelayDispatchRequestSchema = z.discriminatedUnion('command', [
 		command: z.literal('update'),
 		userId: z.string(),
 		targetDeviceId: z.string(),
+	}),
+	z.object({
+		command: z.literal('panel-rpc'),
+		userId: z.string(),
+		targetServerId: z.string(),
+		method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']),
+		path: z.string(),
+		query: z.record(z.string(), z.string()).optional(),
+		body: z.unknown().optional(),
+		timeoutMs: z.number().int().min(1000).max(60_000).optional(),
 	}),
 ]);
 export type RelayDispatchRequest = z.infer<typeof RelayDispatchRequestSchema>;

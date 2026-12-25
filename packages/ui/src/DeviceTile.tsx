@@ -40,7 +40,7 @@ import {
 	X,
 	Zap,
 } from 'lucide-react';
-import { resolveRdpTarget, type Device, type PowerAction, type PulseTranslator, type ResolvedRdpTarget } from '@xernerx/pulse-shared';
+import { resolveRdpTarget, supportsComputerActions, supportsWakeOnLan, type Device, type PowerAction, type PulseTranslator, type ResolvedRdpTarget } from '@xernerx/pulse-shared';
 
 export interface DeviceTileProps {
 	device: Device;
@@ -205,13 +205,15 @@ export function DeviceTile({
 	const osFullLabel = device.osVersion || osLabel;
 	const isConsole = device.deviceType === 'console' || Boolean(device.consolePlatform);
 	const isPs3 = device.consolePlatform === 'ps3';
+	const canWake = supportsWakeOnLan(device);
+	const isComputer = supportsComputerActions(device);
 	const isStandby = device.telemetry?.consoleState === 'standby';
 	const nowPlaying = device.telemetry?.nowPlaying;
 	const hasPs3Temps = typeof device.telemetry?.cpuTempC === 'number' || typeof device.telemetry?.gpuTempC === 'number';
 
 	const enabledShortcuts: Array<{ key: string; label: string; title?: string; icon: React.ReactNode; onClick: () => void }> = [];
 	if (device.online) {
-		if (host && showSsh && onSsh) {
+		if (host && showSsh && onSsh && (isComputer || device.deviceType === 'router')) {
 			enabledShortcuts.push({
 				key: 'ssh',
 				label: 'SSH',
@@ -219,7 +221,7 @@ export function DeviceTile({
 				onClick: () => onSsh(host),
 			});
 		}
-		if (host && showVscode && onVscode) {
+		if (host && showVscode && onVscode && isComputer) {
 			enabledShortcuts.push({
 				key: 'vscode',
 				label: 'Code',
@@ -227,7 +229,7 @@ export function DeviceTile({
 				onClick: () => onVscode(host),
 			});
 		}
-		if (rdpTarget && showRdp && onRdp) {
+		if (rdpTarget && showRdp && onRdp && isComputer) {
 			const rdpTitle =
 				rdpTarget.mode === 'cloudflare'
 					? `RDP • Cloudflare (${rdpTarget.host})`
@@ -530,7 +532,7 @@ export function DeviceTile({
 								<div className="text-[10px] text-white/55">{t('devices.infoNoTelemetry')}</div>
 							)}
 
-							{((onPing && host) || (!isConsole && onConfigureRdp)) && (
+							{((onPing && host) || (isComputer && onConfigureRdp)) && (
 								<div className="flex items-center justify-between gap-2 border-t border-white/10 pt-1 text-[11px]">
 									{onPing && host ? (
 										<span className="truncate text-white/60">
@@ -543,7 +545,7 @@ export function DeviceTile({
 										</span>
 									)}
 									<div className="flex shrink-0 items-center gap-1.5">
-										{!isConsole && onConfigureRdp && (
+										{isComputer && onConfigureRdp && (
 											<button
 												type="button"
 												title={device.rdpHost ? `${t('rdp.configureBtn')}: ${device.rdpHost}` : t('rdp.configureBtn')}
@@ -581,20 +583,33 @@ export function DeviceTile({
 			<div className="flex items-center justify-between gap-2 px-3 py-2.5">
 				{!device.online ? (
 					/* OFFLINE / REST MODE */
-					isPs3 ? (
+					!canWake ? (
 						<div className="flex h-8 w-full items-center justify-between gap-2 text-[11px] text-(--text-muted)">
 							<span className="truncate font-mono">{device.lanIp || device.macAddress}</span>
-							{onPing && host && (
-								<button
-									type="button"
-									disabled={isPinging}
-									onClick={onPing}
-									className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-(--border)/14 bg-(--background)/55 px-2.5 text-[11px] font-semibold text-(--text-muted) transition hover:border-(--accent)/45 hover:text-(--text)"
-								>
-									<Activity className={`h-3 w-3 ${isPinging ? 'animate-spin text-(--accent)' : ''}`} />
-									<span>{t('devices.ping')}</span>
-								</button>
-							)}
+							<div className="flex shrink-0 items-center gap-1.5">
+								{host && onOpenUrl && ['router', 'nas', 'printer', 'iot', 'camera'].includes(device.deviceType) && (
+									<button
+										type="button"
+										title={`${t('scanner.openInBrowser')} (http://${host})`}
+										onClick={() => onOpenUrl(`http://${host}`)}
+										className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-(--border)/14 bg-(--background)/55 px-2.5 text-[11px] font-semibold text-(--text-muted) transition hover:border-(--accent)/45 hover:text-(--text)"
+									>
+										<ExternalLink className="h-3 w-3" />
+										<span>Web</span>
+									</button>
+								)}
+								{onPing && host && (
+									<button
+										type="button"
+										disabled={isPinging}
+										onClick={onPing}
+										className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-(--border)/14 bg-(--background)/55 px-2.5 text-[11px] font-semibold text-(--text-muted) transition hover:border-(--accent)/45 hover:text-(--text)"
+									>
+										<Activity className={`h-3 w-3 ${isPinging ? 'animate-spin text-(--accent)' : ''}`} />
+										<span>{t('devices.ping')}</span>
+									</button>
+								)}
+							</div>
 						</div>
 					) : (
 						<button

@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Image, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
-import type { Device, PowerAction } from '@xernerx/pulse-shared';
+import { supportsWakeOnLan, type Device, type PowerAction } from '@xernerx/pulse-shared';
 import { CloseIcon, DeviceTypeIcon, GlobeIcon, MonitorIcon, OsIcon } from '../src/components/PulseIcons';
 import { usePulseSidebar } from '../src/components/PulseSidebar';
 import { PulseConfirmModal } from '../src/components/PulseUi';
@@ -735,9 +735,11 @@ export default function MobileDashboardScreen() {
 							{/* Single Compact Context-Aware Action Row */}
 							<View style={styles.actionRow}>
 								{!isOnline ? (
-									isPs3 ? (
+									!supportsWakeOnLan(device) ? (
 										<View style={[styles.compactPill, { flex: 1, backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}>
-											<Text style={[styles.compactPillText, { color: palette.textMuted }]}>PS3 • Offline (geen netwerk-wake)</Text>
+											<Text style={[styles.compactPillText, { color: palette.textMuted }]}>
+												{device.lanIp || device.macAddress} • {t('common.offline')}
+											</Text>
 										</View>
 									) : (
 										<Pressable onPress={() => handleWake(device)} style={[styles.wakePillBtn, { backgroundColor: palette.accent }]}>

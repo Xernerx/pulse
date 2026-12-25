@@ -436,7 +436,7 @@ async function probeHost(ip: string, ports: number[]): Promise<{ online: boolean
 }
 
 export async function pingTargets(targets: PingTarget[]): Promise<PingTargetResult[]> {
-	const defaultPorts = [22, 80, 135, 443, 445, 3389, 5000, 8080];
+	const defaultPorts = [22, 80, 135, 443, 445, 554, 631, 3389, 5000, 8001, 8008, 8009, 8080, 8123, 8443, 9100, 62078];
 
 	const firstPass = await Promise.all(
 		targets.map(async (target): Promise<{ target: PingTarget; result: PingTargetResult }> => {
