@@ -2409,6 +2409,33 @@ export default function DesktopAppPage() {
 								</span>
 							</button>
 						)}
+						{!sidebarCollapsed && (
+							<div className="mt-2.5 flex items-center justify-center gap-2 text-[10.5px] text-(--text-muted)">
+								<button
+									type="button"
+									onClick={() =>
+										window.pulseDesktop
+											? void window.pulseDesktop.openExternalUrl('https://xernerx.com/terms')
+											: window.open('https://xernerx.com/terms', '_blank', 'noopener,noreferrer')
+									}
+									className="cursor-pointer transition hover:text-(--text)"
+								>
+									{t('legal.termsShort')}
+								</button>
+								<span aria-hidden="true">·</span>
+								<button
+									type="button"
+									onClick={() =>
+										window.pulseDesktop
+											? void window.pulseDesktop.openExternalUrl('https://xernerx.com/privacy')
+											: window.open('https://xernerx.com/privacy', '_blank', 'noopener,noreferrer')
+									}
+									className="cursor-pointer transition hover:text-(--text)"
+								>
+									{t('legal.privacyShort')}
+								</button>
+							</div>
+						)}
 					</div>
 				</aside>
 
@@ -3387,6 +3414,32 @@ export default function DesktopAppPage() {
 					<Button type="submit" loading={authLoading} className="w-full" size="lg">
 						{authLoading ? t('modal.connectingSyncing') : authMode === 'login' ? t('modal.loginAndSync') : t('modal.registerAndSync')}
 					</Button>
+
+					<p className="text-center text-[11px] leading-relaxed text-(--text-muted)">
+						{t('legal.agreePrefix')}{' '}
+						<button
+							type="button"
+							onClick={() =>
+								window.pulseDesktop ? void window.pulseDesktop.openExternalUrl('https://xernerx.com/terms') : window.open('https://xernerx.com/terms', '_blank', 'noopener,noreferrer')
+							}
+							className="cursor-pointer font-semibold text-(--text) underline decoration-(--border)/40 underline-offset-2 transition hover:text-(--accent)"
+						>
+							{t('legal.terms')}
+						</button>{' '}
+						{t('legal.and')}{' '}
+						<button
+							type="button"
+							onClick={() =>
+								window.pulseDesktop
+									? void window.pulseDesktop.openExternalUrl('https://xernerx.com/privacy')
+									: window.open('https://xernerx.com/privacy', '_blank', 'noopener,noreferrer')
+							}
+							className="cursor-pointer font-semibold text-(--text) underline decoration-(--border)/40 underline-offset-2 transition hover:text-(--accent)"
+						>
+							{t('legal.privacy')}
+						</button>
+						.
+					</p>
 				</form>
 			</Modal>
 

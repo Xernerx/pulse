@@ -1003,7 +1003,7 @@ export default function PulseCloudDashboard() {
 						</Button>
 					</form>
 
-					<div className="mt-5 border-t border-(--border)/10 pt-4 text-center">
+					<div className="mt-5 space-y-3 border-t border-(--border)/10 pt-4 text-center">
 						<button
 							type="button"
 							onClick={() => setShowDownloads(true)}
@@ -1012,6 +1012,27 @@ export default function PulseCloudDashboard() {
 							<Download className="h-3.5 w-3.5 text-(--accent)" />
 							<span>{t('header.downloadApps')}</span>
 						</button>
+						<p className="text-[11px] leading-relaxed text-(--text-muted)">
+							{t('legal.agreePrefix')}{' '}
+							<a
+								href="https://xernerx.com/terms"
+								target="_blank"
+								rel="noopener noreferrer"
+								className="font-semibold text-(--text) underline decoration-(--border)/40 underline-offset-2 transition hover:text-(--accent)"
+							>
+								{t('legal.terms')}
+							</a>{' '}
+							{t('legal.and')}{' '}
+							<a
+								href="https://xernerx.com/privacy"
+								target="_blank"
+								rel="noopener noreferrer"
+								className="font-semibold text-(--text) underline decoration-(--border)/40 underline-offset-2 transition hover:text-(--accent)"
+							>
+								{t('legal.privacy')}
+							</a>
+							.
+						</p>
 					</div>
 				</div>
 
@@ -1181,6 +1202,17 @@ export default function PulseCloudDashboard() {
 								>
 									<LogOut className="h-3.5 w-3.5" />
 								</button>
+							</div>
+						)}
+						{!sidebarCollapsed && (
+							<div className="mt-2.5 flex items-center justify-center gap-2 text-[10.5px] text-(--text-muted)">
+								<a href="https://xernerx.com/terms" target="_blank" rel="noopener noreferrer" className="transition hover:text-(--text)">
+									{t('legal.termsShort')}
+								</a>
+								<span aria-hidden="true">·</span>
+								<a href="https://xernerx.com/privacy" target="_blank" rel="noopener noreferrer" className="transition hover:text-(--text)">
+									{t('legal.privacyShort')}
+								</a>
 							</div>
 						)}
 					</div>

@@ -427,6 +427,14 @@ const en = {
 	'rdp.configureBtn': 'Remote RDP',
 	'rdp.configured': 'Configured',
 
+	// Legal
+	'legal.terms': 'Terms of Service',
+	'legal.privacy': 'Privacy Policy',
+	'legal.termsShort': 'Terms',
+	'legal.privacyShort': 'Privacy',
+	'legal.agreePrefix': 'By continuing, you agree to our',
+	'legal.and': 'and',
+
 	// Downloads
 	'download.title': 'Download Xernerx Pulse',
 	'download.subtitle': 'Always downloads the latest release directly from GitHub',
@@ -859,6 +867,14 @@ const nl: Record<PulseTranslationKey, string> = {
 	'rdp.cleared': 'Remote RDP gewist voor {name}',
 	'rdp.configureBtn': 'Remote RDP',
 	'rdp.configured': 'Ingesteld',
+
+	// Legal
+	'legal.terms': 'Algemene voorwaarden',
+	'legal.privacy': 'Privacybeleid',
+	'legal.termsShort': 'Voorwaarden',
+	'legal.privacyShort': 'Privacy',
+	'legal.agreePrefix': 'Door verder te gaan ga je akkoord met onze',
+	'legal.and': 'en',
 
 	// Downloads
 	'download.title': 'Download Xernerx Pulse',

@@ -871,6 +871,16 @@ export default function MobileDashboardScreen() {
 				})
 			)}
 
+			<View style={{ marginTop: 16, marginBottom: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+				<Pressable onPress={() => void Linking.openURL('https://xernerx.com/terms')}>
+					<Text style={{ fontSize: 11, fontWeight: '600', color: palette.textMuted, textDecorationLine: 'underline' }}>{t('legal.terms')}</Text>
+				</Pressable>
+				<Text style={{ fontSize: 11, color: palette.textMuted }}>·</Text>
+				<Pressable onPress={() => void Linking.openURL('https://xernerx.com/privacy')}>
+					<Text style={{ fontSize: 11, fontWeight: '600', color: palette.textMuted, textDecorationLine: 'underline' }}>{t('legal.privacy')}</Text>
+				</Pressable>
+			</View>
+
 			<PulseConfirmModal
 				visible={Boolean(confirmModal)}
 				title={confirmModal?.title || ''}

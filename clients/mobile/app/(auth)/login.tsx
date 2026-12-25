@@ -1,7 +1,7 @@
 /** @format */
 
 import React, { useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { getPasswordChecks } from '@xernerx/pulse-shared';
 import { usePulseI18n } from '../../src/i18n';
@@ -159,6 +159,16 @@ export default function CloudSyncLoginScreen() {
 					<Pressable onPress={() => router.back()} style={styles.skipBtn}>
 						<Text style={[styles.skipBtnText, { color: palette.textMuted }]}>{t('modal.continueLocal')}</Text>
 					</Pressable>
+
+					<View style={styles.legalRow}>
+						<Pressable onPress={() => void Linking.openURL('https://xernerx.com/terms')}>
+							<Text style={[styles.legalLink, { color: palette.textMuted }]}>{t('legal.terms')}</Text>
+						</Pressable>
+						<Text style={[styles.legalDot, { color: palette.textMuted }]}>·</Text>
+						<Pressable onPress={() => void Linking.openURL('https://xernerx.com/privacy')}>
+							<Text style={[styles.legalLink, { color: palette.textMuted }]}>{t('legal.privacy')}</Text>
+						</Pressable>
+					</View>
 				</View>
 			</ScrollView>
 		</KeyboardAvoidingView>
@@ -196,4 +206,7 @@ const styles = StyleSheet.create({
 	primaryBtnText: { fontSize: 15, fontWeight: '800' },
 	skipBtn: { marginTop: 14, alignItems: 'center', paddingVertical: 8 },
 	skipBtnText: { fontSize: 12, fontWeight: '600' },
+	legalRow: { marginTop: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+	legalLink: { fontSize: 11, fontWeight: '600', textDecorationLine: 'underline' },
+	legalDot: { fontSize: 11 },
 });
