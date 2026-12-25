@@ -72,14 +72,18 @@ function OsIcon({ os, className = 'h-3.5 w-3.5' }: { os: Device['os']; className
 	return <Cpu className={className} />;
 }
 
-function HoverIconChip({ label, children }: { label: string; children: React.ReactNode }) {
+function HoverIconChip({ label, align = 'right', children }: { label: string; align?: 'left' | 'right'; children: React.ReactNode }) {
 	return (
 		<span
 			title={label}
 			className="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded-full border border-white/15 bg-black/50 text-white/85 backdrop-blur-md transition hover:border-white/35 hover:text-white"
 		>
 			{children}
-			<span className="pointer-events-none absolute bottom-full left-1/2 z-30 mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-lg border border-white/15 bg-zinc-950/95 px-2 py-1 text-[10px] font-semibold text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover/tip:opacity-100">
+			<span
+				className={`pointer-events-none absolute bottom-full z-30 mb-1.5 whitespace-nowrap rounded-lg border border-white/15 bg-zinc-950/95 px-2 py-1 text-[10px] font-semibold text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover/tip:opacity-100 ${
+					align === 'left' ? 'left-0' : 'right-0'
+				}`}
+			>
 				{label}
 			</span>
 		</span>
@@ -177,9 +181,12 @@ export function DeviceTile({
 						{device.capabilities.wolBridge && (
 							<span
 								title={t('devices.bridge')}
-								className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-emerald-400/30 bg-emerald-500/20 text-emerald-200 backdrop-blur-md"
+								className="group/bridge relative inline-flex h-6 w-6 items-center justify-center rounded-full border border-emerald-400/30 bg-emerald-500/20 text-emerald-200 backdrop-blur-md"
 							>
 								<Shield className="h-3 w-3" />
+								<span className="pointer-events-none absolute top-full left-0 z-30 mt-1.5 whitespace-nowrap rounded-lg border border-white/15 bg-zinc-950/95 px-2 py-1 text-[10px] font-semibold text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover/bridge:opacity-100">
+									{t('devices.bridge')}
+								</span>
 							</span>
 						)}
 					</div>

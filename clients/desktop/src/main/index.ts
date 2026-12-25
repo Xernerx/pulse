@@ -88,9 +88,9 @@ let cachedWolStatus: Awaited<ReturnType<typeof getWindowsWolStatus>> | null = nu
 let wolStatusPromise: Promise<Awaited<ReturnType<typeof getWindowsWolStatus>>> | null = null;
 let cachedWallpaper: { filePath: string; mtimeMs: number; size: number; dataUrl: string } | null = null;
 
-async function resolveDesktopWallpaperPath(): Promise<string | null> {
+async function resolveDesktopWallpaperCandidates(): Promise<string[]> {
+	const candidates: string[] = [];
 	if (process.platform === 'win32') {
-		const candidates: string[] = [];
 		try {
 			const { stdout } = await execFileAsync('reg.exe', ['query', 'HKCU\\Control Panel\\Desktop', '/v', 'WallPaper'], {
 				timeout: 2500,
@@ -104,21 +104,16 @@ async function resolveDesktopWallpaperPath(): Promise<string | null> {
 		if (process.env.APPDATA) {
 			candidates.push(path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Themes', 'TranscodedWallpaper'));
 		}
-		for (const candidate of candidates) {
-			if (candidate && fs.existsSync(candidate)) {
-				return candidate;
-			}
-		}
-		return null;
+		return candidates.filter((c) => Boolean(c) && fs.existsSync(c));
 	}
 
 	if (process.platform === 'darwin') {
 		try {
 			const { stdout } = await execFileAsync('osascript', ['-e', 'tell application "System Events" to get picture of current desktop'], { timeout: 2500 });
 			const p = stdout.trim();
-			if (p && fs.existsSync(p)) return p;
+			if (p && fs.existsSync(p)) candidates.push(p);
 		} catch {}
-		return null;
+		return candidates;
 	}
 
 	for (const key of ['picture-uri-dark', 'picture-uri']) {
@@ -127,35 +122,37 @@ async function resolveDesktopWallpaperPath(): Promise<string | null> {
 			const raw = stdout.trim().replace(/^['"]|['"]$/g, '');
 			if (!raw) continue;
 			const decoded = raw.startsWith('file://') ? decodeURIComponent(raw.slice(7)) : raw;
-			if (decoded && fs.existsSync(decoded)) return decoded;
+			if (decoded && fs.existsSync(decoded)) candidates.push(decoded);
 		} catch {}
 	}
-	return null;
+	return candidates;
 }
 
 async function captureDesktopWallpaperDataUrl(): Promise<string | null> {
-	const filePath = await resolveDesktopWallpaperPath();
-	if (!filePath) return null;
-	try {
-		const stat = fs.statSync(filePath);
-		if (cachedWallpaper && cachedWallpaper.filePath === filePath && cachedWallpaper.mtimeMs === stat.mtimeMs && cachedWallpaper.size === stat.size) {
-			return cachedWallpaper.dataUrl;
-		}
-		const buf = fs.readFileSync(filePath);
-		const img = nativeImage.createFromBuffer(buf);
-		if (img.isEmpty()) return null;
+	const candidates = await resolveDesktopWallpaperCandidates();
+	for (const filePath of candidates) {
+		try {
+			const stat = fs.statSync(filePath);
+			if (cachedWallpaper && cachedWallpaper.filePath === filePath && cachedWallpaper.mtimeMs === stat.mtimeMs && cachedWallpaper.size === stat.size) {
+				return cachedWallpaper.dataUrl;
+			}
+			const buf = fs.readFileSync(filePath);
+			const img = nativeImage.createFromBuffer(buf);
+			if (img.isEmpty()) continue;
 
-		let jpg = img.resize({ width: 520, quality: 'good' }).toJPEG(72);
-		if (jpg.length > 105_000) {
-			jpg = img.resize({ width: 420, quality: 'good' }).toJPEG(58);
+			let jpg = img.resize({ width: 520, quality: 'good' }).toJPEG(72);
+			if (jpg.length > 105_000) {
+				jpg = img.resize({ width: 420, quality: 'good' }).toJPEG(58);
+			}
+			const dataUrl = `data:image/jpeg;base64,${jpg.toString('base64')}`;
+			if (dataUrl.length > 155_000) continue;
+			cachedWallpaper = { filePath, mtimeMs: stat.mtimeMs, size: stat.size, dataUrl };
+			return dataUrl;
+		} catch {
+			continue;
 		}
-		const dataUrl = `data:image/jpeg;base64,${jpg.toString('base64')}`;
-		if (dataUrl.length > 155_000) return null;
-		cachedWallpaper = { filePath, mtimeMs: stat.mtimeMs, size: stat.size, dataUrl };
-		return dataUrl;
-	} catch {
-		return null;
 	}
+	return null;
 }
 
 function refreshWolStatusInBackground(): Promise<Awaited<ReturnType<typeof getWindowsWolStatus>>> {
