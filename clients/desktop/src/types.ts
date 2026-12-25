@@ -143,6 +143,7 @@ export interface PulseDesktopBridge {
 		missingCloudflared?: boolean;
 		error?: string;
 	}>;
+	openExplorer: (target: { host?: string; mount?: string; isLocal?: boolean }) => Promise<{ ok: boolean; path?: string; error?: string }>;
 	getCloudflareStatus: () => Promise<CloudflareTunnelStatusSnapshot>;
 	configureCloudflareTunnel: (config: { enabled: boolean; token?: string; hostname?: string; clearToken?: boolean }) => Promise<CloudflareTunnelStatusSnapshot>;
 	onCloudflareStatus: (listener: (status: CloudflareTunnelStatusSnapshot) => void) => () => void;

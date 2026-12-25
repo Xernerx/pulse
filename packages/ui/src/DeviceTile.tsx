@@ -453,13 +453,17 @@ export function DeviceTile({
 									{typeof device.telemetry.storagePercent === 'number' && (
 										<div
 											title={
-												device.telemetry.storageUsedGb !== undefined && device.telemetry.storageTotalGb !== undefined
-													? `${device.telemetry.storageUsedGb} / ${device.telemetry.storageTotalGb} GB`
-													: undefined
+												device.telemetry.storageVolumes && device.telemetry.storageVolumes.length > 0
+													? device.telemetry.storageVolumes.map((v) => `${v.mount} ${v.usedGb}/${v.totalGb} GB (${Math.round(v.percent)}%)`).join(' • ')
+													: device.telemetry.storageUsedGb !== undefined && device.telemetry.storageTotalGb !== undefined
+														? `${device.telemetry.storageUsedGb} / ${device.telemetry.storageTotalGb} GB`
+														: undefined
 											}
 										>
 											<div className="mb-1 flex items-center justify-between text-[10px]">
-												<span className="font-bold tracking-wider uppercase text-white/55">Disk</span>
+												<span className="font-bold tracking-wider uppercase text-white/55">
+													{device.telemetry.storageVolumes && device.telemetry.storageVolumes.length > 1 ? `Disk (${device.telemetry.storageVolumes.length})` : 'Disk'}
+												</span>
 												<span className="font-mono font-semibold text-white">{Math.round(device.telemetry.storagePercent)}%</span>
 											</div>
 											<div className="h-1.5 w-full overflow-hidden rounded-full bg-white/12">

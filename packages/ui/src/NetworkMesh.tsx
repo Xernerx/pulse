@@ -11,6 +11,7 @@ import {
 	Code2,
 	Cpu,
 	Download,
+	FolderOpen,
 	Gamepad2,
 	HardDrive,
 	Laptop,
@@ -77,6 +78,7 @@ export interface NetworkMeshProps {
 	onVscodeDevice?: (device: Device, host: string) => void;
 	onRdpDevice?: (device: Device, host: string) => void;
 	onConfigureRdpDevice?: (device: Device) => void;
+	onOpenExplorer?: (device: Device, mount?: string) => void;
 	onRenameSite?: (siteId: string, newName: string) => Promise<void>;
 	onDeleteSite?: (site: NetworkSite) => void;
 	onLearnCurrentNetwork?: (siteId: string) => Promise<void>;
@@ -195,6 +197,7 @@ export function NetworkMesh({
 	onVscodeDevice,
 	onRdpDevice,
 	onConfigureRdpDevice,
+	onOpenExplorer,
 	onRenameSite,
 	onDeleteSite,
 	onLearnCurrentNetwork,
@@ -773,6 +776,7 @@ export function NetworkMesh({
 			{activeSelectedDevice ? (
 				(() => {
 					const d = activeSelectedDevice.device;
+					const isThisPc = activeSelectedDevice.isThisPc;
 					const host = d.tailscaleIp || d.lanIp;
 					const ramUsedGb = d.telemetry ? (d.telemetry.ramUsedMb / 1024).toFixed(1) : null;
 					const ramTotalGb = d.telemetry ? (d.telemetry.ramTotalMb / 1024).toFixed(0) : null;
@@ -847,6 +851,12 @@ export function NetworkMesh({
 												<Button size="sm" variant="ghost" onClick={() => onConfigureRdpDevice(d)} className="rounded-xl">
 													<Monitor className="h-3.5 w-3.5" />
 													<span>{t('rdp.configureBtn')}</span>
+												</Button>
+											)}
+											{!d.consolePlatform && (host || isThisPc) && onOpenExplorer && (
+												<Button size="sm" variant="secondary" onClick={() => onOpenExplorer(d)} className="rounded-xl">
+													<FolderOpen className="h-3.5 w-3.5" />
+													<span>Explorer</span>
 												</Button>
 											)}
 											{d.kind === 'managed' && d.capabilities.remoteUpdate && onUpdateDevice && (
@@ -1023,11 +1033,60 @@ export function NetworkMesh({
 												</div>
 											)}
 
-											{typeof d.telemetry.storagePercent === 'number' && (
+											{d.telemetry.storageVolumes && d.telemetry.storageVolumes.length > 0 ? (
+												<div className="space-y-2">
+													{d.telemetry.storageVolumes.map((vol) => (
+														<div key={vol.mount}>
+															<div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
+																<span className="flex min-w-0 items-center gap-1.5 text-(--text-muted)">
+																	<HardDrive className="h-3 w-3 shrink-0 text-sky-400" />
+																	<span className="truncate font-mono font-semibold text-(--text)">{vol.mount}</span>
+																	{onOpenExplorer && (host || isThisPc) && (
+																		<button
+																			type="button"
+																			title={
+																				isThisPc
+																					? `Open ${vol.mount} in Explorer`
+																					: /^([A-Za-z]):?$/.test(vol.mount) && host
+																						? `Open \\\\${host}\\${vol.mount[0]!.toUpperCase()}$ in Explorer`
+																						: `Open ${host} in Explorer`
+																			}
+																			onClick={() => onOpenExplorer(d, vol.mount)}
+																			className="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md border border-(--border)/15 bg-(--foreground)/45 text-(--text-muted) transition hover:border-(--accent)/50 hover:bg-(--accent)/15 hover:text-(--accent)"
+																		>
+																			<FolderOpen className="h-3 w-3" />
+																		</button>
+																	)}
+																</span>
+																<span className="shrink-0 font-mono font-bold text-(--text)">
+																	{vol.percent}%
+																	<span className="font-normal text-(--text-muted)">
+																		{' '}
+																		({vol.usedGb}/{vol.totalGb} GB)
+																	</span>
+																</span>
+															</div>
+															<div className="h-1.5 w-full overflow-hidden rounded-full bg-(--border)/15">
+																<div className="h-full rounded-full bg-sky-400" style={{ width: `${Math.min(100, Math.max(2, vol.percent))}%` }} />
+															</div>
+														</div>
+													))}
+												</div>
+											) : typeof d.telemetry.storagePercent === 'number' ? (
 												<div>
-													<div className="mb-1 flex justify-between text-[11px]">
-														<span className="flex items-center gap-1 text-(--text-muted)">
+													<div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
+														<span className="flex items-center gap-1.5 text-(--text-muted)">
 															<HardDrive className="h-3 w-3 text-sky-400" /> Storage
+															{onOpenExplorer && (host || isThisPc) && (
+																<button
+																	type="button"
+																	title="Open in Explorer"
+																	onClick={() => onOpenExplorer(d)}
+																	className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-md border border-(--border)/15 bg-(--foreground)/45 text-(--text-muted) transition hover:border-(--accent)/50 hover:bg-(--accent)/15 hover:text-(--accent)"
+																>
+																	<FolderOpen className="h-3 w-3" />
+																</button>
+															)}
 														</span>
 														<span className="font-mono font-bold text-(--text)">
 															{d.telemetry.storagePercent}%
@@ -1043,7 +1102,7 @@ export function NetworkMesh({
 														<div className="h-full rounded-full bg-sky-400" style={{ width: `${Math.min(100, Math.max(2, d.telemetry.storagePercent))}%` }} />
 													</div>
 												</div>
-											)}
+											) : null}
 
 											<div className="flex flex-wrap items-center justify-between gap-2 border-t border-(--border)/10 pt-2 text-[11px]">
 												<span className="text-(--text-muted)">

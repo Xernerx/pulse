@@ -927,6 +927,33 @@ function registerIpcHandlers() {
 		await shell.openExternal(`rdp://full%20address=s:${addr}`);
 		return { ok: true, via: mode };
 	});
+
+	ipcMain.handle('pulse:openExplorer', async (_event, target: { host?: string; mount?: string; isLocal?: boolean }) => {
+		const rawMount = (target.mount || '').trim();
+		const driveMatch = /^([A-Za-z]):?\\?$/.exec(rawMount);
+
+		if (target.isLocal) {
+			const localPath = process.platform === 'win32' ? (driveMatch ? `${driveMatch[1]!.toUpperCase()}:\\` : rawMount || 'C:\\') : rawMount || '/';
+			const err = await shell.openPath(localPath);
+			return err ? { ok: false, path: localPath, error: err } : { ok: true, path: localPath };
+		}
+
+		const host = (target.host || '').trim();
+		if (!host) {
+			return { ok: false, error: 'Missing host address for Explorer' };
+		}
+
+		if (process.platform === 'win32') {
+			const shareSuffix = driveMatch ? `${driveMatch[1]!.toUpperCase()}$` : '';
+			const uncPath = shareSuffix ? `\\\\${host}\\${shareSuffix}` : `\\\\${host}\\`;
+			spawn('explorer.exe', [uncPath], { detached: true, stdio: 'ignore' }).unref();
+			return { ok: true, path: uncPath };
+		}
+
+		const smbUrl = driveMatch ? `smb://${host}/${driveMatch[1]!.toUpperCase()}$` : `smb://${host}/`;
+		await shell.openExternal(smbUrl);
+		return { ok: true, path: smbUrl };
+	});
 }
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();

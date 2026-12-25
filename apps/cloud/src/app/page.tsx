@@ -34,7 +34,6 @@ import {
 	createWolClient,
 	detectSystemLocale,
 	getPasswordChecks,
-	resolveRdpTarget,
 	type ConsolePlatform,
 	type Device,
 	type DeviceOs,
@@ -43,10 +42,9 @@ import {
 	type NetworkSite,
 	type PowerAction,
 	type PulseLocale,
-	type RdpMode,
 	type UserProfile,
 } from '@xernerx/pulse-shared';
-import { Badge, Button, ConfirmModal, DeviceTile, DownloadAppsModal, HeaderSearch, Input, Modal, NetworkMesh, RemoteRdpModal, Selector, ToastBanner, XernerxLogo } from '@xernerx/pulse-ui';
+import { Badge, Button, ConfirmModal, DeviceTile, DownloadAppsModal, HeaderSearch, Input, Modal, NetworkMesh, Selector, ToastBanner, XernerxLogo } from '@xernerx/pulse-ui';
 
 const STORAGE_TOKEN_KEY = 'xernerx_pulse_token';
 
@@ -161,7 +159,6 @@ export default function PulseCloudDashboard() {
 
 	// Modals
 	const [showDownloads, setShowDownloads] = useState(false);
-	const [rdpConfigDevice, setRdpConfigDevice] = useState<Device | null>(null);
 	const [showAddSite, setShowAddSite] = useState(false);
 	const [newSiteName, setNewSiteName] = useState('');
 	const [newSiteSubnet, setNewSiteSubnet] = useState('');
@@ -281,56 +278,6 @@ export default function PulseCloudDashboard() {
 			}
 		}
 	}, [user, devices, sites, pendingActions, showToast, t]);
-
-	const handleSaveRemoteRdp = useCallback(
-		async (device: Device, values: { rdpHost: string; rdpPort: number; rdpMode: RdpMode }) => {
-			const cleanedHost = values.rdpHost.trim() || undefined;
-			const nextMode: RdpMode = cleanedHost ? values.rdpMode : 'direct';
-			const nextPort = values.rdpPort || 3389;
-
-			setDevices((prev) =>
-				prev.map((d) =>
-					d.id === device.id
-						? {
-								...d,
-								rdpHost: cleanedHost,
-								rdpPort: nextPort,
-								rdpMode: nextMode,
-							}
-						: d
-				)
-			);
-			try {
-				await clientRef.current.updateDevice(device.id, {
-					rdpHost: cleanedHost ?? '',
-					rdpPort: nextPort,
-					rdpMode: nextMode,
-				});
-				showToast('ok', cleanedHost ? t('rdp.saved', { name: device.name }) : t('rdp.cleared', { name: device.name }));
-			} catch (err) {
-				showToast('err', err instanceof Error ? err.message : 'Failed to save Remote RDP settings');
-			}
-		},
-		[showToast, t]
-	);
-
-	const handleLaunchRdp = useCallback(
-		(device: Device) => {
-			const target = resolveRdpTarget(device, { preferRemote: true });
-			if (!target) {
-				showToast('err', t('action.rdpFailed', { error: 'No IP or Remote RDP address configured' }));
-				return;
-			}
-			if (target.mode === 'cloudflare') {
-				showToast('ok', t('action.rdpOpeningBrowser', { name: device.name, host: target.host }));
-				window.open(`https://${target.host}`, '_blank', 'noopener,noreferrer');
-				return;
-			}
-			showToast('ok', t('action.rdpOpening', { name: device.name, host: target.host }));
-			window.location.href = `rdp://${target.host}:${target.port}`;
-		},
-		[showToast, t]
-	);
 
 	const handleToggleDeviceNotify = useCallback(
 		async (device: Device) => {
@@ -1037,8 +984,6 @@ export default function PulseCloudDashboard() {
 				</div>
 
 				<DownloadAppsModal open={showDownloads} onClose={() => setShowDownloads(false)} t={t} />
-
-				<RemoteRdpModal device={rdpConfigDevice} onClose={() => setRdpConfigDevice(null)} onSave={handleSaveRemoteRdp} t={t} />
 			</div>
 		);
 	}
@@ -1260,23 +1205,10 @@ export default function PulseCloudDashboard() {
 													pendingActionLabel={getPendingActionLabel(device.id)}
 													isPinging={Boolean(pingingIds[device.id])}
 													showPowerControls={device.kind === 'managed' || device.consolePlatform === 'ps3'}
-													showSsh
-													showVscode
-													showRdp
 													onWake={() => handleWake(device)}
 													onPing={device.consolePlatform ? () => void handlePingConsole(device) : undefined}
 													onPower={(action) => requestPower(device, action)}
 													onOpenUrl={(url) => window.open(url, '_blank', 'noopener,noreferrer')}
-													onSsh={(host) => {
-														showToast('ok', t('action.sshOpening', { name: device.name, host }));
-														window.location.href = `ssh://${device.sshUser ? `${device.sshUser}@` : ''}${host}:${device.sshPort}`;
-													}}
-													onVscode={(host) => {
-														showToast('ok', t('action.vscodeOpening', { name: device.name, host }));
-														window.location.href = `vscode://vscode-remote/ssh-remote+${device.sshUser ? `${device.sshUser}@` : ''}${host}/`;
-													}}
-													onRdp={() => handleLaunchRdp(device)}
-													onConfigureRdp={!device.consolePlatform ? () => setRdpConfigDevice(device) : undefined}
 													onToggleNotify={() => void handleToggleDeviceNotify(device)}
 													onUpdate={device.capabilities.remoteUpdate ? () => requestRemoteUpdate(device) : undefined}
 													isUpdating={Boolean(updatingIds[device.id])}
@@ -1359,14 +1291,6 @@ export default function PulseCloudDashboard() {
 														onWakeDevice={(d) => void handleWake(d)}
 														onPowerDevice={(d, action) => requestPower(d, action)}
 														onUpdateDevice={(d) => requestRemoteUpdate(d)}
-														onSshDevice={(d, host) => {
-															window.location.href = `ssh://${d.sshUser ? `${d.sshUser}@` : ''}${host}:${d.sshPort}`;
-														}}
-														onVscodeDevice={(d, host) => {
-															window.location.href = `vscode://vscode-remote/ssh-remote+${d.sshUser ? `${d.sshUser}@` : ''}${host}/`;
-														}}
-														onRdpDevice={(d) => handleLaunchRdp(d)}
-														onConfigureRdpDevice={(d) => setRdpConfigDevice(d)}
 														onRenameSite={handleRenameSite}
 														onDeleteSite={requestDeleteSite}
 														onScanSite={(siteId) => {
@@ -1695,8 +1619,6 @@ export default function PulseCloudDashboard() {
 			</Modal>
 
 			<DownloadAppsModal open={showDownloads} onClose={() => setShowDownloads(false)} t={t} />
-
-			<RemoteRdpModal device={rdpConfigDevice} onClose={() => setRdpConfigDevice(null)} onSave={handleSaveRemoteRdp} t={t} />
 
 			{/* Confirm Modal */}
 			<ConfirmModal

@@ -74,6 +74,15 @@ export const NetworkFingerprintSchema = z.object({
 });
 export type NetworkFingerprint = z.infer<typeof NetworkFingerprintSchema>;
 
+export const StorageVolumeSchema = z.object({
+	mount: z.string().max(128),
+	label: z.string().max(128).optional(),
+	usedGb: z.number().nonnegative(),
+	totalGb: z.number().nonnegative(),
+	percent: z.number().min(0).max(100),
+});
+export type StorageVolume = z.infer<typeof StorageVolumeSchema>;
+
 export const DeviceTelemetrySchema = z.object({
 	cpuPercent: z.number().min(0).max(100),
 	ramPercent: z.number().min(0).max(100),
@@ -82,6 +91,7 @@ export const DeviceTelemetrySchema = z.object({
 	storagePercent: z.number().min(0).max(100).optional(),
 	storageUsedGb: z.number().nonnegative().optional(),
 	storageTotalGb: z.number().nonnegative().optional(),
+	storageVolumes: z.array(StorageVolumeSchema).max(16).optional(),
 	uptimeSeconds: z.number().nonnegative(),
 	lanIp: z.string().optional(),
 	macAddress: z.string().optional(),

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import { promisify } from 'node:util';
-import { computeBroadcastIp, isValidMacAddress, normalizeMacAddress, type DeviceOs, type DeviceTelemetry, type DeviceType, type NetworkFingerprint } from '@xernerx/pulse-shared';
+import { computeBroadcastIp, isValidMacAddress, normalizeMacAddress, type DeviceOs, type DeviceTelemetry, type DeviceType, type NetworkFingerprint, type StorageVolume } from '@xernerx/pulse-shared';
 
 const execFileAsync = promisify(execFile);
 
@@ -199,24 +199,109 @@ function sampleCpuPercent(): number {
 	return Math.max(0, Math.min(100, Math.round(usage * 10) / 10));
 }
 
-function sampleStorageInfo(): { storagePercent?: number; storageUsedGb?: number; storageTotalGb?: number } {
+function statVolume(mountLabel: string, targetPath: string): StorageVolume | null {
 	try {
-		if (typeof fs.statfsSync !== 'function') return {};
-		const targetPath = os.platform() === 'win32' ? `${process.env.SystemDrive || 'C:'}\\` : '/';
+		if (typeof fs.statfsSync !== 'function') return null;
 		const stats = fs.statfsSync(targetPath);
 		const totalBytes = Number(stats.blocks) * Number(stats.bsize);
 		const freeBytes = Number(stats.bavail) * Number(stats.bsize);
-		if (!Number.isFinite(totalBytes) || totalBytes <= 0) return {};
-		const usedBytes = Math.max(0, totalBytes - freeBytes);
+		if (!Number.isFinite(totalBytes) || totalBytes <= 0) return null;
 		const gb = 1024 * 1024 * 1024;
+		const totalGb = Math.round((totalBytes / gb) * 10) / 10;
+		// Skip tiny virtual/EFI partitions (< 1 GB)
+		if (totalGb < 1) return null;
+		const usedBytes = Math.max(0, totalBytes - freeBytes);
+		const usedGb = Math.round((usedBytes / gb) * 10) / 10;
+		const percent = Math.max(0, Math.min(100, Math.round((usedBytes / totalBytes) * 1000) / 10));
 		return {
-			storagePercent: Math.max(0, Math.min(100, Math.round((usedBytes / totalBytes) * 1000) / 10)),
-			storageUsedGb: Math.round((usedBytes / gb) * 10) / 10,
-			storageTotalGb: Math.round((totalBytes / gb) * 10) / 10,
+			mount: mountLabel,
+			usedGb,
+			totalGb,
+			percent,
 		};
 	} catch {
-		return {};
+		return null;
 	}
+}
+
+function sampleStorageInfo(): {
+	storagePercent?: number;
+	storageUsedGb?: number;
+	storageTotalGb?: number;
+	storageVolumes?: StorageVolume[];
+} {
+	if (typeof fs.statfsSync !== 'function') return {};
+	const volumes: StorageVolume[] = [];
+	const platform = os.platform();
+
+	if (platform === 'win32') {
+		for (let code = 67; code <= 90; code += 1) {
+			const letter = String.fromCharCode(code);
+			const vol = statVolume(`${letter}:`, `${letter}:\\`);
+			if (vol) volumes.push(vol);
+		}
+	} else if (platform === 'darwin') {
+		const rootVol = statVolume('/', '/');
+		if (rootVol) volumes.push(rootVol);
+		try {
+			const entries = fs.readdirSync('/Volumes', { withFileTypes: true });
+			for (const entry of entries) {
+				if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+				const full = `/Volumes/${entry.name}`;
+				const vol = statVolume(entry.name, full);
+				if (vol && (!rootVol || Math.abs(vol.totalGb - rootVol.totalGb) > 0.5 || Math.abs(vol.usedGb - rootVol.usedGb) > 0.5)) {
+					volumes.push(vol);
+				}
+			}
+		} catch {
+			// ignore
+		}
+	} else {
+		// Linux: inspect /proc/mounts for real block devices, deduplicated by device path
+		const seenDevices = new Set<string>();
+		const seenMounts = new Set<string>();
+		try {
+			const raw = fs.readFileSync('/proc/mounts', 'utf8');
+			for (const line of raw.split('\n')) {
+				const parts = line.trim().split(/\s+/);
+				if (parts.length < 3) continue;
+				const [dev, rawMount, fsType] = parts;
+				if (!dev || !rawMount || !fsType) continue;
+				if (!dev.startsWith('/dev/')) continue;
+				if (dev.startsWith('/dev/loop')) continue;
+				if (/^(squashfs|tmpfs|devtmpfs|overlay|proc|sysfs|cgroup2?|iso9660|vfat)$/i.test(fsType)) continue;
+				const mount = rawMount.replace(/\\040/g, ' ');
+				if (mount.startsWith('/boot') || mount.startsWith('/snap') || mount.startsWith('/var/lib/docker') || mount.startsWith('/run')) continue;
+				if (seenDevices.has(dev) || seenMounts.has(mount)) continue;
+				const vol = statVolume(mount, mount);
+				if (vol) {
+					seenDevices.add(dev);
+					seenMounts.add(mount);
+					volumes.push(vol);
+				}
+			}
+		} catch {
+			// fallback to root mount
+		}
+		if (volumes.length === 0) {
+			const rootVol = statVolume('/', '/');
+			if (rootVol) volumes.push(rootVol);
+		}
+	}
+
+	if (volumes.length === 0) return {};
+
+	const capped = volumes.slice(0, 12);
+	const totalGb = Math.round(capped.reduce((acc, v) => acc + v.totalGb, 0) * 10) / 10;
+	const usedGb = Math.round(capped.reduce((acc, v) => acc + v.usedGb, 0) * 10) / 10;
+	const percent = totalGb > 0 ? Math.max(0, Math.min(100, Math.round((usedGb / totalGb) * 1000) / 10)) : 0;
+
+	return {
+		storagePercent: percent,
+		storageUsedGb: usedGb,
+		storageTotalGb: totalGb,
+		storageVolumes: capped,
+	};
 }
 
 let cachedFingerprint: { value: NetworkFingerprint; expiresAt: number } | null = null;

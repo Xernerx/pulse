@@ -2742,6 +2742,22 @@ export default function DesktopAppPage() {
 														onVscodeDevice={window.pulseDesktop ? (d, host) => window.pulseDesktop?.launchVscode({ host, user: d.sshUser }) : undefined}
 														onRdpDevice={(d) => void handleLaunchRdp(d)}
 														onConfigureRdpDevice={(d) => setRdpConfigDevice(d)}
+														onOpenExplorer={
+															window.pulseDesktop
+																? (d, mount) => {
+																		const isThis =
+																			Boolean(localMac && d.macAddress.toUpperCase() === localMac) || Boolean(state.deviceId && d.id === state.deviceId);
+																		const host = d.lanIp || d.tailscaleIp;
+																		void window.pulseDesktop?.openExplorer({ host, mount, isLocal: isThis }).then((res) => {
+																			if (res?.ok && res.path) {
+																				showToast('ok', `Explorer: ${res.path}`);
+																			} else if (res?.error) {
+																				showToast('err', res.error);
+																			}
+																		});
+																	}
+																: undefined
+														}
 														onRenameSite={handleRenameSite}
 														onDeleteSite={requestDeleteSite}
 														onLearnCurrentNetwork={window.pulseDesktop ? handleLearnCurrentNetwork : undefined}
