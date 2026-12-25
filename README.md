@@ -1,67 +1,123 @@
 <!-- @format -->
 
 <p align="center">
-  <img src="./brand/banner.png" alt="Xernerx Pulse — Wake • Monitor • Control" width="100%" />
+  <img src="./brand/banner.png" alt="Xernerx Pulse Banner" width="100%">
 </p>
 
-<h1 align="center">Xernerx Pulse</h1>
+<p align="center">
+  <b>Local-first Wake-on-LAN, interactive device mesh, and cross-platform remote power orchestration.</b>
+</p>
 
 <p align="center">
-  <b>Wake • Monitor • Control</b><br />
-  Local-first Wake-on-LAN &amp; Device Control Platform met optionele <b>Xernerx Cloud Sync</b> (<code>@xernerx/pulse-*</code>).
+  <img src="https://img.shields.io/badge/status-active-success?style=for-the-badge&logo=none" alt="Status">
+  <img src="https://img.shields.io/badge/ecosystem-monorepo-informational?style=for-the-badge&logo=pnpm" alt="Ecosystem">
+  <img src="https://img.shields.io/badge/stack-Next.js_%7C_Electron_%7C_Expo_%7C_TypeScript-blue?style=for-the-badge&logo=next.js" alt="Tech Stack">
+</p>
+
+<p align="center">
+  <a href="https://pulse.xernerx.com"><img src="https://img.shields.io/badge/Cloud_Dashboard-pulse.xernerx.com-6c5ce7?style=flat-square&logo=vercel&logoColor=white" alt="Pulse Cloud"></a>
+  <a href="https://github.com/Xernerx/pulse/releases"><img src="https://img.shields.io/github/v/release/Xernerx/pulse?style=flat-square&label=Latest%20Release&color=6c5ce7" alt="Latest Release"></a>
+  <img src="https://api.xernerx.com/v1/status/badge.svg" alt="Xernerx Status" />
 </p>
 
 ---
 
-## Brand Assets (`brand/`)
+## 🧭 Ecosystem Directory
 
-| Asset           | Bestand                                                                     | Gebruik                                                      |
+### 🌐 Cloud & Real-Time Services (`apps/*`, `services/*`)
+
+| Service                                          | Dev Port | Production                                                         | Description                                                                                             |
+| :----------------------------------------------- | :------- | :----------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------ |
+| **[Pulse Cloud](./apps/cloud/package.json)**     | `4000`   | [`pulse.xernerx.com`](https://pulse.xernerx.com)                   | Next.js 16 + MongoDB web dashboard, REST API, device & site sync, wallpaper sync, and GitHub releases   |
+| **[Pulse Relay](./services/relay/package.json)** | `5000`   | [`wss://relay.pulse.xernerx.com`](https://relay.pulse.xernerx.com) | Fastify WebSocket relay broker routing real-time telemetry, WOL dispatches, LAN scans, and self-updates |
+
+### 💻 Native & Headless Clients (`clients/*`)
+
+| Client                                          | Platform / Port    | Distribution                                                 | Description                                                                                                     |
+| :---------------------------------------------- | :----------------- | :----------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------- |
+| **[Desktop](./clients/desktop/package.json)**   | Electron (`:4001`) | [GitHub Releases](https://github.com/Xernerx/pulse/releases) | Windows, macOS & Linux app with silent tray boot, Windows pre-login agent, wallpaper capture, WOL & LAN scanner |
+| **[Mobile](./clients/mobile/package.json)**     | Expo SDK 59        | [Android APK](https://github.com/Xernerx/pulse/releases)     | React Native iOS/Android companion with local-first WOL, interactive mobile network mesh, and Cloud Sync        |
+| **[Headless](./clients/headless/package.json)** | Node.js (`:4050`)  | `systemd` / Windows Task                                     | Always-on WOL bridge daemon with zero-dependency local Setup & Status Web UI (`:4050`) and remote self-update   |
+
+### 📦 Shared Workspace Packages (`packages/*`)
+
+| Package                                                               | Workspace Path         | Description                                                                                           |
+| :-------------------------------------------------------------------- | :--------------------- | :---------------------------------------------------------------------------------------------------- |
+| **[@xernerx/pulse-shared](./packages/shared/package.json)**           | `packages/shared`      | Zod schemas, pure TypeScript 102-byte Magic Packet builder, SemVer helpers, and hybrid Cloud/LAN SDK  |
+| **[@xernerx/pulse-ui](./packages/ui/package.json)**                   | `packages/ui`          | Xernerx Suite Tailwind v4 design system, wallpaper `DeviceTile`, `NetworkMesh`, and `HeaderSearch`    |
+| **[@xernerx/pulse-device-core](./packages/device-core/package.json)** | `packages/device-core` | Device agent, UDP WOL bridge, LAN discovery, CPU/RAM/Storage telemetry, PlayStation & Windows helpers |
+| **[@xernerx/pulse-relay-core](./packages/relay-core/package.json)**   | `packages/relay-core`  | Reusable Fastify WebSocket relay core with site fingerprinting, roaming routing, and presence events  |
+
+---
+
+## ✨ Core Capabilities
+
+- **Local-First with Optional Cloud Sync:** Desktop and Mobile work immediately on your LAN with local storage and zero account required. Sign in to [`pulse.xernerx.com`](https://pulse.xernerx.com) whenever you want cross-device sync and remote Wake-on-LAN over 4G/5G.
+- **Wallpaper Device Tiles & Quick Actions:** Glassmorphic device cards featuring live desktop wallpaper capture, OS & network badges, live ping/CPU/RAM/Storage telemetry, context-aware Wake/Sleep/Restart/Shutdown controls, and one-click `SSH`, `VS Code`, and `RDP` launchers.
+- **Interactive Multi-Site Network Mesh & Auto-Roaming:** Visualizes `PULSE CLOUD`, always-on bridges, and LAN devices across multiple sites with live flow pulses, automatic network detection (gateway MAC, Wi-Fi SSID, subnet CIDR), roaming mode, and Cloud/LAN viewer indicators.
+- **PC, Server & PlayStation 3/4/5 Control:** Supports standard UDP Wake-on-LAN, Windows pre-login boot agents, PlayStation wake/standby controls, and per-device online/offline alerts.
+- **Headless Bridge Web UI & Remote Self-Update:** Deploy `clients/headless` on any Linux box or mini-PC, configure it in your browser at `http://<ip>:4050`, and trigger remote self-updates directly from Cloud, Desktop, or the Network Mesh.
+
+---
+
+## 🚀 Quick Start & CLI Scripts
+
+The monorepo requires **Node.js `>=20`** and **`pnpm@12.30.1`**:
+
+```bash
+# Install workspace dependencies
+pnpm install
+
+# Start Relay (:5000), Cloud (:4000), Desktop (:4001) & Mobile together
+pnpm dev
+
+# Run workspace unit tests
+pnpm test
+
+# Build shared packages and typecheck all workspaces
+pnpm typecheck
+
+# Build all packages, services, web, and desktop artifacts
+pnpm build
+
+# Interactive changeset & commit helper
+pnpm commit
+```
+
+> **Optional Cloud Sync:** Copy `apps/cloud/.env.example` to `apps/cloud/.env.local` and configure `MONGODB_URI`, `JWT_SECRET`, and `RELAY_INTERNAL_SECRET`. Desktop and Mobile run fully locally without any `.env` setup.
+
+---
+
+## 🐳 Deployment & Headless Setup
+
+- **Cloud & Relay (Production):** Deploy `apps/cloud` to Vercel (or `apps/cloud/Dockerfile` on port `4000`) and `services/relay/Dockerfile` on port `5000` behind a TLS reverse proxy / Cloudflare Tunnel (`wss://relay.pulse.xernerx.com`).
+- **Docker Compose:**
+    ```bash
+    docker compose up -d --build
+    ```
+- **Headless Bridge (`clients/headless`):** Run as a lightweight Node.js service (`systemd` / Scheduled Task) and open `http://<host-ip>:4050` for one-step enrollment, power policy controls, and live telemetry.
+
+---
+
+## 🎨 Brand Assets (`brand/`)
+
+| Asset           | Files                                                                       | Usage                                                        |
 | :-------------- | :-------------------------------------------------------------------------- | :----------------------------------------------------------- |
-| **App Icon**    | [`brand/icon.png`](./brand/icon.png) · [`brand/icon.svg`](./brand/icon.svg) | Desktop window/tray icon, favicon, iOS/Android app icon      |
+| **App Icon**    | [`brand/icon.png`](./brand/icon.png) · [`brand/icon.svg`](./brand/icon.svg) | Desktop window/tray icon, favicon, iOS & Android app icon    |
 | **Emblem Logo** | [`brand/logo.png`](./brand/logo.png) · [`brand/logo.svg`](./brand/logo.svg) | Splash screen, square press/logo card, adaptive vector crest |
 | **Hero Banner** | [`brand/banner.png`](./brand/banner.png)                                    | README header, OpenGraph social preview, press kit           |
 
 ---
 
-## Monorepo Structuur
+## 🛠️ Architecture & Principles
 
-```text
-apps/
-└── cloud/           (@xernerx/pulse-cloud, poort 4000) — Next.js 16 + Mongoose API + Xernerx Suite Web Dashboard
-services/
-└── relay/           (@xernerx/pulse-relay, poort 5000) — WebSocket Relay service (WSS via Cloudflare Tunnel / EasyPanel)
-clients/
-├── desktop/         (@xernerx/pulse-desktop, dev :4001) — Electron + Next.js 16 app (local-first, Setup Wizard, system tray, WOL/Scanner)
-├── mobile/          (@xernerx/pulse-mobile, Expo SDK 59) — React Native app (local-first + optionele Cloud Sync)
-└── headless/        (@xernerx/pulse-headless) — Optionele headless CLI/daemon (Linux systemd / Windows Scheduled Task)
-packages/
-├── shared/          (@xernerx/pulse-shared) — Zod schema's, pure TS 102-byte Magic Packet builder & Hybrid Client SDK
-├── ui/              (@xernerx/pulse-ui) — Xernerx Suite Tailwind v4 tokens, Winged Crest logo & glassmorphic primitives
-├── device-core/     (@xernerx/pulse-device-core) — Device Agent, UDP WOL-Bridge, Slimme LAN Discovery & Windows WOL helper
-└── relay-core/      (@xernerx/pulse-relay-core) — Herbruikbare Fastify WebSocket Relay broker
-```
+- **Local-First & Zero Coupling:** Direct UDP/LAN operations run locally on Desktop, Mobile, and Headless nodes, while remote commands flow over typed REST (`/api/*`) and authenticated WebSocket relay sessions (`@xernerx/pulse-relay-core`).
+- **Modern Round Glassmorphism Pop:** Shares the Xernerx Suite Tailwind CSS v4 visual language (`@xernerx/pulse-ui`) with frameless desktop chrome, translucent glass cards, automatic system dark/light theming, and inline `Ctrl + K` search.
+- **Bilingual Localization (`i18n`):** Built-in English and Dutch (`en` / `nl`) dictionaries across Desktop, Cloud Web, and Mobile.
+- **Automated Releases:** Changeset-driven GitHub Actions pipelines publish cross-platform Desktop installers (`.exe`, `.dmg`, `.AppImage`) and Android `.apk` builds directly to [GitHub Releases](https://github.com/Xernerx/pulse/releases).
 
-## Snelstart (Lokaal)
+---
 
-1. _(Optioneel voor Cloud Sync)_ Kopieer `apps/cloud/.env.example` naar `apps/cloud/.env.local` en vul jouw `MONGODB_URI`, `JWT_SECRET` en `RELAY_INTERNAL_SECRET` in.
-2. Start alles in één keer (Relay `:5000` + Cloud `:4000` + Electron Desktop `:4001` + Expo Mobile):
-    ```powershell
-    pnpm dev
-    ```
-    _(Desktop en Mobile werken direct lokaal zonder account; Cloud Sync is optioneel!)_
+## 📄 License
 
-## Tests & Verificatie
-
-```powershell
-pnpm test
-pnpm typecheck
-pnpm build
-```
-
-## Docker / EasyPanel / Xernerx Panel
-
-- **Losse containers (aanrader):** Bouw `apps/cloud/Dockerfile` (`:4000`, of deploy naar Vercel) + `services/relay/Dockerfile` (`:5000`) op `two-dummi` met Cloudflare Tunnel (`wss://relay.jouwdomein.nl`).
-- **Gecombineerd via Compose:**
-    ```powershell
-    docker compose up -d --build
-    ```
+All software, code, branding, and materials contained within this repository are the exclusive property of **Xernerx Studios** or its licensors. Unauthorized reproduction, distribution, or commercial exploitation is strictly prohibited. See the [LICENSE](./LICENSE) file for details.
