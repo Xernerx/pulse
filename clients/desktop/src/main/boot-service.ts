@@ -105,11 +105,19 @@ function hasInstalledMarker(): boolean {
 	try {
 		const markerPath = getBootInstalledMarkerPath();
 		if (!fs.existsSync(markerPath)) return false;
-		const parsed = JSON.parse(fs.readFileSync(markerPath, 'utf8')) as { installed?: boolean };
+		const parsed = JSON.parse(fs.readFileSync(markerPath, 'utf8').replace(/^\uFEFF/, '')) as { installed?: boolean };
 		return Boolean(parsed.installed) && fs.existsSync(getBootScriptPath()) && fs.existsSync(getBootLauncherPath());
 	} catch {
 		return false;
 	}
+}
+
+function diagnoseMissingInstall(): string {
+	const missing: string[] = [];
+	if (!fs.existsSync(getBootInstalledMarkerPath())) missing.push('installed.json');
+	if (!fs.existsSync(getBootScriptPath())) missing.push('boot-agent.js');
+	if (!fs.existsSync(getBootLauncherPath())) missing.push('run-boot-agent.cmd');
+	return missing.length > 0 ? `Scheduled task files missing (${missing.join(', ')})` : 'Scheduled task was not registered';
 }
 
 export async function getBootServiceStatus(): Promise<BootServiceStatus> {
@@ -230,18 +238,35 @@ async function runElevatedPs1(scriptBody: string, resultPath: string): Promise<{
 		`  Set-Content -Path ${psSingleQuote(resultPath)} -Value '{"ok":true}' -Encoding UTF8`,
 		`  exit 0`,
 		`} catch {`,
-		`  $errObj = @{ ok = $false; error = $_.Exception.Message } | ConvertTo-Json -Compress`,
+		`  $errMsg = $_.Exception.Message`,
+		`  if ($_.InvocationInfo -and $_.InvocationInfo.ScriptLineNumber) { $errMsg = "Line $($_.InvocationInfo.ScriptLineNumber): $errMsg" }`,
+		`  $errObj = @{ ok = $false; error = $errMsg } | ConvertTo-Json -Compress`,
 		`  try { Set-Content -Path ${psSingleQuote(resultPath)} -Value $errObj -Encoding UTF8 } catch {}`,
 		`  exit 1`,
 		`}`,
 	].join('\r\n');
 
 	fs.writeFileSync(ps1Path, wrapped, 'utf8');
-	const quotedPs1Arg = `'"${ps1Path.replace(/'/g, "''")}"'`;
-	const launcher = `$p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',${quotedPs1Arg}; exit $p.ExitCode`;
+
+	// Use -EncodedCommand + single-string -ArgumentList so ShellExecuteEx (-Verb RunAs) never
+	// mangles quotes or spaces in temp paths. If already elevated, run directly without UAC.
+	const argListStr = `-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${ps1Path}"`;
+	const launcherScript = [
+		`$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)`,
+		`$argList = ${psSingleQuote(argListStr)}`,
+		`if ($isAdmin) {`,
+		`  & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ${psSingleQuote(ps1Path)}`,
+		`  exit $LASTEXITCODE`,
+		`} else {`,
+		`  $p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList $argList`,
+		`  if ($null -eq $p) { exit 2 }`,
+		`  exit $p.ExitCode`,
+		`}`,
+	].join('\r\n');
+	const encodedLauncher = Buffer.from(launcherScript, 'utf16le').toString('base64');
 
 	try {
-		await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', launcher], {
+		await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encodedLauncher], {
 			timeout: 60_000,
 			windowsHide: true,
 		});
@@ -249,11 +274,14 @@ async function runElevatedPs1(scriptBody: string, resultPath: string): Promise<{
 			try {
 				const parsed = JSON.parse(fs.readFileSync(resultPath, 'utf8').replace(/^\uFEFF/, '')) as { ok?: boolean; error?: string };
 				return { ok: Boolean(parsed.ok), error: parsed.error };
-			} catch {
-				// fall through
+			} catch (parseErr) {
+				return { ok: false, error: `Invalid installer result: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}` };
 			}
 		}
-		return { ok: true };
+		return {
+			ok: false,
+			error: 'Elevated installer did not finish (no result file written — check UAC prompt or antivirus)',
+		};
 	} catch (err) {
 		if (fs.existsSync(resultPath)) {
 			try {
@@ -372,8 +400,9 @@ export async function setWindowsBootService(
 			`Copy-Item -Force -Path ${psSingleQuote(stageConfig)} -Destination ${psSingleQuote(targetConfig)}`,
 			`Copy-Item -Force -Path ${psSingleQuote(stageInstalled)} -Destination ${psSingleQuote(targetInstalled)}`,
 			`Remove-Item -Force -ErrorAction SilentlyContinue ${psSingleQuote(targetStatus)}`,
-			`icacls ${psSingleQuote(binDir)} /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /T | Out-Null`,
-			`icacls ${psSingleQuote(stateDir)} /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)M' /T | Out-Null`,
+			`icacls ${psSingleQuote(baseDir)} /grant '*S-1-5-11:(OI)(CI)RX' | Out-Null`,
+			`icacls ${psSingleQuote(binDir)} /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' '*S-1-5-11:(OI)(CI)RX' /T | Out-Null`,
+			`icacls ${psSingleQuote(stateDir)} /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)M' '*S-1-5-11:(OI)(CI)M' /T | Out-Null`,
 			`$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument ${psSingleQuote(cmdArg)} -WorkingDirectory ${psSingleQuote(baseDir)}`,
 			`$trigger = New-ScheduledTaskTrigger -AtStartup`,
 			`$principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\\SYSTEM' -LogonType ServiceAccount -RunLevel Highest`,
@@ -406,7 +435,7 @@ export async function setWindowsBootService(
 		return {
 			ok: status.installed,
 			status,
-			...(status.installed ? {} : { error: 'Scheduled task was not registered' }),
+			...(status.installed ? {} : { error: diagnoseMissingInstall() }),
 		};
 	}
 
