@@ -7,3 +7,4 @@ export * from './DeviceTile';
 export * from './DownloadAppsModal';
 export * from './HeaderSearch';
 export * from './NetworkMesh';
+export * from './RemoteRdpModal';

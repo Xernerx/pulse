@@ -117,7 +117,13 @@ export interface PulseDesktopBridge {
 	getLocalServerStatus: () => Promise<{ running: boolean; port: number; connectedDevices: number }>;
 	launchSsh: (target: { host: string; user?: string; port?: number }) => Promise<{ ok: boolean }>;
 	launchVscode: (target: { host: string; user?: string }) => Promise<{ ok: boolean }>;
-	launchRdp: (target: { host: string; port?: number }) => Promise<{ ok: boolean }>;
+	launchRdp: (target: { host: string; port?: number; mode?: 'lan' | 'direct' | 'cloudflare' }) => Promise<{
+		ok: boolean;
+		via?: 'lan' | 'direct' | 'cloudflare';
+		localPort?: number;
+		missingCloudflared?: boolean;
+		error?: string;
+	}>;
 	onAgentStatus: (listener: (status: AgentStatusSnapshot) => void) => () => void;
 }
 

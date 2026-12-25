@@ -78,7 +78,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 		if (data.tailscaleIp !== undefined) device.tailscaleIp = data.tailscaleIp;
 		if (data.sshUser !== undefined) device.sshUser = data.sshUser;
 		if (data.sshPort !== undefined) device.sshPort = data.sshPort;
+		if (data.rdpHost !== undefined) device.rdpHost = data.rdpHost.trim() || undefined;
 		if (data.rdpPort !== undefined) device.rdpPort = data.rdpPort;
+		if (data.rdpMode !== undefined) device.rdpMode = data.rdpMode;
 		if (data.consolePlatform !== undefined) device.consolePlatform = data.consolePlatform;
 		if (data.psnCredential !== undefined) device.psnCredential = data.psnCredential;
 		if (data.capabilities) {

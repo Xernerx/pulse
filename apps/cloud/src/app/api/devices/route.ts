@@ -77,7 +77,9 @@ export async function POST(request: Request) {
 			tailscaleIp: data.tailscaleIp,
 			sshUser: data.sshUser,
 			sshPort: data.sshPort,
+			rdpHost: data.rdpHost?.trim() || undefined,
 			rdpPort: data.rdpPort,
+			rdpMode: data.rdpMode ?? 'direct',
 			consolePlatform: data.consolePlatform,
 			psnCredential: data.psnCredential,
 			capabilities: {

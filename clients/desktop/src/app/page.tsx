@@ -48,6 +48,7 @@ import {
 	mergeNetworkFingerprint,
 	normalizeMacAddress,
 	resolveLocale,
+	resolveRdpTarget,
 	type ConsolePlatform,
 	type Device,
 	type DeviceOs,
@@ -57,9 +58,26 @@ import {
 	type NetworkSite,
 	type PowerAction,
 	type PulseLocalePreference,
+	type RdpMode,
 	type UserProfile,
 } from '@xernerx/pulse-shared';
-import { Badge, Button, ConfirmModal, DeviceTile, DownloadAppsModal, HeaderSearch, Input, isNewerSemver, Modal, NetworkMesh, Selector, ToastBanner, Toggle, XernerxLogo } from '@xernerx/pulse-ui';
+import {
+	Badge,
+	Button,
+	ConfirmModal,
+	DeviceTile,
+	DownloadAppsModal,
+	HeaderSearch,
+	Input,
+	isNewerSemver,
+	Modal,
+	NetworkMesh,
+	RemoteRdpModal,
+	Selector,
+	ToastBanner,
+	Toggle,
+	XernerxLogo,
+} from '@xernerx/pulse-ui';
 import { PermissionWizard, type WizardCompletionPayload } from '@/components/PermissionWizard';
 import type { AgentStatusSnapshot, DesktopPersistedState, SystemInfoSnapshot } from '@/types';
 
@@ -262,6 +280,7 @@ export default function DesktopAppPage() {
 	const [selectedSiteId, setSelectedSiteId] = useState<string>('all');
 	const [showWizard, setShowWizard] = useState(false);
 	const [showDownloads, setShowDownloads] = useState(false);
+	const [rdpConfigDevice, setRdpConfigDevice] = useState<Device | null>(null);
 	const [updateInfo, setUpdateInfo] = useState<{
 		checking: boolean;
 		latestVersion?: string;
@@ -428,6 +447,96 @@ export default function DesktopAppPage() {
 			}
 		}
 	}, [booting, devices, sites, pendingActions, showToast, t]);
+
+	const handleSaveRemoteRdp = useCallback(
+		async (device: Device, values: { rdpHost: string; rdpPort: number; rdpMode: RdpMode }) => {
+			const cleanedHost = values.rdpHost.trim() || undefined;
+			const nextMode: RdpMode = cleanedHost ? values.rdpMode : 'direct';
+			const nextPort = values.rdpPort || 3389;
+
+			setDevices((prev) => {
+				const next = prev.map((d) =>
+					d.id === device.id
+						? {
+								...d,
+								rdpHost: cleanedHost,
+								rdpPort: nextPort,
+								rdpMode: nextMode,
+							}
+						: d
+				);
+				persistLocalDevices(next);
+				return next;
+			});
+
+			try {
+				if (user && !device.id.startsWith('local_')) {
+					await clientRef.current.updateDevice(device.id, {
+						rdpHost: cleanedHost ?? '',
+						rdpPort: nextPort,
+						rdpMode: nextMode,
+					});
+				}
+				showToast('ok', cleanedHost ? t('rdp.saved', { name: device.name }) : t('rdp.cleared', { name: device.name }));
+			} catch (err) {
+				showToast('err', err instanceof Error ? err.message : 'Failed to save Remote RDP settings');
+			}
+		},
+		[user, showToast, t]
+	);
+
+	const handleLaunchRdp = useCallback(
+		async (device: Device) => {
+			const viewerSiteId = state.roaming ? null : state.siteId || (!user ? device.siteId : null);
+			const target = resolveRdpTarget(device, {
+				viewerSiteId,
+				viewerRoaming: Boolean(state.roaming),
+			});
+			if (!target) {
+				showToast('err', t('action.rdpFailed', { error: 'No IP or Remote RDP address configured' }));
+				return;
+			}
+
+			if (!window.pulseDesktop) {
+				if (target.mode === 'cloudflare') {
+					showToast('ok', t('action.rdpOpeningBrowser', { name: device.name, host: target.host }));
+					window.open(`https://${target.host}`, '_blank', 'noopener,noreferrer');
+				} else {
+					showToast('ok', t('action.rdpOpening', { name: device.name, host: target.host }));
+					window.location.href = `rdp://${target.host}:${target.port}`;
+				}
+				return;
+			}
+
+			if (target.mode === 'cloudflare') {
+				showToast('pending', t('action.rdpOpeningCloudflare', { name: device.name, host: target.host }));
+			} else {
+				showToast('ok', t('action.rdpOpening', { name: device.name, host: target.host }));
+			}
+
+			try {
+				const res = await window.pulseDesktop.launchRdp({
+					host: target.host,
+					port: target.port,
+					mode: target.mode,
+				});
+				if (!res.ok) {
+					if (res.missingCloudflared) {
+						showToast('err', t('action.rdpMissingCloudflared'));
+					} else {
+						showToast('err', t('action.rdpFailed', { error: res.error || 'Unknown error' }));
+					}
+					return;
+				}
+				if (target.mode === 'cloudflare') {
+					showToast('ok', t('action.rdpOpening', { name: device.name, host: target.host }));
+				}
+			} catch (err) {
+				showToast('err', t('action.rdpFailed', { error: err instanceof Error ? err.message : 'Unknown error' }));
+			}
+		},
+		[state.roaming, state.siteId, user, showToast, t]
+	);
 
 	const handleToggleDeviceNotify = useCallback(
 		async (device: Device) => {
@@ -2349,7 +2458,9 @@ export default function DesktopAppPage() {
 														pendingActionLabel={getPendingActionLabel(device.id)}
 														showSsh={Boolean(window.pulseDesktop && actionButtons.ssh)}
 														showVscode={Boolean(window.pulseDesktop && actionButtons.vscode)}
-														showRdp={Boolean(window.pulseDesktop && actionButtons.rdp)}
+														showRdp={Boolean(window.pulseDesktop && (actionButtons.rdp || device.rdpHost))}
+														viewerSiteId={state.roaming ? null : state.siteId || (!user ? device.siteId : null)}
+														viewerRoaming={Boolean(state.roaming)}
 														onWake={() => handleWake(device, isSameSite)}
 														onPing={window.pulseDesktop ? () => void handlePingDevice(device) : undefined}
 														onPower={(action) => requestPower(device, action)}
@@ -2369,13 +2480,10 @@ export default function DesktopAppPage() {
 																user: device.sshUser,
 															});
 														}}
-														onRdp={(host) => {
-															showToast('ok', t('action.rdpOpening', { name: device.name, host }));
-															void window.pulseDesktop?.launchRdp({
-																host,
-																port: device.rdpPort,
-															});
+														onRdp={() => {
+															void handleLaunchRdp(device);
 														}}
+														onConfigureRdp={!device.consolePlatform ? () => setRdpConfigDevice(device) : undefined}
 														onToggleNotify={() => void handleToggleDeviceNotify(device)}
 														onUpdate={user && device.capabilities.remoteUpdate ? () => requestRemoteUpdate(device) : undefined}
 														isUpdating={Boolean(updatingIds[device.id])}
@@ -2494,7 +2602,8 @@ export default function DesktopAppPage() {
 														onUpdateDevice={user ? (d) => requestRemoteUpdate(d) : undefined}
 														onSshDevice={window.pulseDesktop ? (d, host) => window.pulseDesktop?.launchSsh({ host, user: d.sshUser, port: d.sshPort }) : undefined}
 														onVscodeDevice={window.pulseDesktop ? (d, host) => window.pulseDesktop?.launchVscode({ host, user: d.sshUser }) : undefined}
-														onRdpDevice={window.pulseDesktop ? (d, host) => window.pulseDesktop?.launchRdp({ host, port: d.rdpPort }) : undefined}
+														onRdpDevice={(d) => void handleLaunchRdp(d)}
+														onConfigureRdpDevice={(d) => setRdpConfigDevice(d)}
 														onRenameSite={handleRenameSite}
 														onDeleteSite={requestDeleteSite}
 														onLearnCurrentNetwork={window.pulseDesktop ? handleLearnCurrentNetwork : undefined}
@@ -3296,6 +3405,8 @@ export default function DesktopAppPage() {
 			/>
 
 			<DownloadAppsModal open={showDownloads} onClose={() => setShowDownloads(false)} apiBaseUrl={state.apiBaseUrl || DEFAULT_CLOUD_API} currentDesktopVersion={systemInfo?.appVersion} t={t} />
+
+			<RemoteRdpModal device={rdpConfigDevice} onClose={() => setRdpConfigDevice(null)} onSave={handleSaveRemoteRdp} t={t} />
 
 			{/* Setup Pop-up Wizard */}
 			{showWizard && systemInfo && (

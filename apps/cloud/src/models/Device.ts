@@ -1,5 +1,5 @@
 import mongoose, { Schema, type Document, type Model } from 'mongoose';
-import type { ConsolePlatform, DeviceCapabilities, DeviceKind, DeviceOs, DeviceType, PowerPolicy } from '@xernerx/pulse-shared';
+import type { ConsolePlatform, DeviceCapabilities, DeviceKind, DeviceOs, DeviceType, PowerPolicy, RdpMode } from '@xernerx/pulse-shared';
 
 export interface IDevice extends Document {
 	_id: mongoose.Types.ObjectId;
@@ -17,7 +17,9 @@ export interface IDevice extends Document {
 	tailscaleIp?: string;
 	sshUser?: string;
 	sshPort: number;
+	rdpHost?: string;
 	rdpPort: number;
+	rdpMode?: RdpMode;
 	consolePlatform?: ConsolePlatform;
 	psnCredential?: string;
 	capabilities: DeviceCapabilities;
@@ -58,7 +60,9 @@ const DeviceSchema = new Schema<IDevice>(
 		tailscaleIp: { type: String, trim: true },
 		sshUser: { type: String, trim: true },
 		sshPort: { type: Number, default: 22 },
+		rdpHost: { type: String, trim: true },
 		rdpPort: { type: Number, default: 3389 },
+		rdpMode: { type: String, enum: ['direct', 'cloudflare'], default: 'direct' },
 		consolePlatform: { type: String, enum: ['ps3', 'ps4', 'ps5'] },
 		psnCredential: { type: String, trim: true },
 		capabilities: {

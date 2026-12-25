@@ -45,7 +45,9 @@ export function serializeDevice(device: IDevice, presence?: RelayDevicePresence)
 		tailscaleIp: presence?.telemetry?.tailscaleIp ?? device.tailscaleIp,
 		sshUser: device.sshUser,
 		sshPort: device.sshPort ?? 22,
+		rdpHost: device.rdpHost || undefined,
 		rdpPort: device.rdpPort ?? 3389,
+		rdpMode: device.rdpMode ?? 'direct',
 		consolePlatform: device.consolePlatform,
 		psnCredential: device.psnCredential,
 		capabilities: presence?.capabilities ?? {

@@ -33,7 +33,7 @@ const pulseDesktopApi = {
 	getLocalServerStatus: () => ipcRenderer.invoke('pulse:getLocalServerStatus'),
 	launchSsh: (target: { host: string; user?: string; port?: number }) => ipcRenderer.invoke('pulse:launchSsh', target),
 	launchVscode: (target: { host: string; user?: string }) => ipcRenderer.invoke('pulse:launchVscode', target),
-	launchRdp: (target: { host: string; port?: number }) => ipcRenderer.invoke('pulse:launchRdp', target),
+	launchRdp: (target: { host: string; port?: number; mode?: 'lan' | 'direct' | 'cloudflare' }) => ipcRenderer.invoke('pulse:launchRdp', target),
 	onAgentStatus: (listener: (status: unknown) => void) => {
 		const wrapped = (_event: unknown, status: unknown) => listener(status);
 		ipcRenderer.on('pulse:agentStatus', wrapped);

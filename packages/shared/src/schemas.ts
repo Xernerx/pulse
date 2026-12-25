@@ -19,6 +19,9 @@ export type ConsoleState = z.infer<typeof ConsoleStateSchema>;
 export const PowerActionSchema = z.enum(['sleep', 'restart', 'shutdown']);
 export type PowerAction = z.infer<typeof PowerActionSchema>;
 
+export const RdpModeSchema = z.enum(['direct', 'cloudflare']);
+export type RdpMode = z.infer<typeof RdpModeSchema>;
+
 export const MacAddressSchema = z
 	.string()
 	.trim()
@@ -142,7 +145,9 @@ export const DeviceSchema = z.object({
 	tailscaleIp: z.string().max(64).optional(),
 	sshUser: z.string().max(64).optional(),
 	sshPort: z.number().int().min(1).max(65535).default(22),
+	rdpHost: z.string().max(255).optional(),
 	rdpPort: z.number().int().min(1).max(65535).default(3389),
+	rdpMode: RdpModeSchema.default('direct').optional(),
 	consolePlatform: ConsolePlatformSchema.optional(),
 	psnCredential: z.string().max(128).optional(),
 	capabilities: DeviceCapabilitiesSchema.default({
@@ -168,6 +173,88 @@ export const DeviceSchema = z.object({
 	updatedAt: z.string(),
 });
 export type Device = z.infer<typeof DeviceSchema>;
+
+export interface ResolvedRdpTarget {
+	mode: 'lan' | 'direct' | 'cloudflare';
+	host: string;
+	port: number;
+	viaRemote: boolean;
+}
+
+export function normalizeRdpHostInput(raw?: string | null): { host: string; port?: number } | null {
+	if (!raw) return null;
+	let cleaned = raw.trim();
+	if (!cleaned) return null;
+	cleaned = cleaned
+		.replace(/^(https?|rdp):\/\//i, '')
+		.replace(/\/.*$/, '')
+		.trim();
+	if (!cleaned) return null;
+
+	// Support host:port (avoid splitting IPv6 literals without brackets)
+	const colonCount = (cleaned.match(/:/g) || []).length;
+	if (colonCount === 1) {
+		const [h, p] = cleaned.split(':');
+		const parsedPort = Number(p);
+		if (h && Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535) {
+			return { host: h.trim(), port: parsedPort };
+		}
+	}
+	return { host: cleaned };
+}
+
+/**
+ * Picks the smartest RDP target for a device:
+ * - Same LAN (viewer is on the same site and not roaming) + lanIp -> direct LAN RDP (1ms)
+ * - Remote / Roaming / Cloud Web -> per-device `rdpHost` (Cloudflare Access or Direct), else `tailscaleIp`, else `lanIp`
+ */
+export function resolveRdpTarget(
+	device: Pick<Device, 'siteId' | 'lanIp' | 'tailscaleIp' | 'rdpHost' | 'rdpPort' | 'rdpMode'>,
+	options?: { viewerSiteId?: string | null; viewerRoaming?: boolean; preferRemote?: boolean }
+): ResolvedRdpTarget | null {
+	const defaultPort = device.rdpPort || 3389;
+	const onSameLan = Boolean(!options?.preferRemote && options?.viewerSiteId && !options?.viewerRoaming && options.viewerSiteId === device.siteId);
+
+	if (onSameLan && device.lanIp) {
+		return {
+			mode: 'lan',
+			host: device.lanIp,
+			port: defaultPort,
+			viaRemote: false,
+		};
+	}
+
+	const parsedRemote = normalizeRdpHostInput(device.rdpHost);
+	if (parsedRemote) {
+		const mode: 'direct' | 'cloudflare' = device.rdpMode === 'cloudflare' ? 'cloudflare' : 'direct';
+		return {
+			mode,
+			host: parsedRemote.host,
+			port: parsedRemote.port ?? defaultPort,
+			viaRemote: true,
+		};
+	}
+
+	if (device.tailscaleIp) {
+		return {
+			mode: 'direct',
+			host: device.tailscaleIp,
+			port: defaultPort,
+			viaRemote: true,
+		};
+	}
+
+	if (device.lanIp) {
+		return {
+			mode: 'lan',
+			host: device.lanIp,
+			port: defaultPort,
+			viaRemote: false,
+		};
+	}
+
+	return null;
+}
 
 export function mergeNetworkFingerprint(existing: NetworkFingerprint[] | undefined, incoming: NetworkFingerprint): NetworkFingerprint[] {
 	const list = Array.isArray(existing) ? existing.map((f) => ({ ...f })) : [];
@@ -311,7 +398,9 @@ export const CreateDeviceInputSchema = z.object({
 	tailscaleIp: z.string().trim().max(64).optional(),
 	sshUser: z.string().trim().max(64).optional(),
 	sshPort: z.number().int().min(1).max(65535).default(22),
+	rdpHost: z.string().trim().max(255).optional(),
 	rdpPort: z.number().int().min(1).max(65535).default(3389),
+	rdpMode: RdpModeSchema.optional(),
 	consolePlatform: ConsolePlatformSchema.optional(),
 	psnCredential: z.string().trim().max(128).optional(),
 	capabilities: DeviceCapabilitiesSchema.partial().optional(),
@@ -334,7 +423,9 @@ export const UpdateDeviceInputSchema = z.object({
 	tailscaleIp: z.string().trim().max(64).optional(),
 	sshUser: z.string().trim().max(64).optional(),
 	sshPort: z.number().int().min(1).max(65535).optional(),
+	rdpHost: z.string().trim().max(255).optional(),
 	rdpPort: z.number().int().min(1).max(65535).optional(),
+	rdpMode: RdpModeSchema.optional(),
 	consolePlatform: ConsolePlatformSchema.optional(),
 	psnCredential: z.string().trim().max(128).optional(),
 	capabilities: DeviceCapabilitiesSchema.partial().optional(),
@@ -360,7 +451,9 @@ export const EnrollDeviceInputSchema = z.object({
 	tailscaleIp: z.string().trim().max(64).optional(),
 	sshUser: z.string().trim().max(64).optional(),
 	sshPort: z.number().int().min(1).max(65535).default(22),
+	rdpHost: z.string().trim().max(255).optional(),
 	rdpPort: z.number().int().min(1).max(65535).default(3389),
+	rdpMode: RdpModeSchema.optional(),
 	consolePlatform: ConsolePlatformSchema.optional(),
 	psnCredential: z.string().trim().max(128).optional(),
 	capabilities: DeviceCapabilitiesSchema.partial().optional(),

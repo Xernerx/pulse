@@ -7,6 +7,7 @@ import {
 	Activity,
 	Bell,
 	BellRing,
+	Cloud,
 	Code2,
 	Cpu,
 	Download,
@@ -25,13 +26,14 @@ import {
 	RotateCw,
 	Server,
 	Shield,
+	SlidersHorizontal,
 	Terminal,
 	Trash2,
 	Wind,
 	X,
 	Zap,
 } from 'lucide-react';
-import type { Device, PowerAction, PulseTranslator } from '@xernerx/pulse-shared';
+import { resolveRdpTarget, type Device, type PowerAction, type PulseTranslator, type ResolvedRdpTarget } from '@xernerx/pulse-shared';
 
 export interface DeviceTileProps {
 	device: Device;
@@ -46,12 +48,15 @@ export interface DeviceTileProps {
 	showSsh?: boolean;
 	showVscode?: boolean;
 	showRdp?: boolean;
+	viewerSiteId?: string | null;
+	viewerRoaming?: boolean;
 	onWake: () => void;
 	onPing?: () => void;
 	onPower?: (action: PowerAction) => void;
 	onSsh?: (host: string) => void;
 	onVscode?: (host: string) => void;
-	onRdp?: (host: string) => void;
+	onRdp?: (host: string, resolved?: ResolvedRdpTarget) => void;
+	onConfigureRdp?: () => void;
 	onOpenUrl?: (url: string) => void;
 	onToggleNotify?: () => void;
 	onUpdate?: () => void;
@@ -142,12 +147,15 @@ export function DeviceTile({
 	showSsh = false,
 	showVscode = false,
 	showRdp = false,
+	viewerSiteId,
+	viewerRoaming,
 	onWake,
 	onPing,
 	onPower,
 	onSsh,
 	onVscode,
 	onRdp,
+	onConfigureRdp,
 	onOpenUrl,
 	onToggleNotify,
 	onUpdate,
@@ -157,6 +165,7 @@ export function DeviceTile({
 }: DeviceTileProps) {
 	const [infoOpen, setInfoOpen] = useState(false);
 	const host = device.tailscaleIp || device.lanIp;
+	const rdpTarget = resolveRdpTarget(device, { viewerSiteId, viewerRoaming });
 	const hasWallpaper = Boolean(device.wallpaperDataUrl);
 	const osFullLabel = device.osVersion || osLabel;
 	const isConsole = device.deviceType === 'console' || Boolean(device.consolePlatform);
@@ -165,9 +174,9 @@ export function DeviceTile({
 	const nowPlaying = device.telemetry?.nowPlaying;
 	const hasPs3Temps = typeof device.telemetry?.cpuTempC === 'number' || typeof device.telemetry?.gpuTempC === 'number';
 
-	const enabledShortcuts: Array<{ key: string; label: string; icon: React.ReactNode; onClick: () => void }> = [];
-	if (host && device.online) {
-		if (showSsh && onSsh) {
+	const enabledShortcuts: Array<{ key: string; label: string; title?: string; icon: React.ReactNode; onClick: () => void }> = [];
+	if (device.online) {
+		if (host && showSsh && onSsh) {
 			enabledShortcuts.push({
 				key: 'ssh',
 				label: 'SSH',
@@ -175,7 +184,7 @@ export function DeviceTile({
 				onClick: () => onSsh(host),
 			});
 		}
-		if (showVscode && onVscode) {
+		if (host && showVscode && onVscode) {
 			enabledShortcuts.push({
 				key: 'vscode',
 				label: 'Code',
@@ -183,12 +192,19 @@ export function DeviceTile({
 				onClick: () => onVscode(host),
 			});
 		}
-		if (showRdp && onRdp) {
+		if (rdpTarget && showRdp && onRdp) {
+			const rdpTitle =
+				rdpTarget.mode === 'cloudflare'
+					? `RDP • Cloudflare (${rdpTarget.host})`
+					: rdpTarget.viaRemote
+						? `RDP • Remote (${rdpTarget.host}:${rdpTarget.port})`
+						: `RDP • LAN (${rdpTarget.host}:${rdpTarget.port})`;
 			enabledShortcuts.push({
 				key: 'rdp',
 				label: 'RDP',
-				icon: <Monitor className="h-3.5 w-3.5" />,
-				onClick: () => onRdp(host),
+				title: rdpTitle,
+				icon: rdpTarget.mode === 'cloudflare' ? <Cloud className="h-3.5 w-3.5 text-(--accent)" /> : <Monitor className="h-3.5 w-3.5" />,
+				onClick: () => onRdp(rdpTarget.host, rdpTarget),
 			});
 		}
 	}
@@ -456,21 +472,46 @@ export function DeviceTile({
 								<div className="text-[10px] text-white/55">{t('devices.infoNoTelemetry')}</div>
 							)}
 
-							{onPing && host && (
-								<div className="flex items-center justify-between border-t border-white/10 pt-1 text-[11px]">
-									<span className="text-white/60">
-										{t('devices.infoPing')}:{' '}
-										<strong className="font-mono text-white">{typeof pingMs === 'number' ? `${pingMs} ms` : device.online ? t('common.online') : '--'}</strong>
-									</span>
-									<button
-										type="button"
-										disabled={isPinging}
-										onClick={onPing}
-										className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-white/15 bg-white/10 px-2.5 py-0.5 text-[10px] font-semibold text-white transition hover:border-(--accent)/60 hover:bg-(--accent)/30 disabled:opacity-50"
-									>
-										<Activity className={`h-3 w-3 ${isPinging ? 'animate-spin' : ''}`} />
-										<span>{isPinging ? t('devices.pinging') : t('devices.ping')}</span>
-									</button>
+							{((onPing && host) || (!isConsole && onConfigureRdp)) && (
+								<div className="flex items-center justify-between gap-2 border-t border-white/10 pt-1 text-[11px]">
+									{onPing && host ? (
+										<span className="truncate text-white/60">
+											{t('devices.infoPing')}:{' '}
+											<strong className="font-mono text-white">{typeof pingMs === 'number' ? `${pingMs} ms` : device.online ? t('common.online') : '--'}</strong>
+										</span>
+									) : (
+										<span className="truncate text-[10px] text-white/55">
+											{device.rdpHost ? `${device.rdpMode === 'cloudflare' ? 'CF' : 'RDP'}: ${device.rdpHost}` : t('rdp.configureBtn')}
+										</span>
+									)}
+									<div className="flex shrink-0 items-center gap-1.5">
+										{!isConsole && onConfigureRdp && (
+											<button
+												type="button"
+												title={device.rdpHost ? `${t('rdp.configureBtn')}: ${device.rdpHost}` : t('rdp.configureBtn')}
+												onClick={onConfigureRdp}
+												className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition ${
+													device.rdpHost
+														? 'border-(--accent)/55 bg-(--accent)/25 text-white hover:bg-(--accent)/40'
+														: 'border-white/15 bg-white/10 text-white/90 hover:border-(--accent)/60 hover:bg-(--accent)/30'
+												}`}
+											>
+												{device.rdpHost && device.rdpMode === 'cloudflare' ? <Cloud className="h-3 w-3 text-purple-200" /> : <SlidersHorizontal className="h-2.5 w-2.5" />}
+												<span>RDP</span>
+											</button>
+										)}
+										{onPing && host && (
+											<button
+												type="button"
+												disabled={isPinging}
+												onClick={onPing}
+												className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-white/15 bg-white/10 px-2.5 py-0.5 text-[10px] font-semibold text-white transition hover:border-(--accent)/60 hover:bg-(--accent)/30 disabled:opacity-50"
+											>
+												<Activity className={`h-3 w-3 ${isPinging ? 'animate-spin' : ''}`} />
+												<span>{isPinging ? t('devices.pinging') : t('devices.ping')}</span>
+											</button>
+										)}
+									</div>
 								</div>
 							)}
 						</div>
@@ -559,6 +600,7 @@ export function DeviceTile({
 									<button
 										key={shortcut.key}
 										type="button"
+										title={shortcut.title}
 										onClick={shortcut.onClick}
 										className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-(--border)/14 bg-(--background)/55 px-2.5 text-[11px] font-semibold text-(--text-muted) transition hover:border-(--accent)/45 hover:bg-(--accent)/15 hover:text-(--text)"
 									>

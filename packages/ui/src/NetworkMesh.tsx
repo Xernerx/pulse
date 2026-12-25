@@ -76,6 +76,7 @@ export interface NetworkMeshProps {
 	onSshDevice?: (device: Device, host: string) => void;
 	onVscodeDevice?: (device: Device, host: string) => void;
 	onRdpDevice?: (device: Device, host: string) => void;
+	onConfigureRdpDevice?: (device: Device) => void;
 	onRenameSite?: (siteId: string, newName: string) => Promise<void>;
 	onDeleteSite?: (site: NetworkSite) => void;
 	onLearnCurrentNetwork?: (siteId: string) => Promise<void>;
@@ -193,6 +194,7 @@ export function NetworkMesh({
 	onSshDevice,
 	onVscodeDevice,
 	onRdpDevice,
+	onConfigureRdpDevice,
 	onRenameSite,
 	onDeleteSite,
 	onLearnCurrentNetwork,
@@ -835,10 +837,16 @@ export function NetworkMesh({
 													<span>Code</span>
 												</Button>
 											)}
-											{host && onRdpDevice && (
-												<Button size="sm" variant="secondary" onClick={() => onRdpDevice(d, host)} className="rounded-xl">
-													<Monitor className="h-3.5 w-3.5" />
+											{(host || d.rdpHost) && onRdpDevice && (
+												<Button size="sm" variant="secondary" onClick={() => onRdpDevice(d, d.rdpHost || host || '')} className="rounded-xl">
+													{d.rdpHost && d.rdpMode === 'cloudflare' ? <Cloud className="h-3.5 w-3.5 text-(--accent)" /> : <Monitor className="h-3.5 w-3.5" />}
 													<span>RDP</span>
+												</Button>
+											)}
+											{!d.consolePlatform && onConfigureRdpDevice && (
+												<Button size="sm" variant="ghost" onClick={() => onConfigureRdpDevice(d)} className="rounded-xl">
+													<Monitor className="h-3.5 w-3.5" />
+													<span>{t('rdp.configureBtn')}</span>
 												</Button>
 											)}
 											{d.kind === 'managed' && d.capabilities.remoteUpdate && onUpdateDevice && (
@@ -938,6 +946,12 @@ export function NetworkMesh({
 												SSH :{d.sshPort} • RDP :{d.rdpPort}
 											</span>
 										</div>
+										{d.rdpHost && (
+											<div className="flex justify-between gap-2 py-1.5">
+												<span className="text-(--text-muted)">Remote RDP</span>
+												<span className="truncate font-mono text-(--accent)">{d.rdpMode === 'cloudflare' ? `CF • ${d.rdpHost}` : d.rdpHost}</span>
+											</div>
+										)}
 									</div>
 								</div>
 

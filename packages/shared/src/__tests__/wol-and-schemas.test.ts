@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildMagicPacket, computeBroadcastIp, isValidMacAddress, normalizeMacAddress } from '../wol.js';
-import { CreateDeviceInputSchema, DeviceSchema, getDefaultPowerPolicy } from '../schemas.js';
+import { CreateDeviceInputSchema, DeviceSchema, getDefaultPowerPolicy, normalizeRdpHostInput, resolveRdpTarget } from '../schemas.js';
 
 describe('Wake-on-LAN Magic Packet builder', () => {
 	it('builds a valid 102-byte Magic Packet (6x 0xFF + 16x MAC)', () => {
@@ -97,5 +97,51 @@ describe('Device schemas and safety presets', () => {
 				updatedAt: new Date().toISOString(),
 			})
 		).toThrow();
+	});
+
+	it('resolves smart LAN vs Cloudflare vs Direct Remote RDP targets', () => {
+		const pc = {
+			siteId: 'site-home',
+			lanIp: '192.168.1.50',
+			tailscaleIp: '100.64.0.50',
+			rdpHost: 'https://rdp-pc.example.com/',
+			rdpPort: 3389,
+			rdpMode: 'cloudflare' as const,
+		};
+
+		expect(normalizeRdpHostInput('https://rdp-pc.example.com/')).toEqual({ host: 'rdp-pc.example.com' });
+		expect(normalizeRdpHostInput('rdp://my-pc.example.com:3390')).toEqual({ host: 'my-pc.example.com', port: 3390 });
+
+		// Same LAN -> direct 1ms LAN IP
+		expect(resolveRdpTarget(pc, { viewerSiteId: 'site-home', viewerRoaming: false })).toEqual({
+			mode: 'lan',
+			host: '192.168.1.50',
+			port: 3389,
+			viaRemote: false,
+		});
+
+		// Roaming or different network -> Cloudflare Access hostname
+		expect(resolveRdpTarget(pc, { viewerSiteId: 'site-home', viewerRoaming: true })).toEqual({
+			mode: 'cloudflare',
+			host: 'rdp-pc.example.com',
+			port: 3389,
+			viaRemote: true,
+		});
+
+		// Cloud Web (preferRemote) -> Cloudflare Access hostname
+		expect(resolveRdpTarget(pc, { preferRemote: true })).toEqual({
+			mode: 'cloudflare',
+			host: 'rdp-pc.example.com',
+			port: 3389,
+			viaRemote: true,
+		});
+
+		// No rdpHost configured -> falls back to tailscaleIp remotely
+		expect(resolveRdpTarget({ ...pc, rdpHost: undefined }, { viewerSiteId: 'site-work', viewerRoaming: false })).toEqual({
+			mode: 'direct',
+			host: '100.64.0.50',
+			port: 3389,
+			viaRemote: true,
+		});
 	});
 });
