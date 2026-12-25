@@ -1,4 +1,16 @@
-import type { DeviceCapabilities, DeviceOs, DeviceType, DiscoveredLanDevice, NetworkFingerprint, PowerPolicy, PulseLocalePreference } from '@xernerx/pulse-shared';
+import type {
+	ConsolePlatform,
+	ConsoleState,
+	DeviceCapabilities,
+	DeviceOs,
+	DeviceTelemetry,
+	DeviceType,
+	DiscoveredLanDevice,
+	NetworkFingerprint,
+	PowerAction,
+	PowerPolicy,
+	PulseLocalePreference,
+} from '@xernerx/pulse-shared';
 
 export interface DesktopPersistedState {
 	apiBaseUrl: string;
@@ -54,6 +66,9 @@ export interface SystemInfoSnapshot {
 	};
 	autostartEnabled: boolean;
 	startHidden: boolean;
+	bootServiceSupported?: boolean;
+	bootServiceEnabled?: boolean;
+	bootServiceRunning?: boolean;
 	platform: string;
 	appVersion?: string;
 }
@@ -84,6 +99,7 @@ export interface PulseDesktopBridge {
 		error?: string;
 	}>;
 	setAutostart: (enabled: boolean, startHidden?: boolean) => Promise<{ ok: boolean; enabled: boolean; startHidden: boolean; error?: string }>;
+	setBootService: (enabled: boolean) => Promise<{ ok: boolean; status: { supported: boolean; installed: boolean; running: boolean; connected: boolean }; error?: string }>;
 	getAgentStatus: () => Promise<AgentStatusSnapshot>;
 	restartAgent: () => Promise<AgentStatusSnapshot>;
 	sendLocalWol: (macAddress: string, broadcastIp?: string) => Promise<{ packetsSent: number }>;
@@ -91,6 +107,12 @@ export interface PulseDesktopBridge {
 	pingDevices: (
 		targets: Array<{ deviceId: string; ip?: string; macAddress?: string; ports?: number[]; forceSweep?: boolean }>
 	) => Promise<Array<{ deviceId: string; ip?: string; resolvedIp?: string; online: boolean; latencyMs?: number }>>;
+	pollConsoles: (
+		targets: Array<{ deviceId: string; ip: string; consolePlatform: ConsolePlatform }>
+	) => Promise<Array<{ deviceId: string; ip: string; consolePlatform: ConsolePlatform; online: boolean; consoleState: ConsoleState; telemetry?: DeviceTelemetry }>>;
+	wakeConsole: (params: { ip: string; consolePlatform: ConsolePlatform; psnCredential?: string }) => Promise<{ ok: boolean; message?: string; error?: string }>;
+	powerConsole: (params: { ip: string; consolePlatform: ConsolePlatform; action: PowerAction }) => Promise<{ ok: boolean; message?: string; error?: string }>;
+	openExternalUrl: (url: string) => Promise<{ ok: boolean }>;
 	toggleLocalServer: (enabled: boolean, config?: { port?: number; jwtSecret?: string; internalSecret?: string }) => Promise<{ running: boolean; port?: number }>;
 	getLocalServerStatus: () => Promise<{ running: boolean; port: number; connectedDevices: number }>;
 	launchSsh: (target: { host: string; user?: string; port?: number }) => Promise<{ ok: boolean }>;

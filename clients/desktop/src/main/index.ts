@@ -16,15 +16,20 @@ import {
 	getWindowsAutostartConfig,
 	getWindowsWolStatus,
 	pingTargets,
+	pollConsoles,
 	scanLocalNetwork,
 	sendMagicPacket,
+	sendPs3WebmanPower,
 	setWindowsAutostart,
+	wakePlayStation,
+	type ConsolePollResult,
 	type DeviceAgent,
 	type DeviceAgentStatus,
 	type PingTarget,
 } from '@xernerx/pulse-device-core';
 import { createRelayServer } from '@xernerx/pulse-relay-core';
-import type { DeviceCapabilities, DeviceType, PowerPolicy, PulseLocalePreference } from '@xernerx/pulse-shared';
+import type { ConsolePlatform, DeviceCapabilities, DeviceType, PowerAction, PowerPolicy, PulseLocalePreference } from '@xernerx/pulse-shared';
+import { disableBootAgentConfig, getBootServiceStatus, readBootAgentLiveStatus, setWindowsBootService, syncBootAgentConfig } from './boot-service';
 
 protocol.registerSchemesAsPrivileged([
 	{
@@ -82,6 +87,7 @@ let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
 let activeAgent: DeviceAgent | null = null;
+let bootStatusPollTimer: ReturnType<typeof setInterval> | null = null;
 let agentStatus: DeviceAgentStatus = {
 	connected: false,
 	relayWsUrl: DEFAULT_STATE.relayWsUrl,
@@ -248,10 +254,68 @@ function createTrayIcon(): Electron.NativeImage {
 	return nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`);
 }
 
+function stopBootStatusMirror() {
+	if (bootStatusPollTimer) {
+		clearInterval(bootStatusPollTimer);
+		bootStatusPollTimer = null;
+	}
+}
+
 function startAgentFromState(state: DesktopPersistedState) {
+	syncBootAgentConfig(state);
+
 	if (!state.userId || !state.deviceId || !state.siteId || !state.relayWsUrl) {
+		stopBootStatusMirror();
+		if (activeAgent) {
+			activeAgent.stop();
+			activeAgent = null;
+		}
 		return;
 	}
+
+	// If the Windows Pre-Login Boot Service is already running, let it own the Relay WebSocket
+	// so the two processes never fight over the same deviceId (4009 Superseded).
+	const bootLive = readBootAgentLiveStatus();
+	if (bootLive.alive) {
+		if (activeAgent) {
+			activeAgent.stop();
+			activeAgent = null;
+		}
+		agentStatus = {
+			connected: bootLive.connected,
+			relayWsUrl: bootLive.relayWsUrl || state.relayWsUrl,
+			lastHeartbeatAt: bootLive.lastHeartbeatAt,
+			lastError: bootLive.lastError,
+		};
+		mainWindow?.webContents.send('pulse:agentStatus', agentStatus);
+
+		if (!bootStatusPollTimer) {
+			bootStatusPollTimer = setInterval(() => {
+				const latest = readBootAgentLiveStatus();
+				if (!latest.alive) {
+					stopBootStatusMirror();
+					const freshState = loadState();
+					if (freshState.userId && freshState.deviceId && freshState.siteId) {
+						startAgentFromState(freshState);
+					}
+					return;
+				}
+				const nextStatus: DeviceAgentStatus = {
+					connected: latest.connected,
+					relayWsUrl: latest.relayWsUrl || agentStatus.relayWsUrl,
+					lastHeartbeatAt: latest.lastHeartbeatAt,
+					lastError: latest.lastError,
+				};
+				if (nextStatus.connected !== agentStatus.connected || nextStatus.lastHeartbeatAt !== agentStatus.lastHeartbeatAt) {
+					agentStatus = nextStatus;
+					mainWindow?.webContents.send('pulse:agentStatus', agentStatus);
+				}
+			}, 4000);
+		}
+		return;
+	}
+
+	stopBootStatusMirror();
 
 	if (activeAgent) {
 		activeAgent.stop();
@@ -515,13 +579,18 @@ function registerIpcHandlers() {
 		const next = saveState(partial);
 		const agentKeys: Array<keyof DesktopPersistedState> = ['relayWsUrl', 'userId', 'deviceId', 'siteId', 'deviceName', 'deviceType', 'deviceToken', 'capabilities', 'powerPolicy', 'roaming'];
 		const agentChanged = agentKeys.some((k) => k in partial && JSON.stringify(prev[k]) !== JSON.stringify(next[k]));
-		if (next.deviceId && next.siteId && next.userId && (!activeAgent || agentChanged)) {
+		if (agentChanged) {
+			syncBootAgentConfig(next);
+		}
+		if (next.deviceId && next.siteId && next.userId && ((!activeAgent && !bootStatusPollTimer) || agentChanged)) {
 			startAgentFromState(next);
 		}
 		return next;
 	});
 
 	ipcMain.handle('pulse:clearAuth', () => {
+		stopBootStatusMirror();
+		disableBootAgentConfig();
 		activeAgent?.stop();
 		activeAgent = null;
 		return saveState({
@@ -534,7 +603,7 @@ function registerIpcHandlers() {
 	ipcMain.handle('pulse:getSystemInfo', async (_event, opts?: { includeWol?: boolean }) => {
 		const osInfo = detectOsInfo();
 		const netInfo = getPrimaryNetworkInfo();
-		const autostartConfig = await getAutostartConfig();
+		const [autostartConfig, bootService] = await Promise.all([getAutostartConfig(), getBootServiceStatus()]);
 
 		let wolStatus = cachedWolStatus;
 		if (opts?.includeWol) {
@@ -565,6 +634,9 @@ function registerIpcHandlers() {
 			wolStatus,
 			autostartEnabled: autostartConfig.enabled,
 			startHidden: autostartConfig.startHidden,
+			bootServiceSupported: bootService.supported,
+			bootServiceEnabled: bootService.installed,
+			bootServiceRunning: bootService.running,
 			platform: process.platform,
 			appVersion: app.getVersion(),
 		};
@@ -604,6 +676,16 @@ function registerIpcHandlers() {
 		return applyAutostartConfig(enabled, resolvedHidden);
 	});
 
+	ipcMain.handle('pulse:setBootService', async (_event, enabled: boolean) => {
+		const currentState = loadState();
+		const bundledScript = path.join(__dirname, 'boot-agent.js');
+		const res = await setWindowsBootService(enabled, currentState, bundledScript, process.execPath);
+		if (res.ok) {
+			startAgentFromState(loadState());
+		}
+		return res;
+	});
+
 	ipcMain.handle('pulse:getAgentStatus', () => agentStatus);
 
 	ipcMain.handle('pulse:restartAgent', () => {
@@ -627,6 +709,33 @@ function registerIpcHandlers() {
 	ipcMain.handle('pulse:pingDevices', async (_event, targets: PingTarget[]) => {
 		if (!Array.isArray(targets) || targets.length === 0) return [];
 		return pingTargets(targets);
+	});
+
+	ipcMain.handle('pulse:pollConsoles', async (_event, targets: Array<{ deviceId: string; ip: string; consolePlatform: ConsolePlatform }>): Promise<ConsolePollResult[]> => {
+		if (!Array.isArray(targets) || targets.length === 0) return [];
+		return pollConsoles(targets);
+	});
+
+	ipcMain.handle('pulse:wakeConsole', async (_event, params: { ip: string; consolePlatform: ConsolePlatform; psnCredential?: string }) => {
+		if (params.consolePlatform === 'ps3') {
+			return { ok: false, error: 'PS3 does not support network Wake-on-LAN' };
+		}
+		return wakePlayStation(params.ip, params.consolePlatform, params.psnCredential);
+	});
+
+	ipcMain.handle('pulse:powerConsole', async (_event, params: { ip: string; consolePlatform: ConsolePlatform; action: PowerAction }) => {
+		if (params.consolePlatform === 'ps3') {
+			return sendPs3WebmanPower(params.ip, params.action);
+		}
+		return { ok: false, error: `Remote "${params.action}" is not supported on ${params.consolePlatform.toUpperCase()}` };
+	});
+
+	ipcMain.handle('pulse:openExternalUrl', async (_event, url: string) => {
+		if (/^https?:\/\//i.test(url)) {
+			await shell.openExternal(url);
+			return { ok: true };
+		}
+		return { ok: false };
 	});
 
 	ipcMain.handle('pulse:toggleLocalServer', async (_event, enabled: boolean, config?: { port?: number; jwtSecret?: string; internalSecret?: string }) => {
@@ -721,5 +830,6 @@ if (!gotSingleInstanceLock) {
 
 app.on('before-quit', () => {
 	isQuitting = true;
+	stopBootStatusMirror();
 	activeAgent?.stop();
 });

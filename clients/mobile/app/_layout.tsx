@@ -27,6 +27,7 @@ function ThemedStack() {
 					}}
 				>
 					<Stack.Screen name="index" />
+					<Stack.Screen name="networks" />
 					<Stack.Screen name="scan" />
 					<Stack.Screen name="(auth)/login" options={{ animation: 'slide_from_bottom' }} />
 				</Stack>

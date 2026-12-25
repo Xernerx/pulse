@@ -26,6 +26,33 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 	const site = await NetworkSiteModel.findById(device.siteId);
 	const broadcastIp = device.broadcastIp || site?.broadcastIp;
 
+	// PlayStation 4 / 5 use Sony DDP Wakeup over LAN instead of raw Ethernet WOL
+	if (device.consolePlatform === 'ps4' || device.consolePlatform === 'ps5') {
+		if (!device.lanIp) {
+			return NextResponse.json({ error: `${device.name} needs a LAN IP address for PlayStation Wake` }, { status: 400 });
+		}
+		const { status, body } = await dispatchToRelay({
+			command: 'console-wake',
+			userId: auth.userId,
+			siteId: device.siteId.toString(),
+			ip: device.lanIp,
+			consolePlatform: device.consolePlatform,
+			psnCredential: device.psnCredential,
+		});
+		if (!body.ok) {
+			return NextResponse.json({ error: body.error || 'PlayStation Wake failed' }, { status: status >= 400 ? status : 502 });
+		}
+		return NextResponse.json({
+			ok: true,
+			bridgeDeviceId: body.bridgeDeviceId,
+			message: `Sent ${device.consolePlatform.toUpperCase()} Wake signal to ${device.name} (${device.lanIp})`,
+		});
+	}
+
+	if (device.consolePlatform === 'ps3') {
+		return NextResponse.json({ error: 'PS3 does not support network Wake-on-LAN (turn on manually or via smart plug)' }, { status: 400 });
+	}
+
 	const { status, body } = await dispatchToRelay({
 		command: 'wake',
 		userId: auth.userId,

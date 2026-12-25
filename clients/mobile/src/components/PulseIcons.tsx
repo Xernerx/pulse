@@ -299,8 +299,40 @@ export function WindowsIcon({ size = 12, color }: IconProps) {
 	);
 }
 
+export function GamepadIcon({ size = 16, color }: IconProps) {
+	const bodyW = Math.round(size * 0.92);
+	const bodyH = Math.round(size * 0.58);
+	const stroke = Math.max(1.4, size * 0.095);
+	const dot = Math.max(2, Math.round(size * 0.13));
+
+	return (
+		<View style={[styles.box, { width: size, height: size }]}>
+			<View
+				style={{
+					width: bodyW,
+					height: bodyH,
+					borderRadius: Math.round(bodyH * 0.45),
+					borderWidth: stroke,
+					borderColor: color,
+					flexDirection: 'row',
+					alignItems: 'center',
+					justifyContent: 'space-between',
+					paddingHorizontal: Math.max(2, Math.round(size * 0.14)),
+				}}
+			>
+				<View style={{ width: Math.max(3, Math.round(size * 0.2)), height: stroke, backgroundColor: color, borderRadius: stroke }} />
+				<View style={{ flexDirection: 'row', gap: 1.5 }}>
+					<View style={{ width: dot, height: dot, borderRadius: dot, backgroundColor: color }} />
+					<View style={{ width: dot, height: dot, borderRadius: dot, backgroundColor: color }} />
+				</View>
+			</View>
+		</View>
+	);
+}
+
 export function OsIcon({ os, size = 12, color }: IconProps & { os: string }) {
 	if (os === 'windows') return <WindowsIcon size={size} color={color} />;
+	if (os === 'playstation') return <GamepadIcon size={size} color={color} />;
 	if (os === 'macos') {
 		return (
 			<View style={[styles.box, { width: size, height: size }]}>
@@ -382,6 +414,7 @@ export function DeviceTypeIcon({ type, size = 16, color }: IconProps & { type?: 
 	if (type === 'server') return <ServerIcon size={size} color={color} />;
 	if (type === 'laptop') return <LaptopIcon size={size} color={color} />;
 	if (type === 'nas') return <NasIcon size={size} color={color} />;
+	if (type === 'console') return <GamepadIcon size={size} color={color} />;
 	return <MonitorIcon size={size} color={color} />;
 }
 

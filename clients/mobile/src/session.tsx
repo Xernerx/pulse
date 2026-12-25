@@ -1,7 +1,18 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { File, Paths } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
-import { createWolClient, getDefaultPowerPolicy, normalizeMacAddress, type Device, type DeviceOs, type DeviceType, type NetworkSite, type PulseClient, type UserProfile } from '@xernerx/pulse-shared';
+import {
+	createWolClient,
+	getDefaultPowerPolicy,
+	normalizeMacAddress,
+	type ConsolePlatform,
+	type Device,
+	type DeviceOs,
+	type DeviceType,
+	type NetworkSite,
+	type PulseClient,
+	type UserProfile,
+} from '@xernerx/pulse-shared';
 
 const KEY_TOKEN = 'xernerx_pulse_token';
 const KEY_API_URL = 'xernerx_pulse_api_url';
@@ -81,7 +92,18 @@ interface PulseSessionContextValue {
 	client: PulseClient;
 	addSite: (name: string) => Promise<NetworkSite>;
 	renameSite: (siteId: string, name: string) => Promise<NetworkSite>;
-	addDevice: (input: { siteId: string; name: string; macAddress: string; lanIp?: string; deviceType: DeviceType; os: DeviceOs; kind?: 'managed' | 'generic' }) => Promise<Device>;
+	addDevice: (input: {
+		siteId: string;
+		name: string;
+		macAddress: string;
+		lanIp?: string;
+		deviceType: DeviceType;
+		os: DeviceOs;
+		consolePlatform?: ConsolePlatform;
+		psnCredential?: string;
+		kind?: 'managed' | 'generic';
+	}) => Promise<Device>;
+	patchDeviceState: (deviceId: string, patch: Partial<Device>) => void;
 	toggleDeviceNotify: (deviceId: string, enabled: boolean) => Promise<void>;
 	deleteDevice: (deviceId: string) => Promise<void>;
 	login: (params: { apiBaseUrl?: string; relayWsUrl?: string; username: string; password: string; mode: 'login' | 'register' }) => Promise<void>;
@@ -161,6 +183,8 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 					kind: ld.kind,
 					deviceType: ld.deviceType,
 					os: ld.os,
+					consolePlatform: ld.consolePlatform,
+					psnCredential: ld.psnCredential,
 					macAddress: ld.macAddress,
 					lanIp: ld.lanIp,
 					sshPort: ld.sshPort,
@@ -315,6 +339,8 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 				kind: input.kind || 'generic',
 				deviceType: input.deviceType,
 				os: input.os,
+				consolePlatform: input.consolePlatform,
+				psnCredential: input.psnCredential,
 				macAddress: mac,
 				lanIp: input.lanIp,
 				sshPort: 22,
@@ -335,6 +361,8 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 			kind: input.kind || 'generic',
 			deviceType: input.deviceType,
 			os: input.os,
+			consolePlatform: input.consolePlatform,
+			psnCredential: input.psnCredential,
 			macAddress: mac,
 			lanIp: input.lanIp,
 			sshPort: 22,
@@ -358,6 +386,10 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 		await writeLocalStore({ sites, devices: next });
 		return localDev;
 	};
+
+	const patchDeviceState = useCallback((deviceId: string, patch: Partial<Device>) => {
+		setDevices((prev) => prev.map((d) => (d.id === deviceId ? { ...d, ...patch } : d)));
+	}, []);
 
 	const toggleDeviceNotify = async (deviceId: string, enabled: boolean) => {
 		const next = devices.map((d) => (d.id === deviceId ? { ...d, notifyOnStatusChange: enabled } : d));
@@ -422,6 +454,7 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 				addSite,
 				renameSite,
 				addDevice,
+				patchDeviceState,
 				toggleDeviceNotify,
 				deleteDevice,
 				login,

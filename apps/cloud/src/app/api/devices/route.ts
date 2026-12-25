@@ -78,6 +78,8 @@ export async function POST(request: Request) {
 			sshUser: data.sshUser,
 			sshPort: data.sshPort,
 			rdpPort: data.rdpPort,
+			consolePlatform: data.consolePlatform,
+			psnCredential: data.psnCredential,
 			capabilities: {
 				wolBridge: data.kind === 'managed' ? Boolean(data.capabilities?.wolBridge) : false,
 				lanScanner: data.kind === 'managed' ? Boolean(data.capabilities?.lanScanner) : false,

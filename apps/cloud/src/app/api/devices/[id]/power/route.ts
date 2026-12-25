@@ -35,11 +35,35 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 		return NextResponse.json({ error: 'Device not found' }, { status: 404 });
 	}
 
+	const action = parsed.data.action;
+
+	// PS3 running HEN + webMAN MOD supports remote Restart & Shutdown via LAN bridge HTTP API
+	if (device.consolePlatform === 'ps3') {
+		if (!device.lanIp) {
+			return NextResponse.json({ error: `${device.name} needs a LAN IP address for webMAN MOD control` }, { status: 400 });
+		}
+		const { status, body } = await dispatchToRelay({
+			command: 'console-power',
+			userId: auth.userId,
+			siteId: device.siteId.toString(),
+			ip: device.lanIp,
+			consolePlatform: 'ps3',
+			action,
+		});
+		if (!body.ok) {
+			return NextResponse.json({ error: body.error || `PS3 webMAN ${action} failed` }, { status: status >= 400 ? status : 502 });
+		}
+		return NextResponse.json({
+			ok: true,
+			action,
+			message: `Sent webMAN "${action}" to ${device.name}`,
+		});
+	}
+
 	if (device.kind === 'generic') {
 		return NextResponse.json({ error: 'Generic devices do not support Sleep/Restart/Shutdown without the Pulse app' }, { status: 400 });
 	}
 
-	const action = parsed.data.action;
 	const policyAllowed =
 		(action === 'sleep' && device.powerPolicy?.allowSleep) || (action === 'restart' && device.powerPolicy?.allowRestart) || (action === 'shutdown' && device.powerPolicy?.allowShutdown);
 

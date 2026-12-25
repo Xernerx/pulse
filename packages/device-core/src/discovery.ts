@@ -5,6 +5,7 @@ import os from 'node:os';
 import { promisify } from 'node:util';
 import { isValidMacAddress, normalizeMacAddress, type DeviceOs, type DeviceType, type DiscoveredLanDevice } from '@xernerx/pulse-shared';
 import { checkTcpPort, getPrimaryNetworkInfo } from './telemetry.js';
+import { discoverPlayStations, pollPs3Webman } from './playstation.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -187,8 +188,14 @@ async function inferDeviceHints(ip: string): Promise<{ osHint: DeviceOs; deviceT
 export async function scanLocalNetwork(options?: { timeoutMs?: number; excludeMac?: string }): Promise<DiscoveredLanDevice[]> {
 	const timeoutMs = options?.timeoutMs ?? 2000;
 	const excludeMac = options?.excludeMac ? normalizeMacAddress(options.excludeMac) : null;
+	const primaryNet = getPrimaryNetworkInfo();
 
-	const [beaconDevices] = await Promise.all([discoverBeaconDevices(Math.min(timeoutMs, 1800)), warmSubnetArpCache(true)]);
+	const [beaconDevices, psDdpList] = await Promise.all([
+		discoverBeaconDevices(Math.min(timeoutMs, 1800)),
+		discoverPlayStations(primaryNet?.broadcastIp || '255.255.255.255', Math.min(timeoutMs, 1400)).catch(() => []),
+		warmSubnetArpCache(true),
+	]);
+	const psByIp = new Map(psDdpList.map((p) => [p.ip, p]));
 	const arpOutput = await execFileAsync('arp', ['-a'], { timeout: 3000, windowsHide: true })
 		.then((res) => res.stdout)
 		.catch(() => '');
@@ -205,6 +212,42 @@ export async function scanLocalNetwork(options?: { timeoutMs?: number; excludeMa
 	const limited = arpEntries.slice(0, 24);
 	const enriched = await Promise.all(
 		limited.map(async (entry): Promise<DiscoveredLanDevice> => {
+			const psDdp = psByIp.get(entry.ip);
+			if (psDdp) {
+				return {
+					ip: entry.ip,
+					macAddress: entry.macAddress,
+					hostname: psDdp.name,
+					kind: 'generic',
+					deviceTypeHint: 'console',
+					osHint: 'playstation',
+					osVersionHint: psDdp.platform === 'ps5' ? 'PlayStation 5' : 'PlayStation 4',
+					consolePlatformHint: psDdp.platform,
+					nowPlayingHint: psDdp.nowPlaying,
+					source: 'ps-ddp',
+				};
+			}
+
+			// Fast check for PS3 running HEN + webMAN MOD on HTTP :80
+			const hasHttp80 = await checkTcpPort(entry.ip, 80, 220);
+			if (hasHttp80) {
+				const ps3 = await pollPs3Webman(entry.ip, 550);
+				if (ps3.webmanActive) {
+					return {
+						ip: entry.ip,
+						macAddress: entry.macAddress,
+						hostname: 'PlayStation 3',
+						kind: 'generic',
+						deviceTypeHint: 'console',
+						osHint: 'playstation',
+						osVersionHint: 'PS3 (HEN / webMAN)',
+						consolePlatformHint: 'ps3',
+						nowPlayingHint: ps3.nowPlaying,
+						source: 'webman',
+					};
+				}
+			}
+
 			const [hostname, hints] = await Promise.all([resolveHostnameSafe(entry.ip), inferDeviceHints(entry.ip)]);
 			return {
 				ip: entry.ip,

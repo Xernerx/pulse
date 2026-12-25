@@ -14,6 +14,7 @@ import { FONTS, RADII, SPACING } from '../src/theme/tokens';
 import { useXernerxTheme } from '../src/theme/ThemeProvider';
 
 function getFallbackBg(device: Device): { base: string; glow: string } {
+	if (device.deviceType === 'console' || device.os === 'playstation') return { base: '#0c1630', glow: 'rgba(37, 99, 235, 0.36)' };
 	if (device.deviceType === 'server') return { base: '#1a1312', glow: 'rgba(249, 115, 22, 0.28)' };
 	if (device.deviceType === 'nas') return { base: '#0e1917', glow: 'rgba(16, 185, 129, 0.26)' };
 	if (device.os === 'windows') return { base: '#121024', glow: 'rgba(139, 124, 246, 0.34)' };
@@ -62,7 +63,7 @@ export default function MobileDashboardScreen() {
 	const router = useRouter();
 	const { palette } = useXernerxTheme();
 	const { t } = usePulseI18n();
-	const { ready, user, sites, devices, loading, client, toggleDeviceNotify, deleteDevice, refresh } = usePulseSession();
+	const { ready, user, sites, devices, loading, client, patchDeviceState, toggleDeviceNotify, deleteDevice, refresh } = usePulseSession();
 	const { selectedSiteId, setSelectedSiteId, openAddDevice, showToast } = usePulseSidebar();
 
 	const [openInfoIds, setOpenInfoIds] = useState<Record<string, boolean>>({});
@@ -205,6 +206,72 @@ export default function MobileDashboardScreen() {
 		setOpenInfoIds((prev) => ({ ...prev, [deviceId]: !prev[deviceId] }));
 	};
 
+	const pollConsoleDevice = useCallback(
+		async (device: Device): Promise<{ online: boolean; consoleState: 'awake' | 'standby' | 'off'; telemetry?: Partial<NonNullable<Device['telemetry']>> | null } | null> => {
+			if (!device.consolePlatform || !device.lanIp) return null;
+			const now = new Date().toISOString();
+			if (user && !device.id.startsWith('local_')) {
+				const res = await client.pollConsole(device.id);
+				patchDeviceState(device.id, {
+					online: res.online,
+					lastSeenAt: res.online ? now : device.lastSeenAt,
+					telemetry: {
+						...(device.telemetry ?? { cpuPercent: 0, ramPercent: 0, ramUsedMb: 0, ramTotalMb: 0, uptimeSeconds: 0, os: 'playstation' as const, timestamp: now }),
+						...(res.telemetry ?? {}),
+						consoleState: res.consoleState,
+						timestamp: now,
+					},
+				});
+				return { online: res.online, consoleState: res.consoleState, telemetry: res.telemetry };
+			}
+			// Direct LAN fallback for PS3 HEN + webMAN MOD
+			if (device.consolePlatform === 'ps3') {
+				const ctrl = new AbortController();
+				const timer = setTimeout(() => ctrl.abort(), 2500);
+				try {
+					const resp = await fetch(`http://${device.lanIp}/cpursx.ps3`, { signal: ctrl.signal });
+					clearTimeout(timer);
+					if (!resp.ok) return { online: false, consoleState: 'off', telemetry: {} };
+					const html = await resp.text();
+					const cpuMatch = html.match(/CPU:\s*(\d{1,3})\s*°?\s*C/i);
+					const rsxMatch = html.match(/RSX:\s*(\d{1,3})\s*°?\s*C/i);
+					const fanMatch = html.match(/FAN:\s*(\d{1,3})\s*%/i);
+					const telemetry: Partial<NonNullable<Device['telemetry']>> = {
+						consoleState: 'awake',
+						webmanActive: true,
+						...(cpuMatch?.[1] ? { cpuTempC: Number(cpuMatch[1]) } : {}),
+						...(rsxMatch?.[1] ? { gpuTempC: Number(rsxMatch[1]) } : {}),
+						...(fanMatch?.[1] ? { fanPercent: Number(fanMatch[1]) } : {}),
+					};
+					patchDeviceState(device.id, {
+						online: true,
+						lastSeenAt: now,
+						telemetry: {
+							...(device.telemetry ?? { cpuPercent: 0, ramPercent: 0, ramUsedMb: 0, ramTotalMb: 0, uptimeSeconds: 0, os: 'playstation' as const, timestamp: now }),
+							...telemetry,
+							timestamp: now,
+						},
+					});
+					return { online: true, consoleState: 'awake', telemetry };
+				} catch {
+					clearTimeout(timer);
+					patchDeviceState(device.id, { online: false });
+					return { online: false, consoleState: 'off', telemetry: {} };
+				}
+			}
+			return null;
+		},
+		[client, patchDeviceState, user]
+	);
+
+	const handleRefreshAll = useCallback(async () => {
+		await refresh();
+		const consoles = devices.filter((d) => Boolean(d.consolePlatform && d.lanIp));
+		if (consoles.length > 0) {
+			await Promise.all(consoles.map((c) => pollConsoleDevice(c).catch(() => null)));
+		}
+	}, [devices, pollConsoleDevice, refresh]);
+
 	const handlePing = async (device: Device) => {
 		const host = device.lanIp || device.tailscaleIp;
 		if (!host) {
@@ -214,6 +281,18 @@ export default function MobileDashboardScreen() {
 		setPingingMap((prev) => ({ ...prev, [device.id]: true }));
 		showToast('pending', t('action.pingPending', { name: device.name }));
 		try {
+			if (device.consolePlatform) {
+				const res = await pollConsoleDevice(device);
+				if (res?.online) {
+					const extra = res.telemetry?.nowPlaying ? ` • ${res.telemetry.nowPlaying}` : typeof res.telemetry?.cpuTempC === 'number' ? ` • CELL ${res.telemetry.cpuTempC}°C` : '';
+					showToast('ok', `${t('toast.pingOnlineNoMs', { name: device.name })}${extra}`);
+				} else if (res?.consoleState === 'standby') {
+					showToast('ok', `${device.name}: Rest Mode (Standby)`);
+				} else {
+					showToast('err', t('toast.pingOffline', { name: device.name }));
+				}
+				return;
+			}
 			const res = await quickProbeHost(host);
 			if (res.reachable) {
 				setPingMsMap((prev) => ({ ...prev, [device.id]: res.latencyMs }));
@@ -222,6 +301,8 @@ export default function MobileDashboardScreen() {
 				setPingMsMap((prev) => ({ ...prev, [device.id]: undefined }));
 				showToast('err', t('toast.pingOffline', { name: device.name }));
 			}
+		} catch (err) {
+			showToast('err', err instanceof Error ? err.message : t('toast.pingOffline', { name: device.name }));
 		} finally {
 			setPingingMap((prev) => ({ ...prev, [device.id]: false }));
 		}
@@ -260,10 +341,12 @@ export default function MobileDashboardScreen() {
 	};
 
 	const requestPower = (device: Device, action: PowerAction) => {
-		if (!user) {
+		const isPs3 = device.consolePlatform === 'ps3';
+		if (!user && !isPs3) {
 			showToast('err', t('toast.mobilePowerNeedsCloud'));
 			return;
 		}
+		if (isPs3 && action === 'sleep') return;
 		setConfirmModal({
 			title: t('devices.powerConfirmTitle', { action: action.toUpperCase() }),
 			message: t('devices.powerConfirmMessage', { action: action.toUpperCase(), name: device.name }),
@@ -284,7 +367,17 @@ export default function MobileDashboardScreen() {
 				showToast('pending', pendingMsg);
 				try {
 					await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
-					await client.sendPowerAction(device.id, action);
+					if (isPs3 && (!user || device.id.startsWith('local_')) && device.lanIp) {
+						await fetch(`http://${device.lanIp}/${action === 'restart' ? 'restart.ps3' : 'shutdown.ps3'}`);
+						setPendingActions((prev) => {
+							const next = { ...prev };
+							delete next[device.id];
+							return next;
+						});
+						showToast('ok', `${device.name}: ${action} verzonden via webMAN MOD`);
+					} else {
+						await client.sendPowerAction(device.id, action);
+					}
 				} catch (err) {
 					setPendingActions((prev) => {
 						const next = { ...prev };
@@ -309,7 +402,7 @@ export default function MobileDashboardScreen() {
 		<ScrollView
 			style={[styles.root, { backgroundColor: palette.background }]}
 			contentContainerStyle={styles.content}
-			refreshControl={<RefreshControl refreshing={loading} onRefresh={refresh} tintColor={palette.accent} />}
+			refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void handleRefreshAll()} tintColor={palette.accent} />}
 		>
 			{activeSiteName && (
 				<View style={styles.activeFilterRow}>
@@ -339,16 +432,21 @@ export default function MobileDashboardScreen() {
 			) : (
 				visibleDevices.map((device) => {
 					const isManaged = device.kind === 'managed';
+					const isConsole = device.deviceType === 'console' || Boolean(device.consolePlatform);
+					const isPs3 = device.consolePlatform === 'ps3';
+					const isPs4Or5 = device.consolePlatform === 'ps4' || device.consolePlatform === 'ps5';
 					const host = device.tailscaleIp || device.lanIp;
 					const infoOpen = Boolean(openInfoIds[device.id]);
 					const pingMs = pingMsMap[device.id];
 					const isPinging = Boolean(pingingMap[device.id]);
 					const isOnline = device.online || typeof pingMs === 'number';
+					const isStandby = !isOnline && device.telemetry?.consoleState === 'standby';
 					const fallback = getFallbackBg(device);
 					const siteName = siteById.get(device.siteId)?.name || t('common.local');
-					const osFullLabel = device.osVersion || device.os.toUpperCase();
+					const osFullLabel = device.consolePlatform ? device.consolePlatform.toUpperCase() : device.osVersion || device.os.toUpperCase();
 					const ramUsedGb = device.telemetry ? (device.telemetry.ramUsedMb / 1024).toFixed(1) : null;
 					const ramTotalGb = device.telemetry ? (device.telemetry.ramTotalMb / 1024).toFixed(0) : null;
+					const hasConsoleTemps = typeof device.telemetry?.cpuTempC === 'number' || typeof device.telemetry?.gpuTempC === 'number';
 
 					return (
 						<View
@@ -388,14 +486,21 @@ export default function MobileDashboardScreen() {
 											</View>
 										) : (
 											<View style={styles.statusPill}>
-												<View style={[styles.statusDot, { backgroundColor: isOnline ? palette.accentGreen : '#71717a' }]} />
-												<Text style={styles.statusPillText}>{isOnline ? t('common.online') : t('common.offline')}</Text>
+												<View style={[styles.statusDot, { backgroundColor: isOnline ? palette.accentGreen : isStandby ? '#fb923c' : '#71717a' }]} />
+												<Text style={styles.statusPillText}>{isOnline ? t('common.online') : isStandby ? 'Rest Mode' : t('common.offline')}</Text>
 												{typeof pingMs === 'number' && <Text style={styles.pingBadgeText}>{pingMs} ms</Text>}
 											</View>
 										)}
 										{device.capabilities.wolBridge && (
 											<View style={styles.bridgePill}>
 												<Text style={styles.bridgePillText}>{t('devices.bridge')}</Text>
+											</View>
+										)}
+										{device.telemetry?.nowPlaying && (
+											<View style={[styles.bridgePill, { borderColor: 'rgba(96,165,250,0.4)', backgroundColor: 'rgba(37,99,235,0.28)', maxWidth: 140 }]}>
+												<Text numberOfLines={1} style={[styles.bridgePillText, { color: '#dbeafe' }]}>
+													🎮 {device.telemetry.nowPlaying}
+												</Text>
 											</View>
 										)}
 									</View>
@@ -488,7 +593,67 @@ export default function MobileDashboardScreen() {
 											</View>
 										</View>
 
-										{device.telemetry ? (
+										{hasConsoleTemps && device.telemetry ? (
+											<View style={styles.meterRow}>
+												{typeof device.telemetry.cpuTempC === 'number' && (
+													<View style={styles.meterCol}>
+														<View style={styles.meterHeader}>
+															<Text style={styles.infoLabel}>CELL</Text>
+															<Text style={styles.meterValue}>{device.telemetry.cpuTempC}°C</Text>
+														</View>
+														<View style={styles.meterTrack}>
+															<View
+																style={[
+																	styles.meterFill,
+																	{
+																		backgroundColor: device.telemetry.cpuTempC >= 72 ? '#ef4444' : '#38bdf8',
+																		width: `${Math.min(100, Math.max(8, device.telemetry.cpuTempC))}%`,
+																	},
+																]}
+															/>
+														</View>
+													</View>
+												)}
+												{typeof device.telemetry.gpuTempC === 'number' && (
+													<View style={styles.meterCol}>
+														<View style={styles.meterHeader}>
+															<Text style={styles.infoLabel}>RSX</Text>
+															<Text style={styles.meterValue}>{device.telemetry.gpuTempC}°C</Text>
+														</View>
+														<View style={styles.meterTrack}>
+															<View
+																style={[
+																	styles.meterFill,
+																	{
+																		backgroundColor: device.telemetry.gpuTempC >= 70 ? '#ef4444' : '#60a5fa',
+																		width: `${Math.min(100, Math.max(8, device.telemetry.gpuTempC))}%`,
+																	},
+																]}
+															/>
+														</View>
+													</View>
+												)}
+												{typeof device.telemetry.fanPercent === 'number' && (
+													<View style={styles.meterCol}>
+														<View style={styles.meterHeader}>
+															<Text style={styles.infoLabel}>FAN</Text>
+															<Text style={styles.meterValue}>{device.telemetry.fanPercent}%</Text>
+														</View>
+														<View style={styles.meterTrack}>
+															<View
+																style={[
+																	styles.meterFill,
+																	{
+																		backgroundColor: '#a78bfa',
+																		width: `${Math.min(100, Math.max(5, device.telemetry.fanPercent))}%`,
+																	},
+																]}
+															/>
+														</View>
+													</View>
+												)}
+											</View>
+										) : device.telemetry && !isConsole ? (
 											<View style={styles.meterRow}>
 												<View style={styles.meterCol}>
 													<View style={styles.meterHeader}>
@@ -570,9 +735,57 @@ export default function MobileDashboardScreen() {
 							{/* Single Compact Context-Aware Action Row */}
 							<View style={styles.actionRow}>
 								{!isOnline ? (
-									<Pressable onPress={() => handleWake(device)} style={[styles.wakePillBtn, { backgroundColor: palette.accent }]}>
-										<Text style={[styles.wakePillText, { color: palette.accentContrast }]}>⚡ {t('devices.wakeAction')}</Text>
-									</Pressable>
+									isPs3 ? (
+										<View style={[styles.compactPill, { flex: 1, backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}>
+											<Text style={[styles.compactPillText, { color: palette.textMuted }]}>PS3 • Offline (geen netwerk-wake)</Text>
+										</View>
+									) : (
+										<Pressable onPress={() => handleWake(device)} style={[styles.wakePillBtn, { backgroundColor: palette.accent }]}>
+											<Text style={[styles.wakePillText, { color: palette.accentContrast }]}>
+												⚡ {isPs4Or5 ? `Wake ${device.consolePlatform?.toUpperCase()}` : t('devices.wakeAction')}
+											</Text>
+										</Pressable>
+									)
+								) : isConsole ? (
+									<>
+										<View style={styles.quickActionGroup}>
+											{isPs3 && host && (
+												<Pressable
+													onPress={() => void Linking.openURL(`http://${host}/`).catch(() => {})}
+													style={[styles.compactPill, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
+												>
+													<Text style={[styles.compactPillText, { color: palette.text }]}>webMAN</Text>
+												</Pressable>
+											)}
+											{hasConsoleTemps ? (
+												<Text numberOfLines={1} style={[styles.fallbackIpText, { color: palette.textMuted }]}>
+													{typeof device.telemetry?.cpuTempC === 'number' ? `CELL ${device.telemetry.cpuTempC}°` : ''}
+													{typeof device.telemetry?.gpuTempC === 'number' ? ` • RSX ${device.telemetry.gpuTempC}°` : ''}
+												</Text>
+											) : (
+												<Text numberOfLines={1} style={[styles.fallbackIpText, { color: palette.textMuted }]}>
+													{device.telemetry?.nowPlaying || device.lanIp || device.macAddress}
+												</Text>
+											)}
+										</View>
+
+										{isPs3 && (
+											<View style={styles.powerIconGroup}>
+												<Pressable
+													onPress={() => requestPower(device, 'restart')}
+													style={[styles.powerIconBtn, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
+												>
+													<Text style={[styles.powerIconText, { color: palette.text }]}>↻</Text>
+												</Pressable>
+												<Pressable
+													onPress={() => requestPower(device, 'shutdown')}
+													style={[styles.powerIconBtn, { backgroundColor: palette.accentRedSoft, borderColor: palette.accentRed }]}
+												>
+													<Text style={[styles.powerIconText, { color: palette.accentRed }]}>⏻</Text>
+												</Pressable>
+											</View>
+										)}
+									</>
 								) : (
 									<>
 										<View style={styles.quickActionGroup}>

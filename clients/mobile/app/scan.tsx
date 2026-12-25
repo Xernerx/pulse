@@ -4,8 +4,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
-import type { DeviceOs, DeviceType, DiscoveredLanDevice } from '@xernerx/pulse-shared';
-import { PulseToast } from '../src/components/PulseUi';
+import type { DiscoveredLanDevice } from '@xernerx/pulse-shared';
+import { RadarIcon } from '../src/components/PulseIcons';
+import { usePulseSidebar } from '../src/components/PulseSidebar';
+import { usePulseI18n } from '../src/i18n';
 import { inferDefaultSubnet, normalizeSubnetPrefix, scanLocalWifiSubnet, type LocalWifiHost } from '../src/lanScan';
 import { usePulseSession } from '../src/session';
 import { FONTS, RADII, SPACING } from '../src/theme/tokens';
@@ -13,16 +15,14 @@ import { useXernerxTheme } from '../src/theme/ThemeProvider';
 
 type ScanMode = 'local' | 'bridge';
 
-const TYPE_OPTIONS: DeviceType[] = ['workstation', 'server', 'desktop', 'nas', 'other'];
-const OS_OPTIONS: DeviceOs[] = ['windows', 'linux', 'macos', 'unknown'];
-
 export default function MobileScanScreen() {
 	const router = useRouter();
 	const { palette } = useXernerxTheme();
+	const { t } = usePulseI18n();
 	const { user, sites, devices, apiBaseUrl, client, addDevice, refresh } = usePulseSession();
+	const { selectedSiteId: globalSiteId, showToast } = usePulseSidebar();
 
 	const [scanMode, setScanMode] = useState<ScanMode>(user ? 'bridge' : 'local');
-	const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
 	// Local Wi-Fi scan state
 	const inferredSubnet = useMemo(() => inferDefaultSubnet([...devices.map((d) => d.lanIp), apiBaseUrl]), [devices, apiBaseUrl]);
@@ -37,17 +37,23 @@ export default function MobileScanScreen() {
 	const abortRef = useRef<AbortController | null>(null);
 
 	// Bridge scan state
-	const [selectedSiteId, setSelectedSiteId] = useState(sites[0]?.id || '');
+	const initialSiteId = useMemo(() => {
+		if (globalSiteId !== 'all' && sites.some((s) => s.id === globalSiteId)) return globalSiteId;
+		return sites[0]?.id || '';
+	}, [globalSiteId, sites]);
+
+	const [scanSiteId, setScanSiteId] = useState(initialSiteId);
 	const [bridgeScanning, setBridgeScanning] = useState(false);
 	const [bridgeResults, setBridgeResults] = useState<DiscoveredLanDevice[]>([]);
-	const [selectedType, setSelectedType] = useState<DeviceType>('workstation');
-	const [selectedOs, setSelectedOs] = useState<DeviceOs>('windows');
+	const [bridgeScannedOnce, setBridgeScannedOnce] = useState(false);
 
 	useEffect(() => {
-		if (!selectedSiteId && sites[0]?.id) {
-			setSelectedSiteId(sites[0].id);
+		if (globalSiteId !== 'all' && sites.some((s) => s.id === globalSiteId)) {
+			setScanSiteId(globalSiteId);
+		} else if (!scanSiteId && sites[0]?.id) {
+			setScanSiteId(sites[0].id);
 		}
-	}, [selectedSiteId, sites]);
+	}, [globalSiteId, scanSiteId, sites]);
 
 	useEffect(() => {
 		return () => {
@@ -56,11 +62,6 @@ export default function MobileScanScreen() {
 	}, []);
 
 	const savedIps = useMemo(() => new Set(devices.map((d) => d.lanIp).filter(Boolean)), [devices]);
-
-	const showToast = (type: 'ok' | 'err', text: string) => {
-		setToast({ type, text });
-		setTimeout(() => setToast((prev) => (prev?.text === text ? null : prev)), 4000);
-	};
 
 	const stopLocalScan = () => {
 		abortRef.current?.abort();
@@ -99,7 +100,7 @@ export default function MobileScanScreen() {
 				},
 			});
 			if (!controller.signal.aborted) {
-				showToast('ok', `${found.length} apparaat/apparaten gevonden op ${prefix}.x`);
+				showToast('ok', `${found.length} ${found.length === 1 ? 'apparaat' : 'apparaten'} gevonden op ${prefix}.x`);
 			}
 		} catch (err) {
 			showToast('err', err instanceof Error ? err.message : 'Wi-Fi scan mislukt');
@@ -125,12 +126,12 @@ export default function MobileScanScreen() {
 		}
 		try {
 			await addDevice({
-				siteId: selectedSiteId || sites[0]?.id || 'local_site_home',
+				siteId: scanSiteId || sites[0]?.id || 'local_site_home',
 				name: saveName.trim(),
 				macAddress: saveMac.trim(),
 				lanIp: host.ip,
-				deviceType: host.deviceTypeHint || selectedType,
-				os: host.osHint || (selectedOs === 'unknown' ? 'windows' : selectedOs),
+				deviceType: host.deviceTypeHint || 'other',
+				os: host.osHint || 'unknown',
 			});
 			setEditingIp(null);
 			setSaveName('');
@@ -143,17 +144,18 @@ export default function MobileScanScreen() {
 	};
 
 	const handleBridgeScan = async () => {
-		if (!selectedSiteId) {
-			showToast('err', 'Maak eerst een Site aan om te scannen.');
+		if (!scanSiteId) {
+			showToast('err', 'Maak eerst een Netwerk aan om te scannen.');
 			return;
 		}
 		setBridgeScanning(true);
+		setBridgeScannedOnce(true);
 		setBridgeResults([]);
 		try {
 			await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-			const res = await client.scanSite(selectedSiteId);
+			const res = await client.scanSite(scanSiteId);
 			setBridgeResults(res.devices);
-			showToast('ok', `${res.devices.length} apparaat/apparaten gevonden via Bridge`);
+			showToast('ok', `${res.devices.length} ${res.devices.length === 1 ? 'apparaat' : 'apparaten'} gevonden`);
 		} catch (err) {
 			showToast('err', err instanceof Error ? err.message : 'Geen online bridge beschikbaar');
 		} finally {
@@ -164,13 +166,14 @@ export default function MobileScanScreen() {
 	const handleSaveBridgeDevice = async (item: DiscoveredLanDevice) => {
 		try {
 			await client.createDevice({
-				siteId: selectedSiteId,
+				siteId: scanSiteId,
 				name: item.hostname || `Device ${item.ip}`,
 				hostname: item.hostname,
 				kind: item.kind,
-				deviceType: item.deviceTypeHint || selectedType,
-				os: item.osHint && item.osHint !== 'unknown' ? item.osHint : selectedOs,
+				deviceType: item.deviceTypeHint || 'other',
+				os: item.osHint || 'unknown',
 				osVersion: item.osVersionHint,
+				consolePlatform: item.consolePlatformHint,
 				macAddress: item.macAddress,
 				lanIp: item.ip,
 				sshPort: 22,
@@ -189,9 +192,7 @@ export default function MobileScanScreen() {
 
 	return (
 		<ScrollView style={[styles.root, { backgroundColor: palette.background }]} contentContainerStyle={styles.content}>
-			<PulseToast toast={toast} />
-
-			{/* Mode Switch: Direct Local Wi-Fi vs Pulse Bridge */}
+			{/* Mode Switch: Local Wi-Fi vs Remote Bridge */}
 			<View style={[styles.switchRow, { backgroundColor: palette.cardSurface, borderColor: palette.borderSubtle }]}>
 				<Pressable
 					onPress={() => {
@@ -200,7 +201,7 @@ export default function MobileScanScreen() {
 					}}
 					style={[styles.switchBtn, scanMode === 'local' && { backgroundColor: palette.accent }]}
 				>
-					<Text style={[styles.switchText, { color: scanMode === 'local' ? palette.accentContrast : palette.textMuted }]}>Lokaal (Wi-Fi)</Text>
+					<Text style={[styles.switchText, { color: scanMode === 'local' ? palette.accentContrast : palette.textMuted }]}>{t('scanner.localLan')}</Text>
 				</Pressable>
 				<Pressable
 					onPress={() => {
@@ -209,14 +210,12 @@ export default function MobileScanScreen() {
 					}}
 					style={[styles.switchBtn, scanMode === 'bridge' && { backgroundColor: palette.accent }]}
 				>
-					<Text style={[styles.switchText, { color: scanMode === 'bridge' ? palette.accentContrast : palette.textMuted }]}>Via Bridge</Text>
+					<Text style={[styles.switchText, { color: scanMode === 'bridge' ? palette.accentContrast : palette.textMuted }]}>{t('scanner.remoteBridge')}</Text>
 				</Pressable>
 			</View>
 
 			{scanMode === 'local' ? (
 				<>
-					<Text style={[styles.subLabel, { color: palette.textMuted }]}>Scant direct vanaf dit toestel over Wi-Fi (geen account nodig).</Text>
-
 					<View style={styles.subnetRow}>
 						<View style={[styles.subnetInputWrap, { backgroundColor: palette.cardSurface, borderColor: palette.borderSubtle }]}>
 							<TextInput
@@ -255,13 +254,14 @@ export default function MobileScanScreen() {
 
 					{localResults.length === 0 ? (
 						<View style={styles.emptyState}>
+							<View style={styles.emptyIconWrap}>
+								<RadarIcon size={36} color={palette.accent} />
+							</View>
 							<Text style={[styles.emptyTitle, { color: palette.text }]}>
-								{localScanning ? 'Netwerk wordt gescand...' : localScannedOnce ? 'Geen apparaten gevonden' : 'Scan je lokale Wi-Fi netwerk'}
+								{localScanning ? t('scanner.emptyScanningTitle') : localScannedOnce ? 'Geen apparaten gevonden' : t('scanner.emptyTitle')}
 							</Text>
 							<Text style={[styles.emptySub, { color: palette.textMuted }]}>
-								{localScannedOnce
-									? 'Controleer of je op Wi-Fi zit en het juiste subnet hebt ingevuld (bijv. 192.168.1 of 192.168.0).'
-									: 'Vindt actieve apparaten direct op je Wi-Fi. Wil je ook automatisch MAC-adressen en hostnames uitlezen? Gebruik dan Via Bridge.'}
+								{localScannedOnce ? 'Controleer of je op Wi-Fi zit en het juiste subnet hebt ingevuld (bijv. 192.168.1).' : t('scanner.emptyBody')}
 							</Text>
 						</View>
 					) : (
@@ -284,7 +284,7 @@ export default function MobileScanScreen() {
 												onPress={() => (isEditing ? setEditingIp(null) : openLocalSaveForm(host))}
 												style={[styles.addBtn, { backgroundColor: isEditing ? palette.wellSurface : palette.accent }]}
 											>
-												<Text style={[styles.addBtnText, { color: isEditing ? palette.textMuted : palette.accentContrast }]}>{isEditing ? 'Sluit' : '+ Opslaan'}</Text>
+												<Text style={[styles.addBtnText, { color: isEditing ? palette.textMuted : palette.accentContrast }]}>{isEditing ? 'Sluit' : t('scanner.addBtn')}</Text>
 											</Pressable>
 										)}
 									</View>
@@ -316,7 +316,7 @@ export default function MobileScanScreen() {
 												]}
 											/>
 											<Pressable onPress={() => handleSaveLocalHost(host)} style={[styles.saveConfirmBtn, { backgroundColor: palette.accent }]}>
-												<Text style={[styles.scanBtnText, { color: palette.accentContrast }]}>Opslaan</Text>
+												<Text style={[styles.scanBtnText, { color: palette.accentContrast }]}>{t('common.save')}</Text>
 											</Pressable>
 										</View>
 									)}
@@ -327,109 +327,78 @@ export default function MobileScanScreen() {
 				</>
 			) : !user ? (
 				<View style={styles.emptyState}>
-					<Text style={[styles.emptyTitle, { color: palette.text }]}>Scan via Pulse Bridge</Text>
+					<View style={styles.emptyIconWrap}>
+						<RadarIcon size={36} color={palette.accent} />
+					</View>
+					<Text style={[styles.emptyTitle, { color: palette.text }]}>{t('scanner.remoteBridge')}</Text>
 					<Text style={[styles.emptySub, { color: palette.textMuted }]}>
-						Een Pulse Desktop of Headless bridge op je PC/server kan ARP/MAC-adressen en hostnames automatisch uitlezen — ook op afstand via 4G/5G. Koppel Cloud Sync om je bridge aan te
-						sturen.
+						Een Pulse bridge op je PC of server leest ARP/MAC-adressen en hostnames automatisch uit — ook via 4G/5G. Koppel Cloud Sync om een bridge te scannen.
 					</Text>
 					<Pressable onPress={() => router.push('/(auth)/login')} style={[styles.connectBtn, { backgroundColor: palette.accent }]}>
-						<Text style={[styles.scanBtnText, { color: palette.accentContrast }]}>☁ Cloud Sync koppelen</Text>
+						<Text style={[styles.scanBtnText, { color: palette.accentContrast }]}>☁ {t('nav.connectCloud')}</Text>
 					</Pressable>
 				</View>
 			) : (
 				<>
-					<Text style={[styles.title, { color: palette.text }]}>Kies Site voor Bridge LAN Scan</Text>
-					<ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.row}>
-						{sites.map((s) => {
-							const active = selectedSiteId === s.id;
-							return (
-								<Pressable
-									key={s.id}
-									onPress={() => setSelectedSiteId(s.id)}
-									style={[
-										styles.chip,
-										{
-											backgroundColor: active ? palette.accent : palette.cardSurface,
-											borderColor: active ? palette.accent : palette.borderSubtle,
-										},
-									]}
-								>
-									<Text style={[styles.chipText, { color: active ? palette.accentContrast : palette.textMuted }]}>{s.name}</Text>
-								</Pressable>
-							);
-						})}
-					</ScrollView>
-
-					<Text style={[styles.subLabel, { color: palette.textMuted }]}>Standaard Type &amp; OS voor Generic toevoegingen:</Text>
-					<View style={styles.rowWrap}>
-						{TYPE_OPTIONS.map((t) => {
-							const active = selectedType === t;
-							return (
-								<Pressable
-									key={t}
-									onPress={() => setSelectedType(t)}
-									style={[
-										styles.miniChip,
-										{
-											backgroundColor: active ? palette.accent : palette.cardSurface,
-											borderColor: active ? palette.accent : palette.borderSubtle,
-										},
-									]}
-								>
-									<Text style={[styles.chipText, { color: active ? palette.accentContrast : palette.textMuted }]}>{t}</Text>
-								</Pressable>
-							);
-						})}
-					</View>
-					<View style={styles.rowWrap}>
-						{OS_OPTIONS.map((o) => {
-							const active = selectedOs === o;
-							return (
-								<Pressable
-									key={o}
-									onPress={() => setSelectedOs(o)}
-									style={[
-										styles.miniChip,
-										{
-											backgroundColor: active ? palette.accent : palette.cardSurface,
-											borderColor: active ? palette.accent : palette.borderSubtle,
-										},
-									]}
-								>
-									<Text style={[styles.chipText, { color: active ? palette.accentContrast : palette.textMuted }]}>{o}</Text>
-								</Pressable>
-							);
-						})}
-					</View>
+					{sites.length > 1 && (
+						<ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.siteRow}>
+							{sites.map((s) => {
+								const active = scanSiteId === s.id;
+								return (
+									<Pressable
+										key={s.id}
+										onPress={() => setScanSiteId(s.id)}
+										style={[
+											styles.chip,
+											{
+												backgroundColor: active ? palette.accent : palette.cardSurface,
+												borderColor: active ? palette.accent : palette.borderSubtle,
+											},
+										]}
+									>
+										<Text style={[styles.chipText, { color: active ? palette.accentContrast : palette.textMuted }]}>{s.name}</Text>
+									</Pressable>
+								);
+							})}
+						</ScrollView>
+					)}
 
 					<Pressable onPress={handleBridgeScan} disabled={bridgeScanning} style={[styles.scanBtn, { backgroundColor: palette.accent }]}>
-						{bridgeScanning ? <ActivityIndicator color={palette.accentContrast} /> : <Text style={[styles.scanBtnText, { color: palette.accentContrast }]}>📡 Start Bridge LAN Scan</Text>}
+						{bridgeScanning ? <ActivityIndicator color={palette.accentContrast} /> : <Text style={[styles.scanBtnText, { color: palette.accentContrast }]}>{t('scanner.startScan')}</Text>}
 					</Pressable>
 
-					{bridgeResults.map((item) => (
-						<View key={item.macAddress} style={[styles.resultCard, { backgroundColor: palette.cardSurface, borderColor: palette.borderSubtle }]}>
-							<View style={{ flex: 1 }}>
-								<Text style={[styles.itemName, { color: palette.text }]}>
-									{item.hostname || item.ip} <Text style={{ color: palette.accentReadable, fontSize: 11 }}>[{item.kind === 'managed' ? 'Met App' : 'Generic'}]</Text>
-								</Text>
-								<Text style={[styles.itemMeta, { color: palette.textMuted, fontFamily: FONTS.mono }]}>
-									{item.ip} • {item.macAddress}
-								</Text>
-								{item.osHint && item.osHint !== 'unknown' && (
-									<Text style={[styles.itemHint, { color: palette.textMuted }]}>
-										Hint: {item.deviceTypeHint || 'other'} / {item.osVersionHint || item.osHint}
+					{bridgeResults.length === 0 ? (
+						<View style={styles.emptyState}>
+							<View style={styles.emptyIconWrap}>
+								<RadarIcon size={36} color={palette.accent} />
+							</View>
+							<Text style={[styles.emptyTitle, { color: palette.text }]}>
+								{bridgeScanning ? t('scanner.emptyScanningTitle') : bridgeScannedOnce ? 'Geen apparaten gevonden' : t('scanner.emptyTitle')}
+							</Text>
+							<Text style={[styles.emptySub, { color: palette.textMuted }]}>{bridgeScanning ? t('scanner.emptyScanningBody') : t('scanner.emptyBody')}</Text>
+						</View>
+					) : (
+						bridgeResults.map((item) => (
+							<View key={item.macAddress} style={[styles.resultCard, { backgroundColor: palette.cardSurface, borderColor: palette.borderSubtle }]}>
+								<View style={{ flex: 1 }}>
+									<Text style={[styles.itemName, { color: palette.text }]}>
+										{item.hostname || item.ip}{' '}
+										<Text style={{ color: palette.accentReadable, fontSize: 11 }}>[{item.kind === 'managed' ? t('devices.withApp') : t('devices.generic')}]</Text>
 									</Text>
+									<Text style={[styles.itemMeta, { color: palette.textMuted, fontFamily: FONTS.mono }]}>
+										{item.ip} • {item.macAddress}
+									</Text>
+								</View>
+								{item.alreadySaved ? (
+									<Text style={[styles.savedLabel, { color: palette.accentGreen }]}>Opgeslagen</Text>
+								) : (
+									<Pressable onPress={() => handleSaveBridgeDevice(item)} style={[styles.addBtn, { backgroundColor: palette.accent }]}>
+										<Text style={[styles.addBtnText, { color: palette.accentContrast }]}>{t('scanner.addBtn')}</Text>
+									</Pressable>
 								)}
 							</View>
-							{item.alreadySaved ? (
-								<Text style={[styles.savedLabel, { color: palette.accentGreen }]}>Opgeslagen</Text>
-							) : (
-								<Pressable onPress={() => handleSaveBridgeDevice(item)} style={[styles.addBtn, { backgroundColor: palette.accent }]}>
-									<Text style={[styles.addBtnText, { color: palette.accentContrast }]}>+ Opslaan</Text>
-								</Pressable>
-							)}
-						</View>
-					))}
+						))
+					)}
 				</>
 			)}
 		</ScrollView>
@@ -438,7 +407,7 @@ export default function MobileScanScreen() {
 
 const styles = StyleSheet.create({
 	root: { flex: 1 },
-	content: { flexGrow: 1, paddingHorizontal: SPACING.md, paddingTop: SPACING.xs, paddingBottom: 40 },
+	content: { flexGrow: 1, paddingHorizontal: SPACING.md, paddingTop: SPACING.xs, paddingBottom: 44 },
 	switchRow: {
 		flexDirection: 'row',
 		borderRadius: RADII.control,
@@ -448,8 +417,6 @@ const styles = StyleSheet.create({
 	},
 	switchBtn: { flex: 1, paddingVertical: 9, alignItems: 'center', borderRadius: RADII.row },
 	switchText: { fontSize: 13, fontWeight: '700' },
-	title: { fontSize: 15, fontWeight: '800', marginBottom: 10 },
-	subLabel: { fontSize: 12, marginBottom: 10, lineHeight: 18 },
 	subnetRow: { flexDirection: 'row', gap: 8, alignItems: 'center', marginBottom: 12 },
 	subnetInputWrap: {
 		flex: 1,
@@ -482,6 +449,7 @@ const styles = StyleSheet.create({
 		paddingHorizontal: 24,
 		paddingVertical: 48,
 	},
+	emptyIconWrap: { marginBottom: 14 },
 	emptyTitle: { fontSize: 15, fontWeight: '800', textAlign: 'center' },
 	emptySub: { fontSize: 12, marginTop: 8, textAlign: 'center', lineHeight: 19, maxWidth: 300 },
 	connectBtn: {
@@ -490,12 +458,10 @@ const styles = StyleSheet.create({
 		paddingHorizontal: 20,
 		paddingVertical: 12,
 	},
-	row: { marginBottom: 12, flexGrow: 0 },
-	rowWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 },
+	siteRow: { marginBottom: 12, flexGrow: 0 },
 	chip: { borderRadius: RADII.pill, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 8, marginRight: 8 },
-	miniChip: { borderRadius: RADII.pill, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 6 },
 	chipText: { fontSize: 12, fontWeight: '700' },
-	scanBtn: { borderRadius: RADII.control, paddingVertical: 14, alignItems: 'center', marginTop: 12, marginBottom: 18 },
+	scanBtn: { borderRadius: RADII.control, paddingVertical: 13, alignItems: 'center', marginBottom: 16 },
 	scanBtnText: { fontSize: 14, fontWeight: '800' },
 	resultCardWrap: {
 		borderWidth: 1,
@@ -539,7 +505,6 @@ const styles = StyleSheet.create({
 	},
 	itemName: { fontSize: 14, fontWeight: '800' },
 	itemMeta: { fontSize: 11, marginTop: 2 },
-	itemHint: { fontSize: 11, marginTop: 3 },
 	savedLabel: { fontSize: 12, fontWeight: '700' },
 	addBtn: { borderRadius: RADII.pill, paddingHorizontal: 14, paddingVertical: 8 },
 	addBtnText: { fontSize: 12, fontWeight: '800' },

@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import type { DeviceOs, DeviceType, NetworkSite } from '@xernerx/pulse-shared';
+import type { ConsolePlatform, DeviceOs, DeviceType, NetworkSite } from '@xernerx/pulse-shared';
 import { FONTS, RADII, SPACING } from '../theme/tokens';
 import { useXernerxTheme } from '../theme/ThemeProvider';
 import { CloseIcon } from './PulseIcons';
@@ -14,6 +14,7 @@ const DEVICE_TYPES: Array<{ value: DeviceType; label: string }> = [
 	{ value: 'desktop', label: 'Desktop' },
 	{ value: 'laptop', label: 'Laptop' },
 	{ value: 'nas', label: 'NAS' },
+	{ value: 'console', label: 'Console' },
 	{ value: 'other', label: 'Overig' },
 ];
 
@@ -21,7 +22,14 @@ const OS_OPTIONS: Array<{ value: DeviceOs; label: string }> = [
 	{ value: 'windows', label: 'Windows' },
 	{ value: 'linux', label: 'Linux' },
 	{ value: 'macos', label: 'macOS' },
+	{ value: 'playstation', label: 'PlayStation' },
 	{ value: 'unknown', label: 'Onbekend' },
+];
+
+const CONSOLE_PLATFORMS: Array<{ value: ConsolePlatform; label: string }> = [
+	{ value: 'ps3', label: 'PS3 (HEN + webMAN)' },
+	{ value: 'ps4', label: 'PS4 (DDP)' },
+	{ value: 'ps5', label: 'PS5 (DDP)' },
 ];
 
 export function AddDeviceModal({
@@ -37,7 +45,16 @@ export function AddDeviceModal({
 	defaultSiteId?: string;
 	isSynced: boolean;
 	onClose: () => void;
-	onSubmit: (input: { siteId: string; name: string; macAddress: string; lanIp?: string; deviceType: DeviceType; os: DeviceOs }) => Promise<void>;
+	onSubmit: (input: {
+		siteId: string;
+		name: string;
+		macAddress: string;
+		lanIp?: string;
+		deviceType: DeviceType;
+		os: DeviceOs;
+		consolePlatform?: ConsolePlatform;
+		psnCredential?: string;
+	}) => Promise<void>;
 }) {
 	const { palette } = useXernerxTheme();
 	const [siteId, setSiteId] = useState(defaultSiteId || sites[0]?.id || 'local_site_home');
@@ -46,6 +63,8 @@ export function AddDeviceModal({
 	const [ip, setIp] = useState('');
 	const [deviceType, setDeviceType] = useState<DeviceType>('workstation');
 	const [os, setOs] = useState<DeviceOs>('windows');
+	const [consolePlatform, setConsolePlatform] = useState<ConsolePlatform>('ps4');
+	const [psnCredential, setPsnCredential] = useState('');
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 
@@ -65,18 +84,22 @@ export function AddDeviceModal({
 		}
 		setError(null);
 		setBusy(true);
+		const isConsole = deviceType === 'console' || os === 'playstation';
 		try {
 			await onSubmit({
 				siteId: siteId || sites[0]?.id || 'local_site_home',
 				name: name.trim(),
 				macAddress: mac.trim(),
 				lanIp: ip.trim() || undefined,
-				deviceType,
-				os,
+				deviceType: isConsole ? 'console' : deviceType,
+				os: isConsole ? 'playstation' : os,
+				consolePlatform: isConsole ? consolePlatform : undefined,
+				psnCredential: isConsole && consolePlatform !== 'ps3' && psnCredential.trim() ? psnCredential.trim() : undefined,
 			});
 			setName('');
 			setMac('');
 			setIp('');
+			setPsnCredential('');
 			await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
 			onClose();
 		} catch (err) {
@@ -165,7 +188,10 @@ export function AddDeviceModal({
 								return (
 									<Pressable
 										key={t.value}
-										onPress={() => setDeviceType(t.value)}
+										onPress={() => {
+											setDeviceType(t.value);
+											if (t.value === 'console') setOs('playstation');
+										}}
 										style={[
 											styles.chip,
 											{
@@ -187,7 +213,10 @@ export function AddDeviceModal({
 								return (
 									<Pressable
 										key={o.value}
-										onPress={() => setOs(o.value)}
+										onPress={() => {
+											setOs(o.value);
+											if (o.value === 'playstation') setDeviceType('console');
+										}}
 										style={[
 											styles.chip,
 											{
@@ -201,6 +230,47 @@ export function AddDeviceModal({
 								);
 							})}
 						</View>
+
+						{(deviceType === 'console' || os === 'playstation') && (
+							<>
+								<Text style={[styles.label, { color: palette.textMuted }]}>PlayStation Model</Text>
+								<View style={styles.chipWrap}>
+									{CONSOLE_PLATFORMS.map((p) => {
+										const active = consolePlatform === p.value;
+										return (
+											<Pressable
+												key={p.value}
+												onPress={() => setConsolePlatform(p.value)}
+												style={[
+													styles.chip,
+													{
+														backgroundColor: active ? '#2563eb' : palette.wellSurface,
+														borderColor: active ? '#3b82f6' : palette.borderSubtle,
+													},
+												]}
+											>
+												<Text style={[styles.chipText, { color: active ? '#ffffff' : palette.textMuted }]}>{p.label}</Text>
+											</Pressable>
+										);
+									})}
+								</View>
+
+								{consolePlatform !== 'ps3' && (
+									<>
+										<Text style={[styles.label, { color: palette.textMuted }]}>PSN Wake Credential (optioneel)</Text>
+										<TextInput
+											value={psnCredential}
+											onChangeText={setPsnCredential}
+											autoCapitalize="none"
+											autoCorrect={false}
+											placeholder="64-hex Second Screen token"
+											placeholderTextColor={palette.textMuted}
+											style={[styles.input, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle, color: palette.text, fontFamily: FONTS.mono }]}
+										/>
+									</>
+								)}
+							</>
+						)}
 
 						{error && <Text style={[styles.errorText, { color: palette.accentRed }]}>{error}</Text>}
 					</ScrollView>

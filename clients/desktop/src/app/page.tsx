@@ -1893,6 +1893,34 @@ export default function DesktopAppPage() {
 		}
 	};
 
+	const handleToggleBootService = async (nextEnabled: boolean) => {
+		if (!window.pulseDesktop?.setBootService) return;
+		if (nextEnabled && (!user || !state.deviceId || !state.siteId)) {
+			showToast('err', t('machine.bootServiceNeedsCloud'));
+			return;
+		}
+		showToast('pending', nextEnabled ? t('machine.permBootServiceLabel') : t('machine.bootServiceDisabled'));
+		try {
+			const res = await window.pulseDesktop.setBootService(nextEnabled);
+			setSystemInfo((prev) =>
+				prev
+					? {
+							...prev,
+							bootServiceEnabled: res.status.installed,
+							bootServiceRunning: res.status.running,
+						}
+					: prev
+			);
+			if (res.ok) {
+				showToast('ok', nextEnabled ? t('machine.bootServiceEnabled') : t('machine.bootServiceDisabled'));
+			} else {
+				showToast('err', res.error || 'Boot service update cancelled');
+			}
+		} catch (err) {
+			showToast('err', err instanceof Error ? err.message : 'Boot service error');
+		}
+	};
+
 	const handleLocaleChange = async (next: PulseLocalePreference) => {
 		setLocalePref(next);
 		persistLocalLocalePref(next);
@@ -3004,6 +3032,14 @@ export default function DesktopAppPage() {
 												label={t('machine.permSilentLaunchLabel')}
 												description={t('machine.permSilentLaunchDesc')}
 											/>
+											{systemInfo?.bootServiceSupported && (
+												<Toggle
+													checked={Boolean(systemInfo.bootServiceEnabled)}
+													onChange={(v) => void handleToggleBootService(v)}
+													label={t('machine.permBootServiceLabel')}
+													description={t('machine.permBootServiceDesc')}
+												/>
+											)}
 											<Toggle
 												checked={Boolean(state.autoSiteSwitch)}
 												onChange={(v) => void handleToggleAutoSiteSwitch(v)}
