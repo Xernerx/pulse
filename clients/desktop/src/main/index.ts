@@ -1,0 +1,456 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, safeStorage, shell, Tray } from 'electron';
+import {
+	configureWindowsWol,
+	createDeviceAgent,
+	detectOsInfo,
+	getPrimaryNetworkInfo,
+	getWindowsAutostartStatus,
+	getWindowsWolStatus,
+	pingTargets,
+	scanLocalNetwork,
+	sendMagicPacket,
+	setWindowsAutostart,
+	type DeviceAgent,
+	type DeviceAgentStatus,
+	type PingTarget,
+} from '@xernerx/pulse-device-core';
+import { createRelayServer } from '@xernerx/pulse-relay-core';
+import type { DeviceCapabilities, DeviceType, PowerPolicy, PulseLocalePreference } from '@xernerx/pulse-shared';
+
+protocol.registerSchemesAsPrivileged([
+	{
+		scheme: 'app',
+		privileges: {
+			standard: true,
+			secure: true,
+			supportFetchAPI: true,
+			corsEnabled: true,
+		},
+	},
+]);
+
+export interface DesktopPersistedState {
+	apiBaseUrl: string;
+	relayWsUrl: string;
+	authToken?: string;
+	userId?: string;
+	username?: string;
+	deviceId?: string;
+	deviceToken?: string;
+	siteId?: string;
+	deviceName?: string;
+	deviceType?: DeviceType;
+	capabilities?: DeviceCapabilities;
+	powerPolicy?: PowerPolicy;
+	wizardCompleted?: boolean;
+	localServerEnabled?: boolean;
+	locale?: PulseLocalePreference;
+	actionButtons?: {
+		ssh: boolean;
+		vscode: boolean;
+		rdp: boolean;
+	};
+}
+
+const DEFAULT_STATE: DesktopPersistedState = {
+	apiBaseUrl: 'http://localhost:4000',
+	relayWsUrl: 'ws://localhost:5000',
+	wizardCompleted: false,
+	localServerEnabled: false,
+	locale: 'auto',
+	actionButtons: {
+		ssh: false,
+		vscode: false,
+		rdp: false,
+	},
+};
+
+let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let isQuitting = false;
+let activeAgent: DeviceAgent | null = null;
+let agentStatus: DeviceAgentStatus = {
+	connected: false,
+	relayWsUrl: DEFAULT_STATE.relayWsUrl,
+};
+let localRelayServer: Awaited<ReturnType<typeof createRelayServer>> | null = null;
+
+function getStateFilePath(): string {
+	return path.join(app.getPath('userData'), 'xernerx-pulse-state.json');
+}
+
+function encryptSecret(value?: string): string | undefined {
+	if (!value) return undefined;
+	if (safeStorage.isEncryptionAvailable()) {
+		return `enc:${safeStorage.encryptString(value).toString('base64')}`;
+	}
+	return `raw:${value}`;
+}
+
+function decryptSecret(value?: string): string | undefined {
+	if (!value) return undefined;
+	if (value.startsWith('enc:') && safeStorage.isEncryptionAvailable()) {
+		try {
+			return safeStorage.decryptString(Buffer.from(value.slice(4), 'base64'));
+		} catch {
+			return undefined;
+		}
+	}
+	if (value.startsWith('raw:')) {
+		return value.slice(4);
+	}
+	return value;
+}
+
+function loadState(): DesktopPersistedState {
+	const filePath = getStateFilePath();
+	if (!fs.existsSync(filePath)) return { ...DEFAULT_STATE };
+
+	try {
+		const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as DesktopPersistedState;
+		return {
+			...DEFAULT_STATE,
+			...raw,
+			authToken: decryptSecret(raw.authToken),
+			deviceToken: decryptSecret(raw.deviceToken),
+		};
+	} catch {
+		return { ...DEFAULT_STATE };
+	}
+}
+
+function saveState(partial: Partial<DesktopPersistedState>): DesktopPersistedState {
+	const current = loadState();
+	const merged: DesktopPersistedState = { ...current, ...partial };
+	const toDisk: DesktopPersistedState = {
+		...merged,
+		authToken: encryptSecret(merged.authToken),
+		deviceToken: encryptSecret(merged.deviceToken),
+	};
+	fs.mkdirSync(path.dirname(getStateFilePath()), { recursive: true });
+	fs.writeFileSync(getStateFilePath(), JSON.stringify(toDisk, null, 2), 'utf8');
+	return merged;
+}
+
+function createTrayIcon(): Electron.NativeImage {
+	const brandPng = path.resolve(__dirname, '../public/brand/icon.png');
+	if (fs.existsSync(brandPng)) {
+		return nativeImage.createFromPath(brandPng).resize({ width: 32, height: 32 });
+	}
+	const svg =
+		'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">' +
+		'<rect width="32" height="32" rx="8" fill="#09090b"/>' +
+		'<path d="M10 8 A10 10 0 1 0 22 8" fill="none" stroke="#8b7cf6" stroke-width="2.5" stroke-linecap="round"/>' +
+		'<line x1="16" y1="5" x2="16" y2="12" stroke="#8b7cf6" stroke-width="2.5" stroke-linecap="round"/>' +
+		'</svg>';
+	return nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`);
+}
+
+function startAgentFromState(state: DesktopPersistedState) {
+	if (!state.userId || !state.deviceId || !state.siteId || !state.relayWsUrl) {
+		return;
+	}
+
+	if (activeAgent) {
+		activeAgent.stop();
+		activeAgent = null;
+	}
+
+	const osInfo = detectOsInfo();
+	activeAgent = createDeviceAgent({
+		relayWsUrl: state.relayWsUrl,
+		userId: state.userId,
+		deviceId: state.deviceId,
+		siteId: state.siteId,
+		name: state.deviceName || osInfo.hostname,
+		deviceType: state.deviceType || osInfo.suggestedDeviceType,
+		deviceToken: state.deviceToken,
+		capabilities: state.capabilities || {
+			wolBridge: true,
+			lanScanner: true,
+			remotePower: true,
+			autostart: false,
+			wolConfigured: false,
+		},
+		powerPolicy: state.powerPolicy || {
+			allowSleep: true,
+			allowRestart: true,
+			allowShutdown: true,
+		},
+		onStatusChange: (next) => {
+			agentStatus = next;
+			mainWindow?.webContents.send('pulse:agentStatus', next);
+		},
+	});
+	activeAgent.start();
+}
+
+function registerStaticExportProtocol() {
+	const outDir = path.resolve(__dirname, '../out');
+	protocol.handle('app', (request) => {
+		const reqUrl = new URL(request.url);
+		let relPath = decodeURIComponent(reqUrl.pathname);
+		if (relPath === '/' || relPath === '') {
+			relPath = '/index.html';
+		}
+		let filePath = path.join(outDir, relPath);
+		if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+			const htmlFallback = `${filePath}.html`;
+			if (fs.existsSync(htmlFallback)) {
+				filePath = htmlFallback;
+			} else {
+				filePath = path.join(outDir, 'index.html');
+			}
+		}
+		return net.fetch(pathToFileURL(filePath).toString());
+	});
+}
+
+function createMainWindow() {
+	const startHidden = process.argv.includes('--hidden');
+	const windowIconPath = path.resolve(__dirname, '../public/brand/icon.png');
+	mainWindow = new BrowserWindow({
+		width: 1240,
+		height: 820,
+		minWidth: 960,
+		minHeight: 640,
+		frame: false,
+		titleBarStyle: 'hidden',
+		autoHideMenuBar: true,
+		roundedCorners: true,
+		backgroundColor: nativeTheme.shouldUseDarkColors ? '#09090b' : '#fafafa',
+		icon: fs.existsSync(windowIconPath) ? windowIconPath : undefined,
+		show: !startHidden,
+		title: 'Xernerx Pulse',
+		webPreferences: {
+			preload: path.join(__dirname, 'preload.js'),
+			contextIsolation: true,
+			nodeIntegration: false,
+		},
+	});
+
+	mainWindow.setMenuBarVisibility(false);
+
+	mainWindow.on('maximize', () => {
+		mainWindow?.webContents.send('pulse:windowMaximized', true);
+	});
+
+	mainWindow.on('unmaximize', () => {
+		mainWindow?.webContents.send('pulse:windowMaximized', false);
+	});
+
+	if (process.env.ELECTRON_RENDERER_URL) {
+		void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL);
+	} else {
+		void mainWindow.loadURL('app://pulse/');
+	}
+
+	mainWindow.on('close', (event) => {
+		if (!isQuitting) {
+			event.preventDefault();
+			mainWindow?.hide();
+		}
+	});
+}
+
+function createTray() {
+	tray = new Tray(createTrayIcon());
+	tray.setToolTip('Xernerx Pulse — WOL & Device Mesh');
+	const contextMenu = Menu.buildFromTemplate([
+		{
+			label: 'Open Xernerx Pulse',
+			click: () => {
+				mainWindow?.show();
+				mainWindow?.focus();
+			},
+		},
+		{ type: 'separator' },
+		{
+			label: 'Afsluiten',
+			click: () => {
+				isQuitting = true;
+				activeAgent?.stop();
+				void localRelayServer?.stop();
+				app.quit();
+			},
+		},
+	]);
+	tray.setContextMenu(contextMenu);
+	tray.on('double-click', () => {
+		mainWindow?.show();
+		mainWindow?.focus();
+	});
+}
+
+function registerIpcHandlers() {
+	ipcMain.handle('pulse:windowMinimize', () => {
+		mainWindow?.minimize();
+	});
+
+	ipcMain.handle('pulse:windowMaximize', () => {
+		if (!mainWindow) return false;
+		if (mainWindow.isMaximized()) {
+			mainWindow.unmaximize();
+			return false;
+		}
+		mainWindow.maximize();
+		return true;
+	});
+
+	ipcMain.handle('pulse:windowIsMaximized', () => Boolean(mainWindow?.isMaximized()));
+
+	ipcMain.handle('pulse:windowClose', () => {
+		mainWindow?.close();
+	});
+
+	ipcMain.handle('pulse:loadState', () => loadState());
+
+	ipcMain.handle('pulse:saveState', (_event, partial: Partial<DesktopPersistedState>) => {
+		const next = saveState(partial);
+		if (next.deviceId && next.siteId && next.userId) {
+			startAgentFromState(next);
+		}
+		return next;
+	});
+
+	ipcMain.handle('pulse:clearAuth', () => {
+		activeAgent?.stop();
+		activeAgent = null;
+		return saveState({
+			authToken: undefined,
+			userId: undefined,
+			username: undefined,
+		});
+	});
+
+	ipcMain.handle('pulse:getSystemInfo', async () => {
+		const osInfo = detectOsInfo();
+		const netInfo = getPrimaryNetworkInfo();
+		const [wolStatus, autostartEnabled] = await Promise.all([getWindowsWolStatus(), getWindowsAutostartStatus()]);
+		return {
+			osInfo,
+			netInfo,
+			wolStatus,
+			autostartEnabled,
+			platform: process.platform,
+		};
+	});
+
+	ipcMain.handle('pulse:configureWindowsWol', async () => {
+		return configureWindowsWol();
+	});
+
+	ipcMain.handle('pulse:setAutostart', async (_event, enabled: boolean) => {
+		if (process.platform === 'win32') {
+			return setWindowsAutostart(enabled, process.execPath);
+		}
+		app.setLoginItemSettings({ openAtLogin: enabled });
+		return { ok: true, enabled };
+	});
+
+	ipcMain.handle('pulse:getAgentStatus', () => agentStatus);
+
+	ipcMain.handle('pulse:restartAgent', () => {
+		const state = loadState();
+		startAgentFromState(state);
+		return agentStatus;
+	});
+
+	ipcMain.handle('pulse:sendLocalWol', async (_event, macAddress: string, broadcastIp?: string) => {
+		const netInfo = getPrimaryNetworkInfo();
+		return sendMagicPacket(macAddress, {
+			broadcastIp: broadcastIp || netInfo?.broadcastIp || '255.255.255.255',
+		});
+	});
+
+	ipcMain.handle('pulse:scanLocalLan', async () => {
+		const netInfo = getPrimaryNetworkInfo();
+		return scanLocalNetwork({ excludeMac: netInfo?.macAddress });
+	});
+
+	ipcMain.handle('pulse:pingDevices', async (_event, targets: PingTarget[]) => {
+		if (!Array.isArray(targets) || targets.length === 0) return [];
+		return pingTargets(targets);
+	});
+
+	ipcMain.handle('pulse:toggleLocalServer', async (_event, enabled: boolean, config?: { port?: number; jwtSecret?: string; internalSecret?: string }) => {
+		if (enabled) {
+			if (!localRelayServer) {
+				localRelayServer = await createRelayServer({
+					jwtSecret: config?.jwtSecret || process.env.JWT_SECRET || 'xernerx-pulse-dev-jwt-secret-change-in-production',
+					internalSecret: config?.internalSecret || process.env.RELAY_INTERNAL_SECRET || 'xernerx-pulse-dev-internal-secret',
+				});
+				const port = config?.port ?? 5000;
+				await localRelayServer.start(port, '0.0.0.0');
+			}
+			saveState({ localServerEnabled: true });
+			return { running: true, port: config?.port ?? 5000 };
+		}
+
+		if (localRelayServer) {
+			await localRelayServer.stop();
+			localRelayServer = null;
+		}
+		saveState({ localServerEnabled: false });
+		return { running: false };
+	});
+
+	ipcMain.handle('pulse:getLocalServerStatus', () => ({
+		running: Boolean(localRelayServer),
+		port: 5000,
+		connectedDevices: localRelayServer?.getConnectedDevices().length ?? 0,
+	}));
+
+	ipcMain.handle('pulse:launchSsh', (_event, target: { host: string; user?: string; port?: number }) => {
+		const dest = target.user ? `${target.user}@${target.host}` : target.host;
+		const portArgs = target.port && target.port !== 22 ? ['-p', String(target.port)] : [];
+		if (process.platform === 'win32') {
+			spawn('cmd.exe', ['/c', 'start', 'powershell.exe', '-NoExit', '-Command', `ssh ${portArgs.join(' ')} ${dest}`], {
+				detached: true,
+				stdio: 'ignore',
+			}).unref();
+		} else {
+			void shell.openExternal(`ssh://${dest}:${target.port || 22}`);
+		}
+		return { ok: true };
+	});
+
+	ipcMain.handle('pulse:launchVscode', async (_event, target: { host: string; user?: string }) => {
+		const remote = target.user ? `${target.user}@${target.host}` : target.host;
+		await shell.openExternal(`vscode://vscode-remote/ssh-remote+${remote}/`);
+		return { ok: true };
+	});
+
+	ipcMain.handle('pulse:launchRdp', (_event, target: { host: string; port?: number }) => {
+		if (process.platform === 'win32') {
+			const addr = target.port && target.port !== 3389 ? `${target.host}:${target.port}` : target.host;
+			spawn('mstsc.exe', [`/v:${addr}`], { detached: true, stdio: 'ignore' }).unref();
+			return { ok: true };
+		}
+		return { ok: false, error: 'mstsc RDP launcher is Windows-only' };
+	});
+}
+
+app.whenReady().then(() => {
+	Menu.setApplicationMenu(null);
+	if (!process.env.ELECTRON_RENDERER_URL) {
+		registerStaticExportProtocol();
+	}
+	registerIpcHandlers();
+	createMainWindow();
+	createTray();
+
+	const initial = loadState();
+	if (initial.deviceId && initial.siteId && initial.userId) {
+		startAgentFromState(initial);
+	}
+});
+
+app.on('before-quit', () => {
+	isQuitting = true;
+	activeAgent?.stop();
+});

@@ -1,0 +1,32 @@
+{
+	"name": "@xernerx/pulse-root",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Xernerx Pulse — Standalone Cloud-Account WOL & Device Control Platform",
+	"packageManager": "pnpm@12.30.1",
+	"scripts": {
+		"dev": "node scripts/dev.mjs",
+		"dev:cloud": "pnpm --filter @xernerx/pulse-cloud dev",
+		"dev:relay": "pnpm --filter @xernerx/pulse-relay dev",
+		"dev:desktop": "pnpm --filter @xernerx/pulse-desktop dev",
+		"dev:mobile": "pnpm --filter @xernerx/pulse-mobile start",
+		"build:packages": "pnpm --filter @xernerx/pulse-shared build && pnpm --filter @xernerx/pulse-device-core build && pnpm --filter @xernerx/pulse-relay-core build",
+		"build": "pnpm --filter @xernerx/pulse-shared build && pnpm --filter @xernerx/pulse-device-core build && pnpm --filter @xernerx/pulse-relay-core build && pnpm --filter @xernerx/pulse-relay build && pnpm --filter @xernerx/pulse-headless build && pnpm --filter @xernerx/pulse-cloud build && pnpm --filter @xernerx/pulse-desktop build",
+		"typecheck": "pnpm -r typecheck",
+		"test": "pnpm --filter @xernerx/pulse-shared test && pnpm --filter @xernerx/pulse-relay-core test && pnpm --filter @xernerx/pulse-cloud test",
+		"format": "prettier --write .",
+		"commit": "node scripts/commit.mjs",
+		"changeset": "changeset",
+		"changeset:status": "changeset status",
+		"changeset:version": "changeset version",
+		"changeset:tag": "changeset tag"
+	},
+	"devDependencies": {
+		"@changesets/cli": "^3.0.3",
+		"@tailwindcss/postcss": "^4.3.5",
+		"prettier": "^3.10.1",
+		"tailwindcss": "^4.3.5",
+		"typescript": "^5.8.3",
+		"vitest": "^3.2.4"
+	}
+}

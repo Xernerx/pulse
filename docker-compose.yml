@@ -1,0 +1,44 @@
+services:
+    relay:
+        build:
+            context: .
+            dockerfile: services/relay/Dockerfile
+        container_name: xernerx-pulse-relay
+        restart: unless-stopped
+        ports:
+            - '5000:5000'
+        environment:
+            PORT: 5000
+            HOST: 0.0.0.0
+            JWT_SECRET: ${JWT_SECRET:-change-me-to-a-long-random-secret-at-least-32-chars}
+            RELAY_INTERNAL_SECRET: ${RELAY_INTERNAL_SECRET:-change-me-shared-internal-relay-secret}
+            COMMAND_TIMEOUT_MS: ${COMMAND_TIMEOUT_MS:-8000}
+
+    cloud:
+        build:
+            context: .
+            dockerfile: apps/cloud/Dockerfile
+            args:
+                NEXT_PUBLIC_RELAY_WS_URL: ${NEXT_PUBLIC_RELAY_WS_URL:-ws://localhost:5000}
+        container_name: xernerx-pulse-cloud
+        restart: unless-stopped
+        depends_on:
+            - relay
+        ports:
+            - '4000:4000'
+        environment:
+            MONGODB_URI: ${MONGODB_URI}
+            JWT_SECRET: ${JWT_SECRET:-change-me-to-a-long-random-secret-at-least-32-chars}
+            RELAY_INTERNAL_URL: http://relay:5000
+            RELAY_INTERNAL_SECRET: ${RELAY_INTERNAL_SECRET:-change-me-shared-internal-relay-secret}
+            NEXT_PUBLIC_RELAY_WS_URL: ${NEXT_PUBLIC_RELAY_WS_URL:-ws://localhost:5000}
+
+    # Optional: enable with `docker compose --profile tunnel up -d`
+    cloudflared:
+        image: cloudflare/cloudflared:latest
+        container_name: xernerx-pulse-tunnel
+        profiles: ['tunnel']
+        restart: unless-stopped
+        command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+        depends_on:
+            - relay

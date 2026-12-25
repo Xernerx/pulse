@@ -1,0 +1,547 @@
+import crypto from 'node:crypto';
+import cors from '@fastify/cors';
+import websocket from '@fastify/websocket';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { jwtVerify } from 'jose';
+import type { WebSocket } from 'ws';
+import {
+	RelayDeviceToServerMessageSchema,
+	RelayDispatchRequestSchema,
+	type DeviceCapabilities,
+	type DeviceOs,
+	type DeviceTelemetry,
+	type DeviceType,
+	type PowerAction,
+	type PowerPolicy,
+	type RelayCommandResultMessage,
+	type RelayDevicePresence,
+	type RelayServerToClientMessage,
+	type RelayServerToDeviceMessage,
+} from '@xernerx/pulse-shared';
+
+export interface RelayServerConfig {
+	jwtSecret: string;
+	internalSecret: string;
+	commandTimeoutMs?: number;
+	logger?: boolean;
+}
+
+interface ConnectedDevice {
+	userId: string;
+	deviceId: string;
+	siteId: string;
+	name: string;
+	deviceType: DeviceType;
+	os: DeviceOs;
+	osVersion?: string;
+	macAddress: string;
+	capabilities: DeviceCapabilities;
+	powerPolicy: PowerPolicy;
+	socket: WebSocket;
+	lastSeenAt: string;
+	telemetry?: DeviceTelemetry;
+}
+
+interface PendingCommand {
+	resolve: (result: RelayCommandResultMessage) => void;
+	timer: ReturnType<typeof setTimeout>;
+}
+
+function isPolicyAllowed(action: PowerAction, policy: PowerPolicy): boolean {
+	switch (action) {
+		case 'sleep':
+			return policy.allowSleep;
+		case 'restart':
+			return policy.allowRestart;
+		case 'shutdown':
+			return policy.allowShutdown;
+	}
+}
+
+export async function createRelayServer(config: RelayServerConfig): Promise<{
+	app: FastifyInstance;
+	start: (port: number, host?: string) => Promise<string>;
+	stop: () => Promise<void>;
+	getConnectedDevices: (userId?: string) => RelayDevicePresence[];
+}> {
+	const commandTimeoutMs = config.commandTimeoutMs ?? 8000;
+	const jwtKey = new TextEncoder().encode(config.jwtSecret);
+
+	const devices = new Map<string, ConnectedDevice>();
+	const clientsByUser = new Map<string, Set<WebSocket>>();
+	const pendingCommands = new Map<string, PendingCommand>();
+
+	const app = Fastify({ logger: config.logger ?? false });
+	await app.register(cors, { origin: true });
+	await app.register(websocket);
+
+	const toPresence = (dev: ConnectedDevice, online = true): RelayDevicePresence => ({
+		deviceId: dev.deviceId,
+		siteId: dev.siteId,
+		online,
+		lastSeenAt: dev.lastSeenAt,
+		capabilities: dev.capabilities,
+		powerPolicy: dev.powerPolicy,
+		telemetry: dev.telemetry,
+	});
+
+	const sendToUserClients = (userId: string, payload: RelayServerToClientMessage) => {
+		const sockets = clientsByUser.get(userId);
+		if (!sockets || sockets.size === 0) return;
+		const raw = JSON.stringify(payload);
+		for (const sock of sockets) {
+			if (sock.readyState === 1) {
+				sock.send(raw);
+			}
+		}
+	};
+
+	const sendCommandToDevice = (device: ConnectedDevice, message: RelayServerToDeviceMessage, requestId: string): Promise<RelayCommandResultMessage> => {
+		return new Promise((resolve) => {
+			const timer = setTimeout(() => {
+				pendingCommands.delete(requestId);
+				resolve({
+					type: 'command:result',
+					requestId,
+					ok: false,
+					statusCode: 504,
+					error: `Bridge/device "${device.name}" timed out`,
+				});
+			}, commandTimeoutMs);
+
+			pendingCommands.set(requestId, { resolve, timer });
+
+			if (device.socket.readyState !== 1) {
+				clearTimeout(timer);
+				pendingCommands.delete(requestId);
+				resolve({
+					type: 'command:result',
+					requestId,
+					ok: false,
+					statusCode: 503,
+					error: `Device "${device.name}" socket is not open`,
+				});
+				return;
+			}
+
+			device.socket.send(JSON.stringify(message));
+		});
+	};
+
+	const verifyInternalSecret = (headerValue: unknown): boolean => {
+		if (typeof headerValue !== 'string') return false;
+		return headerValue === config.internalSecret;
+	};
+
+	app.get('/health', async () => {
+		let clientCount = 0;
+		for (const set of clientsByUser.values()) clientCount += set.size;
+		return {
+			ok: true,
+			service: 'xernerx-pulse-relay',
+			connectedDevices: devices.size,
+			connectedClients: clientCount,
+			timestamp: new Date().toISOString(),
+		};
+	});
+
+	app.get('/ws/device', { websocket: true }, (socket) => {
+		let registeredDeviceId: string | null = null;
+
+		socket.on('message', (rawData) => {
+			let json: unknown;
+			try {
+				json = JSON.parse(rawData.toString('utf8'));
+			} catch {
+				return;
+			}
+
+			const parsed = RelayDeviceToServerMessageSchema.safeParse(json);
+			if (!parsed.success) return;
+			const msg = parsed.data;
+
+			if (msg.type === 'device:hello') {
+				const now = new Date().toISOString();
+				const existing = devices.get(msg.deviceId);
+				if (existing && existing.socket !== socket) {
+					try {
+						existing.socket.close();
+					} catch {
+						// ignore
+					}
+				}
+
+				const connected: ConnectedDevice = {
+					userId: msg.userId,
+					deviceId: msg.deviceId,
+					siteId: msg.siteId,
+					name: msg.name,
+					deviceType: msg.deviceType,
+					os: msg.os,
+					osVersion: msg.osVersion,
+					macAddress: msg.macAddress,
+					capabilities: msg.capabilities,
+					powerPolicy: msg.powerPolicy,
+					socket,
+					lastSeenAt: now,
+					telemetry: existing?.telemetry,
+				};
+
+				devices.set(msg.deviceId, connected);
+				registeredDeviceId = msg.deviceId;
+
+				socket.send(
+					JSON.stringify({
+						type: 'server:welcome',
+						connectedAt: now,
+					} satisfies RelayServerToDeviceMessage)
+				);
+
+				sendToUserClients(msg.userId, {
+					type: 'presence:update',
+					device: toPresence(connected, true),
+				});
+				return;
+			}
+
+			if (msg.type === 'device:telemetry') {
+				if (!registeredDeviceId) return;
+				const dev = devices.get(registeredDeviceId);
+				if (!dev) return;
+				dev.telemetry = msg.telemetry;
+				dev.lastSeenAt = new Date().toISOString();
+				sendToUserClients(dev.userId, {
+					type: 'presence:update',
+					device: toPresence(dev, true),
+				});
+				return;
+			}
+
+			if (msg.type === 'command:result') {
+				const pending = pendingCommands.get(msg.requestId);
+				if (pending) {
+					clearTimeout(pending.timer);
+					pendingCommands.delete(msg.requestId);
+					pending.resolve(msg);
+				}
+			}
+		});
+
+		socket.on('close', () => {
+			if (!registeredDeviceId) return;
+			const current = devices.get(registeredDeviceId);
+			if (current && current.socket === socket) {
+				devices.delete(registeredDeviceId);
+				sendToUserClients(current.userId, {
+					type: 'presence:update',
+					device: toPresence(current, false),
+				});
+			}
+		});
+	});
+
+	app.get('/ws/client', { websocket: true }, async (socket, req) => {
+		const query = req.query as { token?: string } | undefined;
+		const authHeader = req.headers.authorization;
+		const token = query?.token || (typeof authHeader === 'string' && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined);
+
+		if (!token) {
+			socket.close(4001, 'Missing auth token');
+			return;
+		}
+
+		let userId: string;
+		try {
+			const { payload } = await jwtVerify(token, jwtKey);
+			if (!payload.sub || typeof payload.sub !== 'string') {
+				socket.close(4001, 'Invalid token subject');
+				return;
+			}
+			userId = payload.sub;
+		} catch {
+			socket.close(4001, 'Invalid auth token');
+			return;
+		}
+
+		let userSet = clientsByUser.get(userId);
+		if (!userSet) {
+			userSet = new Set();
+			clientsByUser.set(userId, userSet);
+		}
+		userSet.add(socket);
+
+		const snapshot: RelayDevicePresence[] = [];
+		for (const dev of devices.values()) {
+			if (dev.userId === userId) {
+				snapshot.push(toPresence(dev, true));
+			}
+		}
+
+		socket.send(
+			JSON.stringify({
+				type: 'presence:snapshot',
+				devices: snapshot,
+			} satisfies RelayServerToClientMessage)
+		);
+
+		socket.on('close', () => {
+			const set = clientsByUser.get(userId);
+			if (set) {
+				set.delete(socket);
+				if (set.size === 0) {
+					clientsByUser.delete(userId);
+				}
+			}
+		});
+	});
+
+	app.get('/internal/presence', async (req, reply) => {
+		if (!verifyInternalSecret(req.headers['x-relay-secret'])) {
+			return reply.code(401).send({ ok: false, error: 'Unauthorized internal request' });
+		}
+		const query = req.query as { userId?: string } | undefined;
+		const list: RelayDevicePresence[] = [];
+		for (const dev of devices.values()) {
+			if (!query?.userId || dev.userId === query.userId) {
+				list.push(toPresence(dev, true));
+			}
+		}
+		return { ok: true, devices: list };
+	});
+
+	app.post('/internal/dispatch', async (req, reply) => {
+		if (!verifyInternalSecret(req.headers['x-relay-secret'])) {
+			return reply.code(401).send({ ok: false, error: 'Unauthorized internal request' });
+		}
+
+		const parsed = RelayDispatchRequestSchema.safeParse(req.body);
+		if (!parsed.success) {
+			return reply.code(400).send({
+				ok: false,
+				error: 'Invalid dispatch payload',
+				details: parsed.error.flatten(),
+			});
+		}
+
+		const payload = parsed.data;
+
+		if (payload.command === 'wake') {
+			const candidates = Array.from(devices.values()).filter(
+				(d) => d.userId === payload.userId && d.siteId === payload.siteId && d.capabilities.wolBridge && d.deviceId !== payload.targetDeviceId
+			);
+
+			if (payload.preferredBridgeDeviceId) {
+				candidates.sort((a, b) => {
+					if (a.deviceId === payload.preferredBridgeDeviceId) return -1;
+					if (b.deviceId === payload.preferredBridgeDeviceId) return 1;
+					return 0;
+				});
+			}
+
+			if (candidates.length === 0) {
+				return reply.code(503).send({
+					ok: false,
+					statusCode: 503,
+					error: 'No online WOL-Bridge device available on this site',
+				});
+			}
+
+			let lastError = 'All WOL bridges failed';
+			let attempts = 0;
+
+			for (const bridge of candidates) {
+				attempts += 1;
+				const requestId = crypto.randomUUID();
+				const result = await sendCommandToDevice(
+					bridge,
+					{
+						type: 'command:wake',
+						requestId,
+						macAddress: payload.macAddress,
+						broadcastIp: payload.broadcastIp,
+						port: 9,
+					},
+					requestId
+				);
+
+				if (result.ok) {
+					return {
+						ok: true,
+						bridgeDeviceId: bridge.deviceId,
+						attempts,
+						data: result.data,
+					};
+				}
+				lastError = result.error || lastError;
+			}
+
+			return reply.code(502).send({
+				ok: false,
+				statusCode: 502,
+				attempts,
+				error: lastError,
+			});
+		}
+
+		if (payload.command === 'power') {
+			const target = devices.get(payload.targetDeviceId);
+			if (!target || target.userId !== payload.userId) {
+				return reply.code(404).send({
+					ok: false,
+					statusCode: 404,
+					error: 'Target device is offline or not connected to the relay',
+				});
+			}
+
+			if (!target.capabilities.remotePower) {
+				return reply.code(403).send({
+					ok: false,
+					statusCode: 403,
+					error: 'Remote power control is disabled on this device',
+				});
+			}
+
+			if (!isPolicyAllowed(payload.action, target.powerPolicy)) {
+				return reply.code(403).send({
+					ok: false,
+					statusCode: 403,
+					error: `Power action "${payload.action}" is blocked by device powerPolicy`,
+				});
+			}
+
+			const requestId = crypto.randomUUID();
+			const result = await sendCommandToDevice(
+				target,
+				{
+					type: 'command:power',
+					requestId,
+					action: payload.action,
+				},
+				requestId
+			);
+
+			if (!result.ok) {
+				const code = result.statusCode ?? 500;
+				return reply.code(code).send({
+					ok: false,
+					statusCode: code,
+					error: result.error ?? 'Power action failed',
+				});
+			}
+
+			return {
+				ok: true,
+				data: result.data,
+			};
+		}
+
+		if (payload.command === 'scan') {
+			const candidates = Array.from(devices.values()).filter((d) => d.userId === payload.userId && d.siteId === payload.siteId && (d.capabilities.lanScanner || d.capabilities.wolBridge));
+
+			if (payload.preferredBridgeDeviceId) {
+				candidates.sort((a, b) => {
+					if (a.deviceId === payload.preferredBridgeDeviceId) return -1;
+					if (b.deviceId === payload.preferredBridgeDeviceId) return 1;
+					return 0;
+				});
+			}
+
+			if (candidates.length === 0) {
+				return reply.code(503).send({
+					ok: false,
+					statusCode: 503,
+					error: 'No online LAN scanner bridge available on this site',
+				});
+			}
+
+			let lastError = 'LAN scan failed on all site bridges';
+			for (const bridge of candidates) {
+				const requestId = crypto.randomUUID();
+				const result = await sendCommandToDevice(
+					bridge,
+					{
+						type: 'command:scan',
+						requestId,
+						timeoutMs: payload.timeoutMs ?? 3500,
+					},
+					requestId
+				);
+				if (result.ok) {
+					return {
+						ok: true,
+						bridgeDeviceId: bridge.deviceId,
+						data: result.data,
+					};
+				}
+				lastError = result.error || lastError;
+			}
+
+			return reply.code(502).send({
+				ok: false,
+				statusCode: 502,
+				error: lastError,
+			});
+		}
+
+		if (payload.command === 'ping') {
+			const bridge = Array.from(devices.values()).find((d) => d.userId === payload.userId && d.siteId === payload.siteId && (d.capabilities.wolBridge || d.capabilities.lanScanner));
+
+			if (!bridge) {
+				return reply.code(503).send({
+					ok: false,
+					statusCode: 503,
+					error: 'No online bridge available to ping generic devices on this site',
+				});
+			}
+
+			const requestId = crypto.randomUUID();
+			const result = await sendCommandToDevice(
+				bridge,
+				{
+					type: 'command:ping',
+					requestId,
+					targets: payload.targets,
+				},
+				requestId
+			);
+
+			if (!result.ok) {
+				return reply.code(result.statusCode ?? 502).send({
+					ok: false,
+					error: result.error ?? 'Ping command failed',
+				});
+			}
+
+			return {
+				ok: true,
+				bridgeDeviceId: bridge.deviceId,
+				data: result.data,
+			};
+		}
+
+		return reply.code(400).send({ ok: false, error: 'Unsupported command' });
+	});
+
+	return {
+		app,
+		async start(port: number, host = '0.0.0.0'): Promise<string> {
+			return app.listen({ port, host });
+		},
+		async stop(): Promise<void> {
+			for (const pending of pendingCommands.values()) {
+				clearTimeout(pending.timer);
+			}
+			pendingCommands.clear();
+			await app.close();
+		},
+		getConnectedDevices(userId?: string): RelayDevicePresence[] {
+			const out: RelayDevicePresence[] = [];
+			for (const dev of devices.values()) {
+				if (!userId || dev.userId === userId) {
+					out.push(toPresence(dev, true));
+				}
+			}
+			return out;
+		},
+	};
+}

@@ -1,0 +1,2321 @@
+/** @format */
+
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+	Activity,
+	ChevronDown,
+	ChevronUp,
+	Cloud,
+	CloudOff,
+	Code2,
+	Copy,
+	Cpu,
+	HardDrive,
+	Laptop,
+	Lock,
+	LogOut,
+	Minus,
+	Monitor,
+	Moon,
+	Network,
+	PanelLeftClose,
+	PanelLeftOpen,
+	Plus,
+	Power,
+	Radar,
+	RefreshCw,
+	RotateCcw,
+	Server,
+	Settings2,
+	Shield,
+	Square,
+	Terminal,
+	Trash2,
+	Wifi,
+	X,
+	Zap,
+} from 'lucide-react';
+import {
+	createTranslator,
+	createWolClient,
+	detectSystemLocale,
+	getDefaultPowerPolicy,
+	getPasswordChecks,
+	normalizeMacAddress,
+	resolveLocale,
+	type Device,
+	type DeviceOs,
+	type DeviceType,
+	type DiscoveredLanDevice,
+	type NetworkSite,
+	type PowerAction,
+	type PulseLocalePreference,
+	type UserProfile,
+} from '@xernerx/pulse-shared';
+import { Badge, Button, ConfirmModal, Input, Modal, Selector, ToastBanner, Toggle, XernerxLogo } from '@xernerx/pulse-ui';
+import { HeaderSearch } from '@/components/HeaderSearch';
+import { NetworkMesh } from '@/components/NetworkMesh';
+import { PermissionWizard, type WizardCompletionPayload } from '@/components/PermissionWizard';
+import type { AgentStatusSnapshot, DesktopPersistedState, SystemInfoSnapshot } from '@/types';
+
+type ActiveTab = 'devices' | 'networks' | 'scanner' | 'this-machine';
+
+const LOCAL_SITES_KEY = 'xernerx_pulse_local_sites_v1';
+const LOCAL_DEVICES_KEY = 'xernerx_pulse_local_devices_v1';
+const LOCAL_ACTION_BUTTONS_KEY = 'xernerx_pulse_action_buttons_v1';
+const LOCAL_LOCALE_KEY = 'xernerx_pulse_locale_v1';
+
+function loadLocalLocalePref(): PulseLocalePreference {
+	if (typeof window === 'undefined') return 'auto';
+	try {
+		const raw = window.localStorage.getItem(LOCAL_LOCALE_KEY);
+		if (raw === 'en' || raw === 'nl' || raw === 'auto') return raw;
+	} catch {}
+	return 'auto';
+}
+
+function persistLocalLocalePref(pref: PulseLocalePreference) {
+	if (typeof window === 'undefined') return;
+	try {
+		window.localStorage.setItem(LOCAL_LOCALE_KEY, pref);
+	} catch {}
+}
+
+interface ActionButtonsPrefs {
+	ssh: boolean;
+	vscode: boolean;
+	rdp: boolean;
+}
+
+const DEFAULT_ACTION_BUTTONS: ActionButtonsPrefs = {
+	ssh: false,
+	vscode: false,
+	rdp: false,
+};
+
+function loadLocalActionButtons(): ActionButtonsPrefs {
+	if (typeof window === 'undefined') return DEFAULT_ACTION_BUTTONS;
+	try {
+		const raw = window.localStorage.getItem(LOCAL_ACTION_BUTTONS_KEY);
+		if (raw) {
+			const parsed = JSON.parse(raw) as Partial<ActionButtonsPrefs>;
+			return {
+				ssh: Boolean(parsed.ssh),
+				vscode: Boolean(parsed.vscode),
+				rdp: Boolean(parsed.rdp),
+			};
+		}
+	} catch {}
+	return DEFAULT_ACTION_BUTTONS;
+}
+
+function persistLocalActionButtons(prefs: ActionButtonsPrefs) {
+	if (typeof window === 'undefined') return;
+	try {
+		window.localStorage.setItem(LOCAL_ACTION_BUTTONS_KEY, JSON.stringify(prefs));
+	} catch {}
+}
+const DEFAULT_CLOUD_API = process.env.NEXT_PUBLIC_CLOUD_API_URL || 'http://localhost:4000';
+const DEFAULT_CLOUD_RELAY = process.env.NEXT_PUBLIC_RELAY_WS_URL || 'ws://localhost:5000';
+
+const DEVICE_TYPE_OPTIONS: Array<{ value: DeviceType; label: string }> = [
+	{ value: 'workstation', label: 'Workstation' },
+	{ value: 'server', label: 'Server' },
+	{ value: 'desktop', label: 'Desktop' },
+	{ value: 'laptop', label: 'Laptop' },
+	{ value: 'nas', label: 'NAS' },
+	{ value: 'other', label: 'Overig' },
+];
+
+const OS_OPTIONS: Array<{ value: DeviceOs; label: string }> = [
+	{ value: 'windows', label: 'Windows' },
+	{ value: 'linux', label: 'Linux' },
+	{ value: 'macos', label: 'macOS' },
+	{ value: 'unknown', label: 'Onbekend' },
+];
+
+const DEVICE_TYPE_LABELS = Object.fromEntries(DEVICE_TYPE_OPTIONS.map((o) => [o.value, o.label])) as Record<DeviceType, string>;
+const OS_LABELS = Object.fromEntries(OS_OPTIONS.map((o) => [o.value, o.label])) as Record<DeviceOs, string>;
+
+function makeLocalId(prefix: string): string {
+	return `local_${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function loadLocalSites(): NetworkSite[] {
+	if (typeof window === 'undefined') return [];
+	try {
+		const raw = window.localStorage.getItem(LOCAL_SITES_KEY);
+		if (raw) {
+			const parsed = JSON.parse(raw) as NetworkSite[];
+			if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+		}
+	} catch {}
+	const now = new Date().toISOString();
+	const defaultSite: NetworkSite = {
+		id: 'local_site_home',
+		userId: 'local',
+		name: 'Lokaal Netwerk',
+		slug: 'lokaal-netwerk',
+		createdAt: now,
+		updatedAt: now,
+	};
+	try {
+		window.localStorage.setItem(LOCAL_SITES_KEY, JSON.stringify([defaultSite]));
+	} catch {}
+	return [defaultSite];
+}
+
+function loadLocalDevices(): Device[] {
+	if (typeof window === 'undefined') return [];
+	try {
+		const raw = window.localStorage.getItem(LOCAL_DEVICES_KEY);
+		if (raw) {
+			const parsed = JSON.parse(raw) as Device[];
+			if (Array.isArray(parsed)) return parsed;
+		}
+	} catch {}
+	return [];
+}
+
+function persistLocalSites(sites: NetworkSite[]) {
+	if (typeof window === 'undefined') return;
+	try {
+		window.localStorage.setItem(LOCAL_SITES_KEY, JSON.stringify(sites));
+	} catch {}
+}
+
+function persistLocalDevices(devices: Device[]) {
+	if (typeof window === 'undefined') return;
+	try {
+		window.localStorage.setItem(LOCAL_DEVICES_KEY, JSON.stringify(devices));
+	} catch {}
+}
+
+export default function DesktopAppPage() {
+	const [booting, setBooting] = useState(true);
+	const [isMaximized, setIsMaximized] = useState(false);
+	const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+	const [state, setState] = useState<DesktopPersistedState>({
+		apiBaseUrl: DEFAULT_CLOUD_API,
+		relayWsUrl: DEFAULT_CLOUD_RELAY,
+		actionButtons: DEFAULT_ACTION_BUTTONS,
+	});
+	const [actionButtons, setActionButtons] = useState<ActionButtonsPrefs>(DEFAULT_ACTION_BUTTONS);
+	const [localePref, setLocalePref] = useState<PulseLocalePreference>('auto');
+	const activeLocale = useMemo(() => resolveLocale(localePref), [localePref]);
+	const t = useMemo(() => createTranslator(activeLocale), [activeLocale]);
+
+	const deviceTypeOptions = useMemo<Array<{ value: DeviceType; label: string }>>(
+		() => [
+			{ value: 'workstation', label: t('type.workstation') },
+			{ value: 'server', label: t('type.server') },
+			{ value: 'desktop', label: t('type.desktop') },
+			{ value: 'laptop', label: t('type.laptop') },
+			{ value: 'nas', label: t('type.nas') },
+			{ value: 'other', label: t('type.other') },
+		],
+		[t]
+	);
+
+	const osOptions = useMemo<Array<{ value: DeviceOs; label: string }>>(
+		() => [
+			{ value: 'windows', label: t('os.windows') },
+			{ value: 'linux', label: t('os.linux') },
+			{ value: 'macos', label: t('os.macos') },
+			{ value: 'unknown', label: t('os.unknown') },
+		],
+		[t]
+	);
+
+	const deviceTypeLabels = useMemo(() => Object.fromEntries(deviceTypeOptions.map((o) => [o.value, o.label])) as Record<DeviceType, string>, [deviceTypeOptions]);
+
+	const osLabels = useMemo(() => Object.fromEntries(osOptions.map((o) => [o.value, o.label])) as Record<DeviceOs, string>, [osOptions]);
+	const [systemInfo, setSystemInfo] = useState<SystemInfoSnapshot | null>(null);
+	const [agentStatus, setAgentStatus] = useState<AgentStatusSnapshot>({
+		connected: false,
+		relayWsUrl: DEFAULT_CLOUD_RELAY,
+	});
+	const [localServer, setLocalServer] = useState<{ running: boolean; port: number; connectedDevices: number }>({
+		running: false,
+		port: 5000,
+		connectedDevices: 0,
+	});
+
+	const [user, setUser] = useState<UserProfile | null>(null);
+	const [sites, setSites] = useState<NetworkSite[]>([]);
+	const [devices, setDevices] = useState<Device[]>([]);
+	const [activeTab, setActiveTab] = useState<ActiveTab>('devices');
+	const [networksView, setNetworksView] = useState<'mesh' | 'list'>('mesh');
+	const [searchOpen, setSearchOpen] = useState(false);
+	const [searchQuery, setSearchQuery] = useState('');
+	const [selectedSiteId, setSelectedSiteId] = useState<string>('all');
+	const [showWizard, setShowWizard] = useState(false);
+	const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+	const [confirmDialog, setConfirmDialog] = useState<{
+		title: string;
+		message: string;
+		confirmLabel: string;
+		danger?: boolean;
+		onConfirm: () => Promise<void>;
+	} | null>(null);
+
+	const [showAddSite, setShowAddSite] = useState(false);
+	const [newSiteName, setNewSiteName] = useState('');
+	const [showAddDevice, setShowAddDevice] = useState(false);
+	const [newDevName, setNewDevName] = useState('');
+	const [newDevMac, setNewDevMac] = useState('');
+	const [newDevIp, setNewDevIp] = useState('');
+	const [newDevType, setNewDevType] = useState<DeviceType>('workstation');
+	const [newDevOs, setNewDevOs] = useState<DeviceOs>('windows');
+	const [newDevSiteId, setNewDevSiteId] = useState('');
+
+	const [showSyncModal, setShowSyncModal] = useState(false);
+	const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+	const [showSelfHost, setShowSelfHost] = useState(false);
+	const [apiUrlInput, setApiUrlInput] = useState(DEFAULT_CLOUD_API);
+	const [relayUrlInput, setRelayUrlInput] = useState(DEFAULT_CLOUD_RELAY);
+	const [username, setUsername] = useState('Dummi');
+	const [password, setPassword] = useState('');
+	const [authError, setAuthError] = useState<string | null>(null);
+	const [authLoading, setAuthLoading] = useState(false);
+
+	const [scanMode, setScanMode] = useState<'local' | 'remote'>('local');
+	const [scanSiteId, setScanSiteId] = useState<string>('');
+	const [scanning, setScanning] = useState(false);
+	const [scanResults, setScanResults] = useState<DiscoveredLanDevice[]>([]);
+	const [pingLatencies, setPingLatencies] = useState<Record<string, number | undefined>>({});
+	const [pingingIds, setPingingIds] = useState<Record<string, boolean>>({});
+	const [pingingAll, setPingingAll] = useState(false);
+	const devicesRef = useRef<Device[]>([]);
+	const systemInfoRef = useRef<SystemInfoSnapshot | null>(null);
+
+	const clientRef = useRef(
+		createWolClient({
+			apiBaseUrl: DEFAULT_CLOUD_API,
+			relayWsUrl: DEFAULT_CLOUD_RELAY,
+			localWolSender: async (mac, broadcastIp) => {
+				if (!window.pulseDesktop) throw new Error('Desktop bridge unavailable');
+				await window.pulseDesktop.sendLocalWol(mac, broadcastIp);
+			},
+		})
+	);
+
+	const showToast = useCallback((type: 'ok' | 'err', text: string) => {
+		setToast({ type, text });
+		setTimeout(() => {
+			setToast((prev) => (prev?.text === text ? null : prev));
+		}, 4500);
+	}, []);
+
+	useEffect(() => {
+		devicesRef.current = devices;
+	}, [devices]);
+
+	useEffect(() => {
+		systemInfoRef.current = systemInfo;
+	}, [systemInfo]);
+
+	const runPingBatch = useCallback(async (targetList?: Device[]) => {
+		if (!window.pulseDesktop?.pingDevices) return;
+		const list = targetList ?? devicesRef.current;
+		const localMac = systemInfoRef.current?.netInfo?.macAddress?.toUpperCase();
+		const localIps = new Set([systemInfoRef.current?.netInfo?.lanIp].filter((x): x is string => Boolean(x)));
+
+		const targets: Array<{ deviceId: string; ip: string; ports?: number[] }> = [];
+		const selfIds = new Set<string>();
+
+		for (const d of list) {
+			const isSelf = Boolean(localMac && d.macAddress.toUpperCase() === localMac) || Boolean(d.lanIp && localIps.has(d.lanIp));
+			if (isSelf) {
+				selfIds.add(d.id);
+				continue;
+			}
+			const ip = d.lanIp || d.tailscaleIp;
+			if (!ip) continue;
+			const ports = [d.sshPort || 22, d.rdpPort || 3389, 80, 135, 443, 445, 5000, 8080];
+			targets.push({ deviceId: d.id, ip, ports });
+		}
+
+		if (targets.length === 0 && selfIds.size === 0) return;
+
+		setPingingAll(true);
+		try {
+			const results = targets.length > 0 ? await window.pulseDesktop.pingDevices(targets) : [];
+			const byId = new Map(results.map((r) => [r.deviceId, r]));
+			const now = new Date().toISOString();
+
+			setPingLatencies((prev) => {
+				const next = { ...prev };
+				for (const id of selfIds) next[id] = 1;
+				for (const r of results) next[r.deviceId] = r.online ? r.latencyMs : undefined;
+				return next;
+			});
+
+			setDevices((prev) => {
+				let changed = false;
+				const updated = prev.map((d) => {
+					if (selfIds.has(d.id)) {
+						if (!d.online) changed = true;
+						return { ...d, online: true, lastSeenAt: now };
+					}
+					const res = byId.get(d.id);
+					if (!res) return d;
+					// For managed devices with live cloud relay presence, keep online=true if relay says online
+					const nextOnline = d.kind === 'managed' && d.online && !res.online ? true : res.online;
+					if (d.online !== nextOnline) changed = true;
+					return {
+						...d,
+						online: nextOnline,
+						lastSeenAt: nextOnline ? now : d.lastSeenAt,
+					};
+				});
+				if (changed) persistLocalDevices(updated);
+				return updated;
+			});
+		} catch {
+			// ignore transient ping errors
+		} finally {
+			setPingingAll(false);
+		}
+	}, []);
+
+	const handlePingDevice = useCallback(
+		async (device: Device) => {
+			const ip = device.lanIp || device.tailscaleIp;
+			if (!ip) {
+				showToast('err', t('toast.pingNoIp', { name: device.name }));
+				return;
+			}
+			if (!window.pulseDesktop?.pingDevices) return;
+
+			setPingingIds((prev) => ({ ...prev, [device.id]: true }));
+			try {
+				const ports = [device.sshPort || 22, device.rdpPort || 3389, 80, 135, 443, 445, 5000, 8080];
+				const [res] = await window.pulseDesktop.pingDevices([{ deviceId: device.id, ip, ports }]);
+				const online = Boolean(res?.online);
+				const now = new Date().toISOString();
+
+				setPingLatencies((prev) => ({ ...prev, [device.id]: online ? res?.latencyMs : undefined }));
+				setDevices((prev) => {
+					const next = prev.map((d) => (d.id === device.id ? { ...d, online, lastSeenAt: online ? now : d.lastSeenAt } : d));
+					persistLocalDevices(next);
+					return next;
+				});
+
+				if (online) {
+					showToast('ok', typeof res?.latencyMs === 'number' ? t('toast.pingOnline', { name: device.name, ms: res.latencyMs }) : t('toast.pingOnlineNoMs', { name: device.name }));
+				} else {
+					showToast('err', t('toast.pingOffline', { name: device.name }));
+				}
+			} catch (err) {
+				showToast('err', err instanceof Error ? err.message : t('toast.pingOffline', { name: device.name }));
+			} finally {
+				setPingingIds((prev) => ({ ...prev, [device.id]: false }));
+			}
+		},
+		[showToast, t]
+	);
+
+	useEffect(() => {
+		if (booting) return;
+		void runPingBatch();
+		const timer = setInterval(() => {
+			void runPingBatch();
+		}, 15000);
+		return () => clearInterval(timer);
+	}, [booting, devices.length, runPingBatch]);
+
+	const refreshCloudData = useCallback(async () => {
+		const [sitesRes, devicesRes] = await Promise.all([clientRef.current.listSites(), clientRef.current.listDevices()]);
+		setSites(sitesRes.sites);
+		setDevices(devicesRes.devices);
+		persistLocalSites(sitesRes.sites);
+		persistLocalDevices(devicesRes.devices);
+		if (sitesRes.sites.length > 0) {
+			setScanSiteId((prev) => prev || sitesRes.sites[0]!.id);
+			setNewDevSiteId((prev) => prev || sitesRes.sites[0]!.id);
+		}
+	}, []);
+
+	const mergeLocalIntoCloud = useCallback(async () => {
+		const localSites = loadLocalSites();
+		const localDevices = loadLocalDevices();
+
+		const { sites: remoteSites } = await clientRef.current.listSites();
+		let defaultRemoteSite = remoteSites[0];
+
+		const localToRemoteSiteId = new Map<string, string>();
+		for (const ls of localSites) {
+			const match = remoteSites.find((rs) => rs.name.toLowerCase() === ls.name.toLowerCase());
+			if (match) {
+				localToRemoteSiteId.set(ls.id, match.id);
+			} else if (ls.id.startsWith('local_')) {
+				const { site: created } = await clientRef.current.createSite({
+					name: ls.name,
+					subnetCidr: ls.subnetCidr,
+					broadcastIp: ls.broadcastIp,
+				});
+				localToRemoteSiteId.set(ls.id, created.id);
+				if (!defaultRemoteSite) defaultRemoteSite = created;
+			}
+		}
+
+		if (!defaultRemoteSite) {
+			const { site: created } = await clientRef.current.createSite({ name: 'Home LAN' });
+			defaultRemoteSite = created;
+		}
+
+		const { devices: remoteDevices } = await clientRef.current.listDevices();
+		const remoteMacs = new Set(remoteDevices.map((d) => d.macAddress.toUpperCase()));
+
+		for (const ld of localDevices) {
+			if (!ld.id.startsWith('local_')) continue;
+			if (remoteMacs.has(ld.macAddress.toUpperCase())) continue;
+			const mappedSiteId = localToRemoteSiteId.get(ld.siteId) || defaultRemoteSite.id;
+			try {
+				await clientRef.current.createDevice({
+					siteId: mappedSiteId,
+					name: ld.name,
+					hostname: ld.hostname,
+					kind: ld.kind,
+					deviceType: ld.deviceType,
+					os: ld.os,
+					osVersion: ld.osVersion,
+					macAddress: ld.macAddress,
+					lanIp: ld.lanIp,
+					broadcastIp: ld.broadcastIp,
+					tailscaleIp: ld.tailscaleIp,
+					sshUser: ld.sshUser,
+					sshPort: ld.sshPort,
+					rdpPort: ld.rdpPort,
+					capabilities: ld.capabilities,
+					powerPolicy: ld.powerPolicy,
+				});
+			} catch {}
+		}
+	}, []);
+
+	useEffect(() => {
+		let unsubAgent = () => {};
+		let unsubMax = () => {};
+		async function init() {
+			const initialSites = loadLocalSites();
+			const initialDevices = loadLocalDevices();
+			const initialBtns = loadLocalActionButtons();
+			const initialLocale = loadLocalLocalePref();
+			setSites(initialSites);
+			setDevices(initialDevices);
+			setActionButtons(initialBtns);
+			setLocalePref(initialLocale);
+			if (initialSites[0]) {
+				setScanSiteId(initialSites[0].id);
+				setNewDevSiteId(initialSites[0].id);
+			}
+
+			if (window.pulseDesktop) {
+				const [loaded, sysInfo, status, srvStatus, maximized] = await Promise.all([
+					window.pulseDesktop.loadState(),
+					window.pulseDesktop.getSystemInfo(),
+					window.pulseDesktop.getAgentStatus(),
+					window.pulseDesktop.getLocalServerStatus(),
+					window.pulseDesktop.windowIsMaximized?.() ?? Promise.resolve(false),
+				]);
+				setState(loaded);
+				if (loaded.actionButtons) {
+					const mergedBtns: ActionButtonsPrefs = {
+						ssh: Boolean(loaded.actionButtons.ssh),
+						vscode: Boolean(loaded.actionButtons.vscode),
+						rdp: Boolean(loaded.actionButtons.rdp),
+					};
+					setActionButtons(mergedBtns);
+					persistLocalActionButtons(mergedBtns);
+				}
+				if (loaded.locale === 'auto' || loaded.locale === 'en' || loaded.locale === 'nl') {
+					setLocalePref(loaded.locale);
+					persistLocalLocalePref(loaded.locale);
+				}
+				setApiUrlInput(loaded.apiBaseUrl || DEFAULT_CLOUD_API);
+				setRelayUrlInput(loaded.relayWsUrl || DEFAULT_CLOUD_RELAY);
+				setSystemInfo(sysInfo);
+				setAgentStatus(status);
+				setLocalServer(srvStatus);
+				setIsMaximized(Boolean(maximized));
+				unsubAgent = window.pulseDesktop.onAgentStatus((next) => setAgentStatus(next));
+				unsubMax = window.pulseDesktop.onWindowMaximized?.((next) => setIsMaximized(next)) ?? (() => {});
+
+				clientRef.current.setBaseUrls({
+					apiBaseUrl: loaded.apiBaseUrl || DEFAULT_CLOUD_API,
+					relayWsUrl: loaded.relayWsUrl || DEFAULT_CLOUD_RELAY,
+				});
+
+				if (loaded.authToken) {
+					clientRef.current.setToken(loaded.authToken);
+					try {
+						const me = await clientRef.current.me();
+						setUser(me.user);
+						await refreshCloudData();
+					} catch {}
+				}
+			}
+			setBooting(false);
+		}
+		void init();
+		return () => {
+			unsubAgent();
+			unsubMax();
+		};
+	}, [refreshCloudData]);
+
+	useEffect(() => {
+		if (!user || !state.relayWsUrl) return;
+		return clientRef.current.connectRealtime(
+			(msg) => {
+				if (msg.type === 'presence:snapshot') {
+					const map = new Map(msg.devices.map((p) => [p.deviceId, p]));
+					setDevices((prev) =>
+						prev.map((d) => {
+							const p = map.get(d.id);
+							if (!p) return d.kind === 'managed' ? { ...d, online: false } : d;
+							return { ...d, online: p.online, lastSeenAt: p.lastSeenAt, telemetry: p.telemetry ?? d.telemetry };
+						})
+					);
+				} else if (msg.type === 'presence:update') {
+					const p = msg.device;
+					setDevices((prev) => prev.map((d) => (d.id === p.deviceId ? { ...d, online: p.online, lastSeenAt: p.lastSeenAt, telemetry: p.telemetry ?? d.telemetry } : d)));
+				}
+			},
+			undefined,
+			state.relayWsUrl
+		);
+	}, [user, state.relayWsUrl]);
+
+	const handleCloudAuthSubmit = async (e: React.FormEvent) => {
+		e.preventDefault();
+		setAuthError(null);
+		if (username.trim().length < 2) {
+			setAuthError(t('modal.usernameTooShort'));
+			return;
+		}
+		if (authMode === 'register' && !getPasswordChecks(password).valid) {
+			setAuthError(t('modal.passwordTooShort'));
+			return;
+		}
+		setAuthLoading(true);
+		try {
+			const targetApi = showSelfHost ? apiUrlInput.trim() : DEFAULT_CLOUD_API;
+			const targetRelay = showSelfHost ? relayUrlInput.trim() : DEFAULT_CLOUD_RELAY;
+
+			clientRef.current.setBaseUrls({ apiBaseUrl: targetApi, relayWsUrl: targetRelay });
+
+			const res = authMode === 'login' ? await clientRef.current.login({ username, password }) : await clientRef.current.register({ username, password, displayName: username });
+
+			const saved = window.pulseDesktop
+				? await window.pulseDesktop.saveState({
+						apiBaseUrl: targetApi,
+						relayWsUrl: targetRelay,
+						authToken: res.token,
+						userId: res.user.id,
+						username: res.user.username,
+					})
+				: { ...state, apiBaseUrl: targetApi, relayWsUrl: targetRelay, authToken: res.token, userId: res.user.id, username: res.user.username };
+
+			setState(saved);
+			setUser(res.user);
+			await mergeLocalIntoCloud();
+			await refreshCloudData();
+			setShowSyncModal(false);
+			setPassword('');
+			showToast('ok', t('toast.cloudSynced', { username: res.user.username }));
+		} catch (err) {
+			setAuthError(err instanceof Error ? err.message : 'Cloud connection failed');
+		} finally {
+			setAuthLoading(false);
+		}
+	};
+
+	const handleDisconnectCloud = async () => {
+		if (window.pulseDesktop) await window.pulseDesktop.clearAuth();
+		clientRef.current.setToken(null);
+		setUser(null);
+		showToast('ok', t('toast.cloudDisconnected'));
+	};
+
+	const handleCreateSite = async (name: string): Promise<NetworkSite> => {
+		const trimmed = name.trim();
+		if (user) {
+			const { site } = await clientRef.current.createSite({ name: trimmed });
+			setSites((prev) => {
+				const next = [...prev, site];
+				persistLocalSites(next);
+				return next;
+			});
+			return site;
+		}
+		const now = new Date().toISOString();
+		const localSite: NetworkSite = {
+			id: makeLocalId('site'),
+			userId: 'local',
+			name: trimmed,
+			slug: trimmed.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+			createdAt: now,
+			updatedAt: now,
+		};
+		setSites((prev) => {
+			const next = [...prev, localSite];
+			persistLocalSites(next);
+			return next;
+		});
+		return localSite;
+	};
+
+	const handleSaveDevice = async (input: {
+		siteId: string;
+		name: string;
+		hostname?: string;
+		kind: 'managed' | 'generic';
+		deviceType: DeviceType;
+		os: DeviceOs;
+		osVersion?: string;
+		macAddress: string;
+		lanIp?: string;
+		broadcastIp?: string;
+		capabilities?: Device['capabilities'];
+		powerPolicy?: Device['powerPolicy'];
+	}): Promise<Device> => {
+		const normalizedMac = normalizeMacAddress(input.macAddress);
+		if (user) {
+			const { device } = await clientRef.current.createDevice({
+				siteId: input.siteId,
+				name: input.name,
+				hostname: input.hostname,
+				kind: input.kind,
+				deviceType: input.deviceType,
+				os: input.os,
+				osVersion: input.osVersion,
+				macAddress: normalizedMac,
+				lanIp: input.lanIp,
+				broadcastIp: input.broadcastIp,
+				sshPort: 22,
+				rdpPort: 3389,
+				capabilities: input.capabilities,
+				powerPolicy: input.powerPolicy,
+			});
+			setDevices((prev) => {
+				const next = [...prev, device];
+				persistLocalDevices(next);
+				return next;
+			});
+			return device;
+		}
+		const now = new Date().toISOString();
+		const localDevice: Device = {
+			id: makeLocalId('dev'),
+			userId: 'local',
+			siteId: input.siteId,
+			name: input.name,
+			hostname: input.hostname,
+			kind: input.kind,
+			deviceType: input.deviceType,
+			os: input.os,
+			osVersion: input.osVersion,
+			macAddress: normalizedMac,
+			lanIp: input.lanIp,
+			broadcastIp: input.broadcastIp,
+			sshPort: 22,
+			rdpPort: 3389,
+			capabilities: input.capabilities || { wolBridge: false, lanScanner: false, remotePower: false, autostart: false, wolConfigured: false },
+			powerPolicy: input.powerPolicy || getDefaultPowerPolicy(input.deviceType),
+			online: input.kind === 'managed',
+			lastSeenAt: input.kind === 'managed' ? now : null,
+			telemetry: null,
+			createdAt: now,
+			updatedAt: now,
+		};
+		setDevices((prev) => {
+			const next = [...prev, localDevice];
+			persistLocalDevices(next);
+			return next;
+		});
+		return localDevice;
+	};
+
+	const requestDeleteDevice = (device: Device) => {
+		setConfirmDialog({
+			title: t('devices.deleteTitle'),
+			message: t('devices.deleteMessage', { name: device.name, mac: device.macAddress }),
+			confirmLabel: t('common.delete'),
+			danger: true,
+			onConfirm: async () => {
+				setConfirmDialog(null);
+				try {
+					if (user && !device.id.startsWith('local_')) {
+						await clientRef.current.deleteDevice(device.id);
+					}
+					setDevices((prev) => {
+						const next = prev.filter((d) => d.id !== device.id);
+						persistLocalDevices(next);
+						return next;
+					});
+					showToast('ok', t('toast.deviceDeleted', { name: device.name }));
+				} catch (err) {
+					showToast('err', err instanceof Error ? err.message : t('common.delete'));
+				}
+			},
+		});
+	};
+
+	const handleWizardComplete = async (payload: WizardCompletionPayload) => {
+		if (!systemInfo) return;
+		const mac = systemInfo.netInfo?.macAddress || '00:00:00:00:00:01';
+
+		if (user) {
+			const enrolled = await clientRef.current.enrollDevice({
+				deviceId: state.deviceId,
+				siteId: payload.siteId,
+				name: payload.deviceName,
+				hostname: systemInfo.osInfo.hostname,
+				deviceType: payload.deviceType,
+				os: systemInfo.osInfo.os,
+				osVersion: systemInfo.osInfo.osVersion,
+				macAddress: mac,
+				lanIp: systemInfo.netInfo?.lanIp,
+				broadcastIp: systemInfo.netInfo?.broadcastIp,
+				sshPort: 22,
+				rdpPort: 3389,
+				capabilities: payload.capabilities,
+				powerPolicy: payload.powerPolicy,
+			});
+
+			const nextRelay = enrolled.relayUrl || state.relayWsUrl;
+			const saved = window.pulseDesktop
+				? await window.pulseDesktop.saveState({
+						deviceId: enrolled.device.id,
+						deviceToken: enrolled.deviceToken,
+						siteId: enrolled.device.siteId,
+						deviceName: enrolled.device.name,
+						deviceType: enrolled.device.deviceType,
+						capabilities: enrolled.device.capabilities,
+						powerPolicy: enrolled.device.powerPolicy,
+						relayWsUrl: nextRelay,
+						wizardCompleted: true,
+					})
+				: state;
+
+			setState(saved);
+			setShowWizard(false);
+			await refreshCloudData();
+			showToast('ok', t('toast.enrolledCloud', { name: enrolled.device.name }));
+			return;
+		}
+
+		const saved = window.pulseDesktop
+			? await window.pulseDesktop.saveState({
+					siteId: payload.siteId,
+					deviceName: payload.deviceName,
+					deviceType: payload.deviceType,
+					capabilities: payload.capabilities,
+					powerPolicy: payload.powerPolicy,
+					wizardCompleted: true,
+				})
+			: {
+					...state,
+					siteId: payload.siteId,
+					deviceName: payload.deviceName,
+					deviceType: payload.deviceType,
+					capabilities: payload.capabilities,
+					powerPolicy: payload.powerPolicy,
+					wizardCompleted: true,
+				};
+		setState(saved);
+
+		const existing = devices.find((d) => d.macAddress.toUpperCase() === mac.toUpperCase());
+		if (!existing) {
+			await handleSaveDevice({
+				siteId: payload.siteId,
+				name: payload.deviceName,
+				hostname: systemInfo.osInfo.hostname,
+				kind: 'managed',
+				deviceType: payload.deviceType,
+				os: systemInfo.osInfo.os,
+				osVersion: systemInfo.osInfo.osVersion,
+				macAddress: mac,
+				lanIp: systemInfo.netInfo?.lanIp,
+				broadcastIp: systemInfo.netInfo?.broadcastIp,
+				capabilities: payload.capabilities,
+				powerPolicy: payload.powerPolicy,
+			});
+		} else {
+			setDevices((prev) => {
+				const next = prev.map((d) =>
+					d.id === existing.id
+						? {
+								...d,
+								siteId: payload.siteId,
+								name: payload.deviceName,
+								kind: 'managed' as const,
+								deviceType: payload.deviceType,
+								capabilities: payload.capabilities,
+								powerPolicy: payload.powerPolicy,
+								online: true,
+								updatedAt: new Date().toISOString(),
+							}
+						: d
+				);
+				persistLocalDevices(next);
+				return next;
+			});
+		}
+
+		setShowWizard(false);
+		showToast('ok', t('toast.enrolledLocal', { name: payload.deviceName }));
+	};
+
+	const handleWake = async (device: Device, preferLocal: boolean) => {
+		try {
+			if (!user || preferLocal) {
+				if (window.pulseDesktop) {
+					await window.pulseDesktop.sendLocalWol(device.macAddress, device.broadcastIp);
+					showToast('ok', t('toast.wakeLocalSent', { name: device.name }));
+					return;
+				}
+			}
+			if (!user) {
+				showToast('err', t('toast.wakeNeedsElectron'));
+				return;
+			}
+			const res = await clientRef.current.wakeDevice(device, { preferLocal });
+			showToast('ok', res.route === 'local' ? t('toast.wakeLocalSent', { name: device.name }) : res.message || t('toast.wakeRelaySent', { name: device.name }));
+		} catch (err) {
+			showToast('err', err instanceof Error ? err.message : 'Wake failed');
+		}
+	};
+
+	const requestPower = (device: Device, action: PowerAction) => {
+		if (!user) {
+			showToast('err', t('toast.powerNeedsCloud'));
+			return;
+		}
+		setConfirmDialog({
+			title: t('devices.powerConfirmTitle', { action: action.toUpperCase() }),
+			message: t('devices.powerConfirmMessage', { action: action.toUpperCase(), name: device.name }),
+			confirmLabel: action.toUpperCase(),
+			danger: action === 'shutdown',
+			onConfirm: async () => {
+				setConfirmDialog(null);
+				try {
+					await clientRef.current.sendPowerAction(device.id, action);
+					showToast('ok', t('toast.powerSent', { action, name: device.name }));
+				} catch (err) {
+					showToast('err', err instanceof Error ? err.message : 'Power error');
+				}
+			},
+		});
+	};
+
+	const handleRunScan = async () => {
+		setScanning(true);
+		setScanResults([]);
+		try {
+			let found: DiscoveredLanDevice[] = [];
+			if (scanMode === 'local' && window.pulseDesktop) {
+				const savedMacs = new Set(devices.map((d) => d.macAddress.toUpperCase()));
+				const raw = await window.pulseDesktop.scanLocalLan();
+				found = raw.map((d) => ({ ...d, alreadySaved: savedMacs.has(d.macAddress.toUpperCase()) }));
+			} else if (scanMode === 'remote') {
+				if (!user) {
+					showToast('err', t('toast.remoteScanNeedsCloud'));
+					return;
+				}
+				if (scanSiteId) {
+					const res = await clientRef.current.scanSite(scanSiteId);
+					found = res.devices;
+				}
+			}
+
+			setScanResults(found);
+		} catch (err) {
+			showToast('err', err instanceof Error ? err.message : 'Scan failed');
+		} finally {
+			setScanning(false);
+		}
+	};
+
+	const handleSaveScanned = async (item: DiscoveredLanDevice) => {
+		const targetSite = scanSiteId || state.siteId || sites[0]?.id;
+		if (!targetSite) {
+			showToast('err', t('toast.createSiteFirst'));
+			return;
+		}
+		if (item.kind === 'generic') {
+			setNewDevSiteId(targetSite);
+			setNewDevName(item.hostname || `Device ${item.ip}`);
+			setNewDevMac(item.macAddress);
+			setNewDevIp(item.ip);
+			setNewDevType(item.deviceTypeHint || 'other');
+			setNewDevOs(item.osHint || 'unknown');
+			setShowAddDevice(true);
+			return;
+		}
+		try {
+			const device = await handleSaveDevice({
+				siteId: targetSite,
+				name: item.hostname || item.ip,
+				hostname: item.hostname,
+				kind: item.kind,
+				deviceType: item.deviceTypeHint || 'other',
+				os: item.osHint || 'unknown',
+				osVersion: item.osVersionHint,
+				macAddress: item.macAddress,
+				lanIp: item.ip,
+			});
+			setScanResults((prev) => prev.map((x) => (x.macAddress === item.macAddress ? { ...x, alreadySaved: true } : x)));
+			showToast('ok', user ? t('toast.deviceSavedCloud', { name: device.name }) : t('toast.deviceSavedLocal', { name: device.name }));
+		} catch (err) {
+			showToast('err', err instanceof Error ? err.message : 'Save failed');
+		}
+	};
+
+	const handleAddDeviceSubmit = async (e: React.FormEvent) => {
+		e.preventDefault();
+		const targetSite = newDevSiteId || sites[0]?.id;
+		if (!targetSite) return;
+		try {
+			const dev = await handleSaveDevice({
+				siteId: targetSite,
+				name: newDevName.trim(),
+				kind: 'generic',
+				deviceType: newDevType,
+				os: newDevOs,
+				macAddress: newDevMac.trim(),
+				lanIp: newDevIp.trim() || undefined,
+			});
+			setScanResults((prev) => prev.map((x) => (x.macAddress.toUpperCase() === dev.macAddress.toUpperCase() ? { ...x, alreadySaved: true } : x)));
+			setNewDevName('');
+			setNewDevMac('');
+			setNewDevIp('');
+			setShowAddDevice(false);
+			showToast('ok', user ? t('toast.deviceSavedCloud', { name: dev.name }) : t('toast.deviceSavedLocal', { name: dev.name }));
+		} catch (err) {
+			showToast('err', err instanceof Error ? err.message : t('toast.checkMac'));
+		}
+	};
+
+	const handleTogglePermission = async (field: 'wolBridge' | 'remotePower' | 'autostart', nextVal: boolean) => {
+		if (field === 'autostart' && window.pulseDesktop) {
+			await window.pulseDesktop.setAutostart(nextVal);
+		}
+		const nextCaps = {
+			wolBridge: state.capabilities?.wolBridge ?? false,
+			lanScanner: state.capabilities?.lanScanner ?? false,
+			remotePower: state.capabilities?.remotePower ?? false,
+			autostart: state.capabilities?.autostart ?? false,
+			wolConfigured: state.capabilities?.wolConfigured ?? false,
+			[field]: nextVal,
+			...(field === 'wolBridge' ? { lanScanner: nextVal } : {}),
+		};
+		try {
+			if (user && state.deviceId) {
+				await clientRef.current.updateDevice(state.deviceId, { capabilities: nextCaps });
+			}
+			const saved = window.pulseDesktop ? await window.pulseDesktop.saveState({ capabilities: nextCaps }) : { ...state, capabilities: nextCaps };
+			setState(saved);
+			showToast('ok', t('toast.settingSaved'));
+		} catch (err) {
+			showToast('err', err instanceof Error ? err.message : 'Update failed');
+		}
+	};
+
+	const handleLocaleChange = async (next: PulseLocalePreference) => {
+		setLocalePref(next);
+		persistLocalLocalePref(next);
+		if (window.pulseDesktop) {
+			const saved = await window.pulseDesktop.saveState({ locale: next });
+			setState(saved);
+		} else {
+			setState((prev) => ({ ...prev, locale: next }));
+		}
+	};
+
+	const handleToggleActionButton = async (key: keyof ActionButtonsPrefs, nextVal: boolean) => {
+		const next: ActionButtonsPrefs = { ...actionButtons, [key]: nextVal };
+		setActionButtons(next);
+		persistLocalActionButtons(next);
+		if (window.pulseDesktop) {
+			const saved = await window.pulseDesktop.saveState({ actionButtons: next });
+			setState(saved);
+		} else {
+			setState((prev) => ({ ...prev, actionButtons: next }));
+		}
+	};
+
+	const handleToggleLocalServer = async () => {
+		if (!window.pulseDesktop) return;
+		try {
+			const res = await window.pulseDesktop.toggleLocalServer(!localServer.running);
+			setLocalServer({ running: res.running, port: res.port || 5000, connectedDevices: 0 });
+			showToast('ok', res.running ? t('toast.localServerStarted', { port: res.port || 5000 }) : t('toast.localServerStopped'));
+		} catch (err) {
+			showToast('err', err instanceof Error ? err.message : 'Local Server Mode error');
+		}
+	};
+
+	const siteById = useMemo(() => new Map(sites.map((s) => [s.id, s])), [sites]);
+	const visibleDevices = useMemo(() => {
+		const tokens = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+		return devices.filter((d) => {
+			if (selectedSiteId !== 'all' && d.siteId !== selectedSiteId) return false;
+			if (tokens.length === 0) return true;
+			const siteName = (siteById.get(d.siteId)?.name || '').toLowerCase();
+			return tokens.every((tok) => {
+				if (tok.startsWith('site:')) return siteName.includes(tok.slice(5));
+				if (tok.startsWith('type:')) return d.deviceType.toLowerCase().includes(tok.slice(5));
+				if (tok.startsWith('os:')) return `${d.os} ${d.osVersion || ''}`.toLowerCase().includes(tok.slice(3));
+				const hay = `${d.name} ${d.hostname || ''} ${d.macAddress} ${d.lanIp || ''} ${d.os} ${d.osVersion || ''} ${d.deviceType} ${siteName}`.toLowerCase();
+				return hay.includes(tok);
+			});
+		});
+	}, [devices, selectedSiteId, searchQuery, siteById]);
+
+	const handleToggleMaximize = async () => {
+		if (!window.pulseDesktop?.windowMaximize) return;
+		const next = await window.pulseDesktop.windowMaximize();
+		setIsMaximized(Boolean(next));
+	};
+
+	const headerIconBtn =
+		'flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-(--border)/15 bg-(--foreground)/50 text-(--text-muted) transition-all hover:border-(--accent)/40 hover:bg-(--accent)/20 hover:text-(--accent)';
+
+	const suiteBodyStyle: React.CSSProperties = {
+		background:
+			'radial-gradient(circle at 50% 15%, color-mix(in srgb, var(--accent) 30%, var(--foreground)) 0%, var(--foreground) 75%), linear-gradient(135deg, color-mix(in srgb, var(--accent) 20%, var(--foreground)) 0%, var(--foreground) 50%, color-mix(in srgb, var(--accent) 20%, var(--foreground)) 100%)',
+	};
+
+	const customTitlebar = (
+		<div className="shrink-0 bg-(--background)">
+			<div className="h-[2px] w-full bg-gradient-to-r from-(--accent) via-(--hover-accent) to-(--accent)/70" />
+			<header onDoubleClick={() => void handleToggleMaximize()} className="app-drag flex h-13 items-center justify-between px-3.5">
+				{/* Left: Sidebar Toggle + Xernerx Pulse Brand */}
+				<div className="app-no-drag flex items-center gap-3">
+					<button
+						type="button"
+						aria-label={sidebarCollapsed ? t('header.sidebarOpen') : t('header.sidebarCollapse')}
+						title={sidebarCollapsed ? t('header.sidebarOpen') : t('header.sidebarCollapse')}
+						onClick={() => setSidebarCollapsed((v) => !v)}
+						className={headerIconBtn}
+					>
+						{sidebarCollapsed ? <PanelLeftOpen className="h-4 w-4" strokeWidth={2.2} /> : <PanelLeftClose className="h-4 w-4" strokeWidth={2.2} />}
+					</button>
+
+					<div className="flex items-center gap-2 select-none">
+						<XernerxLogo className="h-6 w-6 text-(--accent)" />
+						<div className="flex flex-col leading-none">
+							<span className="text-[9px] font-bold tracking-[0.2em] uppercase text-(--accent)">PULSE</span>
+							<span className="text-base font-bold tracking-tight text-(--text)">xernerx</span>
+						</div>
+					</div>
+				</div>
+
+				{/* Middle: Pure Drag Handle */}
+				<div className="h-full flex-1" />
+
+				{/* Right: Quick Actions + Circular Xernerx Window Controls */}
+				<div className="app-no-drag flex items-center gap-2">
+					<button
+						type="button"
+						title={t('header.scanNetwork')}
+						aria-label={t('header.scanNetwork')}
+						onClick={() => setActiveTab('scanner')}
+						className={`${headerIconBtn} ${activeTab === 'scanner' ? 'border-(--accent)/40 bg-(--accent)/20 text-(--accent)' : ''}`}
+					>
+						<Radar className="h-3.5 w-3.5" />
+					</button>
+					<button
+						type="button"
+						title={t('header.addDevice')}
+						aria-label={t('header.addDevice')}
+						onClick={() => {
+							setActiveTab('devices');
+							setShowAddDevice(true);
+						}}
+						className={headerIconBtn}
+					>
+						<Plus className="h-3.5 w-3.5" />
+					</button>
+					<HeaderSearch
+						open={searchOpen}
+						onOpenChange={setSearchOpen}
+						query={searchQuery}
+						onQueryChange={(val) => {
+							setSearchQuery(val);
+							if (val && activeTab !== 'devices') setActiveTab('devices');
+						}}
+						sites={sites}
+						devices={devices}
+						activeSiteId={selectedSiteId}
+						onSelectSite={(id) => {
+							setSelectedSiteId(id);
+							setActiveTab('devices');
+						}}
+						onAddSite={() => setShowAddSite(true)}
+						onQuickWake={(d) => {
+							const isSameSite = !user || Boolean(state.siteId && d.siteId === state.siteId);
+							void handleWake(d, isSameSite);
+						}}
+						t={t}
+					/>
+					<button
+						type="button"
+						title={user ? t('header.refreshCloud') : t('header.refreshDevices')}
+						aria-label={t('common.refresh')}
+						onClick={() => {
+							void runPingBatch();
+							if (user) void refreshCloudData();
+						}}
+						className={headerIconBtn}
+					>
+						<RefreshCw className={`h-3.5 w-3.5 ${pingingAll ? 'animate-spin text-(--accent)' : ''}`} />
+					</button>
+
+					<div className="mx-0.5 h-4 w-px bg-(--border)/15" />
+
+					<div className="flex items-center gap-1.5">
+						<button type="button" aria-label={t('header.minimize')} title={t('header.minimize')} onClick={() => void window.pulseDesktop?.windowMinimize?.()} className={headerIconBtn}>
+							<Minus className="h-3.5 w-3.5" strokeWidth={2.5} />
+						</button>
+						<button
+							type="button"
+							aria-label={isMaximized ? t('header.restore') : t('header.maximize')}
+							title={isMaximized ? t('header.restore') : t('header.maximize')}
+							onClick={() => void handleToggleMaximize()}
+							className={headerIconBtn}
+						>
+							{isMaximized ? <Copy className="h-3 w-3" /> : <Square className="h-2.5 w-2.5" />}
+						</button>
+						<button
+							type="button"
+							aria-label={t('header.closeToTray')}
+							title={t('header.closeToTray')}
+							onClick={() => void window.pulseDesktop?.windowClose?.()}
+							className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-(--border)/15 bg-(--foreground)/50 text-(--text-muted) transition-all hover:border-[var(--accent-red)]/40 hover:bg-[var(--accent-red)]/20 hover:text-[var(--accent-red)]"
+						>
+							<X className="h-3.5 w-3.5" strokeWidth={2.5} />
+						</button>
+					</div>
+				</div>
+			</header>
+		</div>
+	);
+
+	if (booting) {
+		return (
+			<div className="flex h-screen flex-col overflow-hidden bg-(--background)">
+				{customTitlebar}
+				<div className="flex flex-1 items-center justify-center rounded-tl-2xl shadow-inner" style={suiteBodyStyle}>
+					<div className="flex items-center gap-3 rounded-full border border-(--border)/15 bg-(--background)/60 px-5 py-3 text-sm text-(--text-muted) backdrop-blur-md">
+						<Activity className="h-4 w-4 animate-pulse text-(--accent)" />
+						<span>{t('common.loading')}</span>
+					</div>
+				</div>
+			</div>
+		);
+	}
+
+	const navGroups: Array<{
+		category: string;
+		items: Array<{ id: ActiveTab; label: string; icon: React.ComponentType<{ className?: string }> }>;
+	}> = [
+		{
+			category: t('nav.section.navigation'),
+			items: [
+				{ id: 'devices', label: t('nav.devices'), icon: Monitor },
+				{ id: 'networks', label: t('nav.networks'), icon: Network },
+				{ id: 'scanner', label: t('nav.scanner'), icon: Radar },
+			],
+		},
+		{
+			category: t('nav.section.system'),
+			items: [{ id: 'this-machine', label: t('nav.thisMachine'), icon: Settings2 }],
+		},
+	];
+
+	return (
+		<div className="flex h-screen flex-col overflow-hidden bg-(--background)">
+			{customTitlebar}
+
+			<div className="flex min-h-0 flex-1 overflow-hidden bg-(--background)">
+				{/* Seamless Xernerx Suite Sidebar */}
+				<aside className={`flex shrink-0 flex-col justify-between bg-(--background) pb-3 pt-1 transition-all duration-300 ${sidebarCollapsed ? 'w-16 px-2' : 'w-60 px-3'}`}>
+					<nav className="flex flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden pt-2">
+						{navGroups.map((group, gIdx) => (
+							<React.Fragment key={group.category}>
+								<div className={`${gIdx === 0 ? 'mt-1' : 'mt-4'} mb-1 min-w-0 transition-all duration-300 ${sidebarCollapsed ? 'flex justify-center' : 'px-3'}`}>
+									{sidebarCollapsed ? (
+										<div className="h-px w-7 bg-gradient-to-r from-transparent via-(--border)/35 to-transparent" />
+									) : (
+										<span className="block truncate text-[10px] font-bold tracking-[0.12em] uppercase text-(--text-muted)">{group.category}</span>
+									)}
+								</div>
+
+								{group.items.map((item) => {
+									const Icon = item.icon;
+									const active = activeTab === item.id;
+									return (
+										<button
+											key={item.id}
+											type="button"
+											title={item.label}
+											onClick={() => setActiveTab(item.id)}
+											className={`group relative flex w-full min-w-0 cursor-pointer items-center rounded-xl text-left text-[13.5px] transition-all duration-200 ${
+												active
+													? 'bg-(--active-accent)/50 font-semibold text-(--text) shadow-xs'
+													: 'font-medium text-(--text-muted) hover:bg-(--foreground)/35 hover:text-(--text)'
+											} ${sidebarCollapsed ? 'justify-center px-0 py-2.5' : 'justify-start gap-3 px-3.5 py-2.5'}`}
+										>
+											{active && !sidebarCollapsed && <div className="absolute left-0 h-5 w-1 rounded-r-full bg-(--accent-readable,var(--accent))" />}
+											<Icon className={`h-4 w-4 shrink-0 transition-transform group-hover:scale-110 ${active ? 'text-(--accent)' : ''}`} />
+											{!sidebarCollapsed && <span className="min-w-0 flex-1 truncate">{item.label}</span>}
+										</button>
+									);
+								})}
+							</React.Fragment>
+						))}
+					</nav>
+
+					{/* Bottom Compact Account / Cloud Sync Dock (Suite style) */}
+					<div className="mt-3 shrink-0 border-t border-(--border)/10 pt-3">
+						{sidebarCollapsed ? (
+							<button
+								type="button"
+								title={user ? `Cloud Sync: ${user.username}` : 'Cloud Sync aanzetten'}
+								onClick={() => (user ? handleDisconnectCloud() : setShowSyncModal(true))}
+								className={`mx-auto flex h-10 w-10 cursor-pointer items-center justify-center rounded-2xl border transition ${
+									user
+										? 'border-(--accent)/40 bg-(--accent)/18 text-(--accent)'
+										: 'border-(--border)/15 bg-(--foreground)/55 text-(--text-muted) hover:border-(--accent)/40 hover:text-(--accent)'
+								}`}
+							>
+								{user ? <Cloud className="h-4 w-4" /> : <CloudOff className="h-4 w-4" />}
+							</button>
+						) : user ? (
+							<div
+								className="flex items-center justify-between gap-2 rounded-2xl border border-(--accent)/30 p-2.5 shadow-sm"
+								style={{
+									background: 'linear-gradient(90deg, color-mix(in srgb, var(--accent) 22%, var(--foreground)) 0%, color-mix(in srgb, var(--accent) 36%, var(--foreground)) 100%)',
+								}}
+							>
+								<div className="flex min-w-0 items-center gap-2.5">
+									<div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-(--background)/70 text-(--accent)">
+										<Cloud className="h-4 w-4" />
+										<span
+											className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-(--background) ${
+												agentStatus.connected ? 'bg-[var(--accent-green)]' : 'bg-(--accent)'
+											}`}
+										/>
+									</div>
+									<div className="min-w-0">
+										<div className="truncate text-xs font-bold text-(--text)">{user.displayName || user.username}</div>
+										<div className="truncate text-[10px] text-(--text-muted)">{agentStatus.connected ? t('nav.cloudBridgeLive') : `@${user.username}`}</div>
+									</div>
+								</div>
+								<button
+									type="button"
+									title={t('nav.disconnectCloud')}
+									onClick={handleDisconnectCloud}
+									className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-(--background)/50 text-(--text-muted) transition hover:text-[var(--accent-red)]"
+								>
+									<LogOut className="h-3.5 w-3.5" />
+								</button>
+							</div>
+						) : (
+							<button
+								type="button"
+								onClick={() => setShowSyncModal(true)}
+								className="group flex w-full cursor-pointer items-center justify-between gap-2 rounded-2xl border border-(--border)/12 bg-(--foreground)/55 p-2.5 text-left transition hover:border-(--accent)/40 hover:bg-(--foreground)/80"
+							>
+								<div className="flex min-w-0 items-center gap-2.5">
+									<div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-(--accent)/15 text-(--accent)">
+										<CloudOff className="h-4 w-4" />
+									</div>
+									<div className="min-w-0">
+										<div className="truncate text-xs font-bold text-(--text)">{t('nav.localMode')}</div>
+										<div className="truncate text-[10px] text-(--text-muted)">{t('nav.clickForCloud')}</div>
+									</div>
+								</div>
+								<span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-(--accent)/15 text-(--accent) transition group-hover:bg-(--accent) group-hover:text-(--accent-contrast)">
+									<Cloud className="h-3.5 w-3.5" />
+								</span>
+							</button>
+						)}
+					</div>
+				</aside>
+
+				{/* Xernerx Suite Inset Rounded Body Viewport */}
+				<div id="main-scroll-container" className="relative h-full min-h-0 flex-1 overflow-y-auto overscroll-y-contain rounded-tl-2xl shadow-inner" style={suiteBodyStyle}>
+					<main className="relative z-10" style={{ padding: 'var(--ui-gap)' }}>
+						<div className="mx-auto w-full max-w-(--page-width)">
+							{/* TAB 1: DEVICES */}
+							{activeTab === 'devices' && (
+								<div className="space-y-5">
+									{visibleDevices.length === 0 ? (
+										<div className="flex min-h-[75vh] flex-col items-center justify-center px-6 text-center">
+											<Monitor className="mb-3 h-10 w-10 text-(--accent)" />
+											<h2 className="text-base font-bold text-(--text)">{t('devices.emptyTitle')}</h2>
+											<p className="mx-auto mt-1 max-w-md text-xs text-(--text-muted)">{t('devices.emptyBody')}</p>
+											<div className="mt-5 flex flex-wrap justify-center gap-2.5">
+												<Button onClick={() => setActiveTab('scanner')}>{t('devices.scanLocalBtn')}</Button>
+												<Button variant="secondary" onClick={() => setShowAddDevice(true)}>
+													{t('devices.addManualBtn')}
+												</Button>
+												{systemInfo && (
+													<Button variant="secondary" onClick={() => setShowWizard(true)}>
+														{t('devices.setupThisPcBtn')}
+													</Button>
+												)}
+											</div>
+										</div>
+									) : (
+										<div className="grid lg:grid-cols-2 xl:grid-cols-3" style={{ gap: 'var(--ui-gap)' }}>
+											{visibleDevices.map((device) => {
+												const isSameSite = !user || Boolean(state.siteId && device.siteId === state.siteId);
+												const targetHost = device.tailscaleIp || device.lanIp;
+												return (
+													<div
+														key={device.id}
+														className={`flex flex-col justify-between rounded-3xl border bg-(--foreground)/30 backdrop-blur-md transition ${
+															device.online
+																? 'border-(--accent)/35 shadow-[0_0_20px_color-mix(in_srgb,var(--accent)_16%,transparent)]'
+																: 'border-(--border)/10 hover:border-(--accent)/25'
+														}`}
+														style={{ padding: 'var(--ui-gap)' }}
+													>
+														<div>
+															<div className="flex items-start justify-between">
+																<div className="flex items-center gap-3">
+																	<div
+																		className={`flex h-11 w-11 items-center justify-center rounded-2xl border ${
+																			device.online
+																				? 'border-[var(--accent-green)]/35 bg-[var(--accent-green)]/12 text-[var(--accent-green)]'
+																				: 'border-(--border)/12 bg-(--background)/55 text-(--accent)'
+																		}`}
+																	>
+																		{device.deviceType === 'server' ? (
+																			<Server className="h-5 w-5" />
+																		) : device.deviceType === 'laptop' ? (
+																			<Laptop className="h-5 w-5" />
+																		) : device.deviceType === 'nas' ? (
+																			<HardDrive className="h-5 w-5" />
+																		) : (
+																			<Monitor className="h-5 w-5" />
+																		)}
+																	</div>
+																	<div>
+																		<div className="flex items-center gap-2">
+																			<h3 className="font-bold text-(--text)">{device.name}</h3>
+																			<span className={`h-2 w-2 rounded-full ${device.online ? 'bg-[var(--accent-green)]' : 'bg-(--text-muted)/40'}`} />
+																		</div>
+																		<p className="text-[11px] text-(--text-muted)">
+																			{siteById.get(device.siteId)?.name || t('common.local')} • {device.lanIp || t('common.noIp')}
+																		</p>
+																	</div>
+																</div>
+																<button
+																	type="button"
+																	onClick={() => requestDeleteDevice(device)}
+																	className="cursor-pointer rounded-full p-1.5 text-(--text-muted) transition hover:bg-[var(--accent-red)]/12 hover:text-[var(--accent-red)]"
+																	title={t('common.delete')}
+																>
+																	<Trash2 className="h-4 w-4" />
+																</button>
+															</div>
+
+															<div className="mt-3 flex flex-wrap gap-1.5">
+																<Badge variant={device.kind === 'managed' ? 'accent' : 'muted'}>
+																	{device.kind === 'managed' ? t('devices.appDevice') : t('devices.generic')}
+																</Badge>
+																<Badge variant={device.deviceType === 'server' ? 'orange' : 'muted'}>{deviceTypeLabels[device.deviceType]}</Badge>
+																<Badge variant="muted">{device.osVersion || osLabels[device.os]}</Badge>
+																{device.capabilities.wolBridge && (
+																	<Badge variant="green">
+																		<Shield className="h-3 w-3" /> {t('devices.bridge')}
+																	</Badge>
+																)}
+															</div>
+
+															<div className="mt-3.5 rounded-2xl border border-(--border)/10 bg-(--background)/50 p-3 text-xs text-(--text-muted)">
+																<div className="flex justify-between">
+																	<span>MAC</span>
+																	<span className="font-mono text-(--text)">{device.macAddress}</span>
+																</div>
+																{typeof pingLatencies[device.id] === 'number' && device.online && (
+																	<div className="mt-2 flex justify-between border-t border-(--border)/10 pt-2">
+																		<span>Ping</span>
+																		<span className="font-mono font-semibold text-[var(--accent-green)]">{pingLatencies[device.id]} ms</span>
+																	</div>
+																)}
+																{device.telemetry && (
+																	<div className="mt-2 flex justify-between border-t border-(--border)/10 pt-2 text-(--text)">
+																		<span className="flex items-center gap-1 font-semibold">
+																			<Cpu className="h-3.5 w-3.5 text-(--accent)" /> CPU {device.telemetry.cpuPercent}%
+																		</span>
+																		<span className="font-semibold">RAM {device.telemetry.ramPercent}%</span>
+																	</div>
+																)}
+															</div>
+														</div>
+
+														<div className="mt-4 space-y-2">
+															<div className="flex items-center gap-1.5">
+																<Button className="flex-1" onClick={() => handleWake(device, isSameSite)}>
+																	<Zap className="h-4 w-4" />
+																	<span>{isSameSite ? t('devices.wakeLocal') : t('devices.wakeCloud')}</span>
+																</Button>
+																{window.pulseDesktop && (device.lanIp || device.tailscaleIp) && (
+																	<Button
+																		variant="secondary"
+																		loading={Boolean(pingingIds[device.id])}
+																		onClick={() => void handlePingDevice(device)}
+																		title={t('devices.ping')}
+																		className="shrink-0 px-3"
+																	>
+																		<Activity className={`h-4 w-4 text-(--accent) ${pingingIds[device.id] ? 'animate-pulse' : ''}`} />
+																		<span>{pingingIds[device.id] ? t('devices.pinging') : t('devices.ping')}</span>
+																	</Button>
+																)}
+															</div>
+
+															{device.kind === 'managed' && user && (
+																<div className="grid grid-cols-3 gap-1.5">
+																	{(
+																		[
+																			['sleep', t('devices.sleep'), device.powerPolicy.allowSleep, Moon, 'secondary'],
+																			['restart', t('devices.restart'), device.powerPolicy.allowRestart, RotateCcw, 'secondary'],
+																			['shutdown', t('devices.shutdown'), device.powerPolicy.allowShutdown, Power, 'danger'],
+																		] as const
+																	).map(([action, label, allowed, Icon, btnVar]) => (
+																		<Button
+																			key={action}
+																			variant={btnVar}
+																			size="sm"
+																			disabled={!device.online || !allowed}
+																			onClick={() => requestPower(device, action)}
+																		>
+																			{allowed ? <Icon className="h-3 w-3" /> : <Lock className="h-3 w-3 text-[var(--accent-orange)]" />}
+																			<span>{label}</span>
+																		</Button>
+																	))}
+																</div>
+															)}
+
+															{targetHost && window.pulseDesktop && (actionButtons.ssh || actionButtons.vscode || actionButtons.rdp) && (
+																<div
+																	className={`grid gap-1.5 pt-1 ${
+																		[actionButtons.ssh, actionButtons.vscode, actionButtons.rdp].filter(Boolean).length === 3
+																			? 'grid-cols-3'
+																			: [actionButtons.ssh, actionButtons.vscode, actionButtons.rdp].filter(Boolean).length === 2
+																				? 'grid-cols-2'
+																				: 'grid-cols-1'
+																	}`}
+																>
+																	{actionButtons.ssh && (
+																		<Button
+																			variant="secondary"
+																			size="sm"
+																			onClick={() =>
+																				window.pulseDesktop?.launchSsh({
+																					host: targetHost,
+																					user: device.sshUser,
+																					port: device.sshPort,
+																				})
+																			}
+																		>
+																			<Terminal className="h-3 w-3" /> SSH
+																		</Button>
+																	)}
+																	{actionButtons.vscode && (
+																		<Button
+																			variant="secondary"
+																			size="sm"
+																			onClick={() =>
+																				window.pulseDesktop?.launchVscode({
+																					host: targetHost,
+																					user: device.sshUser,
+																				})
+																			}
+																		>
+																			<Code2 className="h-3 w-3" /> Code
+																		</Button>
+																	)}
+																	{actionButtons.rdp && (
+																		<Button
+																			variant="secondary"
+																			size="sm"
+																			onClick={() =>
+																				window.pulseDesktop?.launchRdp({
+																					host: targetHost,
+																					port: device.rdpPort,
+																				})
+																			}
+																		>
+																			<Monitor className="h-3 w-3" /> RDP
+																		</Button>
+																	)}
+																</div>
+															)}
+														</div>
+													</div>
+												);
+											})}
+										</div>
+									)}
+								</div>
+							)}
+
+							{/* TAB 2: MY NETWORKS (REMOTE BRIDGES) */}
+							{activeTab === 'networks' && (
+								<div className="space-y-4">
+									{(() => {
+										const localMac = systemInfo?.netInfo?.macAddress?.toUpperCase();
+										const allBridges = devices.filter((d) => d.capabilities.wolBridge || d.kind === 'managed');
+										const onlineBridgesCount = allBridges.filter((d) => {
+											const isThisPc = Boolean(localMac && d.macAddress.toUpperCase() === localMac) || Boolean(state.deviceId && d.id === state.deviceId);
+											return d.online || (isThisPc && Boolean(state.capabilities?.wolBridge));
+										}).length;
+
+										return (
+											<>
+												<div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-(--border)/10 bg-(--foreground)/30 px-3 py-2.5 backdrop-blur-md">
+													<div className="flex flex-wrap items-center gap-2.5">
+														<div className="grid h-8 grid-cols-2 items-center rounded-xl border border-(--border)/15 bg-(--background)/65 p-0.5 text-xs font-semibold">
+															<button
+																type="button"
+																onClick={() => setNetworksView('mesh')}
+																className={`flex h-full cursor-pointer items-center justify-center rounded-lg px-3 transition ${
+																	networksView === 'mesh' ? 'bg-(--accent) text-(--accent-contrast)' : 'text-(--text-muted) hover:text-(--text)'
+																}`}
+															>
+																{t('networks.viewMesh')}
+															</button>
+															<button
+																type="button"
+																onClick={() => setNetworksView('list')}
+																className={`flex h-full cursor-pointer items-center justify-center rounded-lg px-3 transition ${
+																	networksView === 'list' ? 'bg-(--accent) text-(--accent-contrast)' : 'text-(--text-muted) hover:text-(--text)'
+																}`}
+															>
+																{t('networks.viewTable')}
+															</button>
+														</div>
+
+														<Badge variant={onlineBridgesCount > 0 ? 'green' : 'muted'}>
+															<Shield className="h-3 w-3" />
+															<span>{onlineBridgesCount === 1 ? t('networks.bridgeOnlineSingle') : t('networks.bridgeOnlinePlural', { count: onlineBridgesCount })}</span>
+														</Badge>
+													</div>
+
+													<Button size="sm" onClick={() => setShowAddSite(true)} className="rounded-xl px-3.5">
+														<Plus className="h-3.5 w-3.5" />
+														<span>{t('networks.newNetwork')}</span>
+													</Button>
+												</div>
+
+												{sites.length === 0 ? (
+													<div className="flex min-h-[55vh] flex-col items-center justify-center px-6 text-center">
+														<Network className="mb-3 h-10 w-10 text-(--accent)" />
+														<h2 className="text-base font-bold text-(--text)">{t('networks.emptyTitle')}</h2>
+														<p className="mt-1 max-w-md text-xs text-(--text-muted)">{t('networks.emptyBody')}</p>
+														<Button className="mt-5" onClick={() => setShowAddSite(true)}>
+															<Plus className="h-4 w-4" />
+															<span>{t('networks.createFirst')}</span>
+														</Button>
+													</div>
+												) : networksView === 'mesh' ? (
+													<NetworkMesh
+														sites={sites}
+														devices={devices}
+														isCloudConnected={Boolean(user)}
+														relayLive={agentStatus.connected}
+														cloudUsername={user?.displayName || user?.username}
+														localMac={systemInfo?.netInfo?.macAddress}
+														thisDeviceId={state.deviceId}
+														thisPcWolBridge={state.capabilities?.wolBridge}
+														onWakeDevice={(d) => {
+															const isSameSite = !user || Boolean(state.siteId && d.siteId === state.siteId);
+															void handleWake(d, isSameSite);
+														}}
+														onScanSite={(siteId) => {
+															setScanSiteId(siteId);
+															setActiveTab('scanner');
+														}}
+														onViewSiteDevices={(siteId) => {
+															setSelectedSiteId(siteId);
+															setActiveTab('devices');
+														}}
+														onSetupBridge={(siteId) => {
+															setScanSiteId(siteId);
+															setShowWizard(true);
+														}}
+														onAddSite={() => setShowAddSite(true)}
+														onOpenCloudSync={() => setShowSyncModal(true)}
+														t={t}
+													/>
+												) : (
+													<div className="space-y-4">
+														{sites.map((site) => {
+															const siteDevices = devices.filter((d) => d.siteId === site.id);
+															const siteBridges = siteDevices.filter((d) => d.capabilities.wolBridge || d.kind === 'managed');
+															const isThisPcInSite = Boolean(state.siteId === site.id);
+															const onlineCount = siteBridges.filter((d) => {
+																const isThisPc = Boolean(localMac && d.macAddress.toUpperCase() === localMac) || Boolean(state.deviceId && d.id === state.deviceId);
+																return d.online || (isThisPc && Boolean(state.capabilities?.wolBridge));
+															}).length;
+
+															const remoteReady = onlineCount > 0 && Boolean(user ? agentStatus.connected || siteBridges.some((b) => b.online) : false);
+															const localBridgeReady = onlineCount > 0;
+
+															return (
+																<div key={site.id} className="space-y-4 rounded-3xl border border-(--border)/10 bg-(--foreground)/30 p-5 backdrop-blur-md">
+																	<div className="flex flex-wrap items-center justify-between gap-3">
+																		<div className="flex items-center gap-3">
+																			<div
+																				className={`flex h-10 w-10 items-center justify-center rounded-2xl border ${
+																					localBridgeReady
+																						? 'border-[var(--accent-green)]/35 bg-[var(--accent-green)]/12 text-[var(--accent-green)]'
+																						: 'border-(--border)/12 bg-(--background)/55 text-(--accent)'
+																				}`}
+																			>
+																				<Network className="h-5 w-5" />
+																			</div>
+																			<div>
+																				<div className="flex flex-wrap items-center gap-2">
+																					<h3 className="text-sm font-bold text-(--text)">{site.name}</h3>
+																					{remoteReady ? (
+																						<Badge variant="green">{t('networks.remoteReady', { count: onlineCount })}</Badge>
+																					) : localBridgeReady ? (
+																						<Badge variant="accent">{t('networks.localBridgeActive')}</Badge>
+																					) : siteBridges.length > 0 ? (
+																						<Badge variant="orange">{t('networks.noBridgeOnline')}</Badge>
+																					) : (
+																						<Badge variant="muted">{t('networks.noBridgeSetup')}</Badge>
+																					)}
+																				</div>
+																				<p className="mt-0.5 text-xs text-(--text-muted)">
+																					{siteDevices.length}{' '}
+																					{siteDevices.length === 1 ? t('common.device').toLowerCase() : t('common.devices').toLowerCase()} •{' '}
+																					{siteBridges.length} {siteBridges.length === 1 ? 'bridge' : 'bridges'}
+																					{site.subnetCidr ? ` • ${site.subnetCidr}` : ''}
+																				</p>
+																			</div>
+																		</div>
+
+																		<div className="flex items-center gap-2">
+																			<Button
+																				variant="secondary"
+																				size="sm"
+																				onClick={() => {
+																					setScanSiteId(site.id);
+																					setActiveTab('scanner');
+																				}}
+																				className="rounded-xl"
+																			>
+																				<Radar className="h-3.5 w-3.5 text-(--accent)" />
+																				<span>{t('networks.scanAction')}</span>
+																			</Button>
+																			<Button
+																				variant="secondary"
+																				size="sm"
+																				onClick={() => {
+																					setSelectedSiteId(site.id);
+																					setActiveTab('devices');
+																				}}
+																				className="rounded-xl"
+																			>
+																				<Monitor className="h-3.5 w-3.5" />
+																				<span>{t('networks.devicesAction')}</span>
+																			</Button>
+																		</div>
+																	</div>
+
+																	{siteBridges.length === 0 ? (
+																		<div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed border-(--border)/18 bg-(--background)/35 px-4 py-3.5 text-xs">
+																			<div className="text-(--text-muted)">{t('networks.noBridgeHint', { name: site.name })}</div>
+																			<div className="flex items-center gap-2">
+																				{!user && (
+																					<Button variant="secondary" size="sm" onClick={() => setShowSyncModal(true)} className="rounded-xl">
+																						<Cloud className="h-3.5 w-3.5" />
+																						<span>Cloud Sync</span>
+																					</Button>
+																				)}
+																				{systemInfo && (
+																					<Button
+																						size="sm"
+																						onClick={() => {
+																							setScanSiteId(site.id);
+																							setShowWizard(true);
+																						}}
+																						className="rounded-xl"
+																					>
+																						{t('networks.setThisPcAsBridge')}
+																					</Button>
+																				)}
+																			</div>
+																		</div>
+																	) : (
+																		<div className="overflow-x-auto rounded-2xl border border-(--border)/10 bg-(--background)/40">
+																			<table className="w-full border-collapse text-left text-xs">
+																				<thead>
+																					<tr className="border-b border-(--border)/10 text-[10px] font-bold tracking-wider uppercase text-(--text-muted)">
+																						<th className="px-4 py-2.5">{t('networks.colBridge')}</th>
+																						<th className="px-4 py-2.5">{t('networks.colStatus')}</th>
+																						<th className="px-4 py-2.5">{t('networks.colIpMac')}</th>
+																						<th className="px-4 py-2.5">{t('networks.colRoles')}</th>
+																						<th className="px-4 py-2.5 text-right">{t('networks.colSystem')}</th>
+																					</tr>
+																				</thead>
+																				<tbody className="divide-y divide-(--border)/10">
+																					{siteBridges.map((bridge) => {
+																						const isThisPc =
+																							Boolean(localMac && bridge.macAddress.toUpperCase() === localMac) ||
+																							Boolean(state.deviceId && bridge.id === state.deviceId);
+																						const isOnline = bridge.online || (isThisPc && (Boolean(state.capabilities?.wolBridge) || !user));
+
+																						return (
+																							<tr key={bridge.id} className="transition-colors hover:bg-(--foreground)/25">
+																								<td className="px-4 py-3">
+																									<div className="flex items-center gap-2.5">
+																										<div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-(--border)/12 bg-(--foreground)/50 text-(--accent)">
+																											{bridge.deviceType === 'server' ? (
+																												<Server className="h-4 w-4" />
+																											) : bridge.deviceType === 'laptop' ? (
+																												<Laptop className="h-4 w-4" />
+																											) : bridge.deviceType === 'nas' ? (
+																												<HardDrive className="h-4 w-4" />
+																											) : (
+																												<Monitor className="h-4 w-4" />
+																											)}
+																										</div>
+																										<div>
+																											<div className="flex items-center gap-1.5 font-semibold text-(--text)">
+																												<span>{bridge.name}</span>
+																												{isThisPc && <Badge variant="accent">{t('networks.thisPc')}</Badge>}
+																											</div>
+																											<div className="text-[11px] text-(--text-muted)">
+																												{deviceTypeLabels[bridge.deviceType]} • {bridge.osVersion || osLabels[bridge.os]}
+																											</div>
+																										</div>
+																									</div>
+																								</td>
+																								<td className="whitespace-nowrap px-4 py-3">
+																									<Badge variant={isOnline ? 'green' : 'muted'}>
+																										<span
+																											className={`h-1.5 w-1.5 rounded-full ${
+																												isOnline ? 'bg-[var(--accent-green)]' : 'bg-(--text-muted)'
+																											}`}
+																										/>
+																										<span>{isOnline ? t('networks.statusOnline') : t('networks.statusOffline')}</span>
+																									</Badge>
+																								</td>
+																								<td className="whitespace-nowrap px-4 py-3 font-mono">
+																									<div className="text-xs text-(--text)">{bridge.lanIp || '-'}</div>
+																									<div className="text-[11px] text-(--text-muted)">{bridge.macAddress}</div>
+																								</td>
+																								<td className="px-4 py-3">
+																									<div className="flex flex-wrap gap-1">
+																										{(bridge.capabilities.wolBridge || (isThisPc && state.capabilities?.wolBridge)) && (
+																											<Badge variant="green">
+																												<Shield className="h-3 w-3" /> WOL-Bridge
+																											</Badge>
+																										)}
+																										{(bridge.capabilities.lanScanner || (isThisPc && state.capabilities?.lanScanner)) && (
+																											<Badge variant="muted">LAN Scanner</Badge>
+																										)}
+																										{(bridge.capabilities.remotePower || (isThisPc && state.capabilities?.remotePower)) && (
+																											<Badge variant="muted">Remote Power</Badge>
+																										)}
+																									</div>
+																								</td>
+																								<td className="whitespace-nowrap px-4 py-3 text-right font-mono text-[11px] text-(--text-muted)">
+																									{bridge.telemetry ? (
+																										<span>
+																											CPU {bridge.telemetry.cpuPercent}% • RAM {bridge.telemetry.ramPercent}%
+																										</span>
+																									) : isThisPc && isThisPcInSite ? (
+																										<span>{t('networks.localActive')}</span>
+																									) : (
+																										<span>-</span>
+																									)}
+																								</td>
+																							</tr>
+																						);
+																					})}
+																				</tbody>
+																			</table>
+																		</div>
+																	)}
+																</div>
+															);
+														})}
+													</div>
+												)}
+											</>
+										);
+									})()}
+								</div>
+							)}
+
+							{/* TAB 3: NETWORK SCANNER */}
+							{activeTab === 'scanner' && (
+								<div className="space-y-4">
+									<div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-(--border)/10 bg-(--foreground)/30 p-2.5 backdrop-blur-md">
+										<div className="flex flex-wrap items-center gap-2.5">
+											<div className="grid h-8 grid-cols-2 items-center rounded-xl border border-(--border)/15 bg-(--background)/65 p-0.5 text-xs font-semibold">
+												<button
+													type="button"
+													onClick={() => setScanMode('local')}
+													className={`flex h-full cursor-pointer items-center justify-center rounded-lg px-3 transition ${
+														scanMode === 'local' ? 'bg-(--accent) text-(--accent-contrast)' : 'text-(--text-muted) hover:text-(--text)'
+													}`}
+												>
+													{t('scanner.localLan')}
+												</button>
+												<button
+													type="button"
+													onClick={() => setScanMode('remote')}
+													className={`flex h-full cursor-pointer items-center justify-center rounded-lg px-3 transition ${
+														scanMode === 'remote' ? 'bg-(--accent) text-(--accent-contrast)' : 'text-(--text-muted) hover:text-(--text)'
+													}`}
+												>
+													{t('scanner.remoteBridge')} {!user ? `(${t('common.cloud')})` : ''}
+												</button>
+											</div>
+
+											<Selector
+												size="sm"
+												value={scanSiteId}
+												options={sites.map((s) => ({ value: s.id, label: t('scanner.sitePrefix', { name: s.name }) }))}
+												onChange={setScanSiteId}
+												className="min-w-[175px]"
+											/>
+										</div>
+
+										<Button size="sm" loading={scanning} onClick={handleRunScan} className="rounded-xl px-3.5">
+											<Radar className={`h-3.5 w-3.5 ${scanning ? 'animate-spin' : ''}`} />
+											<span>{scanning ? t('scanner.scanning') : t('scanner.startScan')}</span>
+										</Button>
+									</div>
+
+									{scanResults.length === 0 ? (
+										<div className="flex min-h-[55vh] flex-col items-center justify-center px-6 text-center">
+											<Radar className={`mb-3 h-10 w-10 text-(--accent) ${scanning ? 'animate-spin' : ''}`} />
+											<h2 className="text-base font-bold text-(--text)">{scanning ? t('scanner.emptyScanningTitle') : t('scanner.emptyTitle')}</h2>
+											<p className="mt-1 max-w-md text-xs text-(--text-muted)">{scanning ? t('scanner.emptyScanningBody') : t('scanner.emptyBody')}</p>
+										</div>
+									) : (
+										<div className="rounded-3xl border border-(--border)/10 bg-(--foreground)/30 backdrop-blur-md">
+											<table className="w-full border-collapse text-left text-xs">
+												<thead>
+													<tr className="border-b border-(--border)/10 text-[10px] font-bold tracking-wider uppercase text-(--text-muted)">
+														<th className="px-4 py-3">{t('scanner.colName')}</th>
+														<th className="px-4 py-3">{t('scanner.colIpMac')}</th>
+														<th className="px-4 py-3">{t('scanner.colKind')}</th>
+														<th className="px-4 py-3">{t('scanner.colType')}</th>
+														<th className="px-4 py-3">{t('scanner.colOs')}</th>
+														<th className="px-4 py-3 text-right">{t('scanner.colAction')}</th>
+													</tr>
+												</thead>
+												<tbody className="divide-y divide-(--border)/10">
+													{scanResults.map((item) => (
+														<tr key={item.macAddress} className="transition-colors hover:bg-(--background)/30">
+															<td className="px-4 py-3 font-semibold text-(--text)">{item.hostname || `Device ${item.ip}`}</td>
+															<td className="whitespace-nowrap px-4 py-3 font-mono">
+																<div className="text-xs font-semibold text-(--text)">{item.ip}</div>
+																<div className="text-[11px] text-(--text-muted)">{item.macAddress}</div>
+															</td>
+															<td className="whitespace-nowrap px-4 py-3">
+																<Badge variant={item.kind === 'managed' ? 'accent' : 'muted'}>
+																	{item.kind === 'managed' ? t('devices.withApp') : t('devices.generic')}
+																</Badge>
+															</td>
+															<td className="whitespace-nowrap px-4 py-3 text-(--text-muted)">{deviceTypeLabels[item.deviceTypeHint || 'other']}</td>
+															<td className="whitespace-nowrap px-4 py-3 text-(--text-muted)">{item.osVersionHint || osLabels[item.osHint || 'unknown']}</td>
+															<td className="whitespace-nowrap px-4 py-3 text-right">
+																{item.alreadySaved ? (
+																	<Badge variant="green">{t('common.saved')}</Badge>
+																) : (
+																	<Button size="sm" onClick={() => handleSaveScanned(item)}>
+																		{t('scanner.addBtn')}
+																	</Button>
+																)}
+															</td>
+														</tr>
+													))}
+												</tbody>
+											</table>
+										</div>
+									)}
+								</div>
+							)}
+
+							{/* TAB 4: THIS MACHINE */}
+							{activeTab === 'this-machine' && (
+								<div className="grid items-start gap-4 lg:grid-cols-2">
+									{/* Left Column: System, Network, WOL Status, Local Relay & Language */}
+									<div className="space-y-4">
+										{systemInfo && (
+											<div className="space-y-4 rounded-3xl border border-(--border)/10 bg-(--foreground)/30 p-5 backdrop-blur-md">
+												<div className="flex items-center justify-between gap-3">
+													<div>
+														<h3 className="text-sm font-bold text-(--text)">{t('machine.systemTitle')}</h3>
+														<p className="mt-0.5 text-xs text-(--text-muted)">{t('machine.systemSub')}</p>
+													</div>
+													<Button size="sm" onClick={() => setShowWizard(true)}>
+														{t('machine.setupWizardBtn')}
+													</Button>
+												</div>
+
+												<div className="divide-y divide-(--border)/10 rounded-2xl border border-(--border)/10 bg-(--background)/45 px-4 text-xs">
+													<div className="flex items-center justify-between py-2.5">
+														<span className="text-(--text-muted)">{t('machine.hostname')}</span>
+														<span className="font-semibold text-(--text)">{systemInfo.osInfo.hostname}</span>
+													</div>
+													<div className="flex items-center justify-between py-2.5">
+														<span className="text-(--text-muted)">{t('machine.os')}</span>
+														<span className="font-semibold text-(--text)">{systemInfo.osInfo.osVersion}</span>
+													</div>
+													<div className="flex items-center justify-between gap-4 py-2.5">
+														<span className="shrink-0 text-(--text-muted)">{t('machine.adapter')}</span>
+														<span className="truncate font-semibold text-(--text)">
+															{systemInfo.wolStatus.adapterDescription || systemInfo.netInfo?.interfaceName || '-'}
+														</span>
+													</div>
+													<div className="flex items-center justify-between py-2.5">
+														<span className="text-(--text-muted)">{t('machine.mac')}</span>
+														<span className="font-mono font-semibold text-(--text)">{systemInfo.netInfo?.macAddress || '-'}</span>
+													</div>
+													<div className="flex items-center justify-between py-2.5">
+														<span className="text-(--text-muted)">{t('machine.ipBroadcast')}</span>
+														<span className="font-mono text-(--text)">
+															{systemInfo.netInfo?.lanIp || '-'} • {systemInfo.netInfo?.broadcastIp || '-'}
+														</span>
+													</div>
+												</div>
+
+												{systemInfo.wolStatus.supported && (
+													<div className="flex flex-wrap items-center gap-2 pt-0.5">
+														<Badge variant={systemInfo.wolStatus.wakeOnMagicPacketEnabled ? 'green' : 'orange'}>
+															{t('machine.magicPacket', {
+																status: systemInfo.wolStatus.wakeOnMagicPacketEnabled ? t('common.enabled') : t('machine.offUnknown'),
+															})}
+														</Badge>
+														<Badge variant={systemInfo.wolStatus.fastStartupDisabled ? 'green' : 'orange'}>
+															{t('machine.fastStartup', {
+																status: systemInfo.wolStatus.fastStartupDisabled ? t('common.disabled') : t('machine.onUnknown'),
+															})}
+														</Badge>
+													</div>
+												)}
+											</div>
+										)}
+
+										<div className="space-y-4 rounded-3xl border border-(--border)/10 bg-(--foreground)/30 p-5 backdrop-blur-md">
+											<div className="flex items-start justify-between gap-3">
+												<div>
+													<div className="flex items-center gap-2">
+														<h3 className="text-sm font-bold text-(--text)">{t('machine.localServerTitle')}</h3>
+														<Badge variant={localServer.running ? 'green' : 'muted'}>
+															{localServer.running ? `${t('common.active')} :${localServer.port}` : t('common.stopped')}
+														</Badge>
+													</div>
+													<p className="mt-1 text-xs text-(--text-muted)">{t('machine.localServerSub')}</p>
+												</div>
+												<Button size="sm" variant={localServer.running ? 'danger' : 'primary'} onClick={handleToggleLocalServer}>
+													{localServer.running ? t('machine.stopRelay') : t('machine.startRelay')}
+												</Button>
+											</div>
+
+											{localServer.running && (
+												<div className="flex items-center justify-between rounded-2xl border border-(--border)/10 bg-(--background)/45 px-4 py-2.5 text-xs">
+													<span className="text-(--text-muted)">{t('machine.connectedDevices')}</span>
+													<span className="font-mono font-semibold text-(--text)">{localServer.connectedDevices}</span>
+												</div>
+											)}
+										</div>
+
+										<div className="space-y-3 rounded-3xl border border-(--border)/10 bg-(--foreground)/30 p-5 backdrop-blur-md">
+											<div>
+												<h3 className="text-sm font-bold text-(--text)">{t('machine.languageTitle')}</h3>
+												<p className="mt-0.5 text-xs text-(--text-muted)">{t('machine.languageSub')}</p>
+											</div>
+											<div className="grid h-9 grid-cols-3 items-center rounded-2xl border border-(--border)/15 bg-(--background)/65 p-1 text-xs font-semibold">
+												{(
+													[
+														['auto', t('machine.langAuto', { lang: detectSystemLocale().toUpperCase() })],
+														['en', t('machine.langEn')],
+														['nl', t('machine.langNl')],
+													] as const
+												).map(([val, label]) => (
+													<button
+														key={val}
+														type="button"
+														onClick={() => void handleLocaleChange(val)}
+														className={`flex h-full cursor-pointer items-center justify-center rounded-xl px-2 transition ${
+															localePref === val ? 'bg-(--accent) text-(--accent-contrast)' : 'text-(--text-muted) hover:text-(--text)'
+														}`}
+													>
+														{label}
+													</button>
+												))}
+											</div>
+										</div>
+									</div>
+
+									{/* Right Column: Permissions & Card Shortcut Toggles */}
+									<div className="space-y-4">
+										<div className="space-y-2.5 rounded-3xl border border-(--border)/10 bg-(--foreground)/30 p-5 backdrop-blur-md">
+											<div className="mb-1">
+												<h3 className="text-sm font-bold text-(--text)">{t('machine.permissionsTitle')}</h3>
+												<p className="mt-0.5 text-xs text-(--text-muted)">{t('machine.permissionsSub')}</p>
+											</div>
+											<Toggle
+												checked={Boolean(state.capabilities?.wolBridge)}
+												onChange={(v) => handleTogglePermission('wolBridge', v)}
+												label={t('machine.permBridgeLabel')}
+												description={t('machine.permBridgeDesc')}
+											/>
+											<Toggle
+												checked={Boolean(state.capabilities?.remotePower)}
+												onChange={(v) => handleTogglePermission('remotePower', v)}
+												label={t('machine.permPowerLabel')}
+												description={t('machine.permPowerDesc')}
+											/>
+											<Toggle
+												checked={Boolean(state.capabilities?.autostart)}
+												onChange={(v) => handleTogglePermission('autostart', v)}
+												label={t('machine.permAutostartLabel')}
+												description={t('machine.permAutostartDesc')}
+											/>
+										</div>
+
+										<div className="space-y-2.5 rounded-3xl border border-(--border)/10 bg-(--foreground)/30 p-5 backdrop-blur-md">
+											<div className="mb-1">
+												<h3 className="text-sm font-bold text-(--text)">{t('machine.shortcutsTitle')}</h3>
+												<p className="mt-0.5 text-xs text-(--text-muted)">{t('machine.shortcutsSub')}</p>
+											</div>
+											<Toggle
+												checked={actionButtons.ssh}
+												onChange={(v) => void handleToggleActionButton('ssh', v)}
+												label={t('machine.showSshLabel')}
+												description={t('machine.showSshDesc')}
+											/>
+											<Toggle
+												checked={actionButtons.vscode}
+												onChange={(v) => void handleToggleActionButton('vscode', v)}
+												label={t('machine.showVscodeLabel')}
+												description={t('machine.showVscodeDesc')}
+											/>
+											<Toggle
+												checked={actionButtons.rdp}
+												onChange={(v) => void handleToggleActionButton('rdp', v)}
+												label={t('machine.showRdpLabel')}
+												description={t('machine.showRdpDesc')}
+											/>
+										</div>
+									</div>
+								</div>
+							)}
+						</div>
+					</main>
+				</div>
+			</div>
+
+			<ToastBanner toast={toast} />
+
+			{/* Add Site Modal */}
+			<Modal open={showAddSite} onClose={() => setShowAddSite(false)} title={t('modal.addSiteTitle')} maxWidth="max-w-sm">
+				<form
+					onSubmit={async (e) => {
+						e.preventDefault();
+						if (!newSiteName.trim()) return;
+						const created = await handleCreateSite(newSiteName);
+						setNewSiteName('');
+						setNewDevSiteId(created.id);
+						setScanSiteId(created.id);
+						setShowAddSite(false);
+						showToast('ok', t('toast.siteAdded', { name: created.name }));
+					}}
+					className="space-y-4"
+				>
+					<Input required value={newSiteName} onChange={(e) => setNewSiteName(e.target.value)} placeholder={t('modal.siteNamePlaceholder')} />
+					<div className="flex justify-end gap-2">
+						<Button variant="secondary" onClick={() => setShowAddSite(false)}>
+							{t('common.cancel')}
+						</Button>
+						<Button type="submit">{t('common.save')}</Button>
+					</div>
+				</form>
+			</Modal>
+
+			{/* Add Device Modal */}
+			<Modal
+				open={showAddDevice}
+				onClose={() => setShowAddDevice(false)}
+				title={t('modal.addDeviceTitle')}
+				subtitle={user ? t('modal.addDeviceSubCloud') : t('modal.addDeviceSubLocal')}
+				maxWidth="max-w-md"
+			>
+				<form onSubmit={handleAddDeviceSubmit} className="space-y-3.5">
+					<div>
+						<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('common.site')}</label>
+						<Selector value={newDevSiteId} options={sites.map((s) => ({ value: s.id, label: s.name }))} onChange={setNewDevSiteId} />
+					</div>
+					<div>
+						<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('modal.nameLabel')}</label>
+						<Input required value={newDevName} onChange={(e) => setNewDevName(e.target.value)} placeholder="POWERDUMMI" />
+					</div>
+					<div className="grid grid-cols-2 gap-3">
+						<div>
+							<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('modal.macLabel')}</label>
+							<Input required value={newDevMac} onChange={(e) => setNewDevMac(e.target.value)} placeholder="C8:7F:54:CE:8B:4F" className="font-mono" />
+						</div>
+						<div>
+							<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('modal.lanIpLabel')}</label>
+							<Input value={newDevIp} onChange={(e) => setNewDevIp(e.target.value)} placeholder="192.168.1.58" className="font-mono" />
+						</div>
+					</div>
+					<div className="grid grid-cols-2 gap-3">
+						<div>
+							<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('modal.typeLabel')}</label>
+							<Selector value={newDevType} options={deviceTypeOptions} onChange={setNewDevType} />
+						</div>
+						<div>
+							<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('modal.osLabel')}</label>
+							<Selector value={newDevOs} options={osOptions} onChange={setNewDevOs} />
+						</div>
+					</div>
+					<div className="flex justify-end gap-2 pt-2">
+						<Button variant="secondary" onClick={() => setShowAddDevice(false)}>
+							{t('common.cancel')}
+						</Button>
+						<Button type="submit">{t('common.save')}</Button>
+					</div>
+				</form>
+			</Modal>
+
+			{/* Optional Xernerx Cloud Sync Modal */}
+			<Modal open={showSyncModal} onClose={() => setShowSyncModal(false)} title={t('modal.cloudTitle')} subtitle={t('modal.cloudSub')} maxWidth="max-w-md">
+				<div className="mb-4 grid grid-cols-2 rounded-2xl border border-(--border)/10 bg-(--background)/60 p-1 text-xs font-semibold">
+					<button
+						type="button"
+						onClick={() => setAuthMode('login')}
+						className={`cursor-pointer rounded-xl py-2 transition ${authMode === 'login' ? 'bg-(--accent) text-(--accent-contrast)' : 'text-(--text-muted)'}`}
+					>
+						{t('common.login')}
+					</button>
+					<button
+						type="button"
+						onClick={() => setAuthMode('register')}
+						className={`cursor-pointer rounded-xl py-2 transition ${authMode === 'register' ? 'bg-(--accent) text-(--accent-contrast)' : 'text-(--text-muted)'}`}
+					>
+						{t('common.register')}
+					</button>
+				</div>
+
+				<form onSubmit={handleCloudAuthSubmit} className="space-y-3.5">
+					<div>
+						<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('modal.usernameLabel')}</label>
+						<Input required value={username} onChange={(e) => setUsername(e.target.value)} />
+					</div>
+					<div>
+						<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('modal.passwordLabel')}</label>
+						<Input type="password" required minLength={authMode === 'register' ? 8 : 1} value={password} onChange={(e) => setPassword(e.target.value)} />
+						{authMode === 'register' &&
+							(() => {
+								const pw = getPasswordChecks(password);
+								const rules = [
+									[pw.minLength, t('modal.pwRuleLength')],
+									[pw.uppercase, t('modal.pwRuleUpper')],
+									[pw.number, t('modal.pwRuleNumber')],
+									[pw.special, t('modal.pwRuleSpecial')],
+								] as const;
+								return (
+									<div className="mt-2 grid grid-cols-2 gap-1.5">
+										{rules.map(([ok, label]) => (
+											<div
+												key={label}
+												className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-medium transition ${
+													ok
+														? 'border-[var(--accent-green)]/35 bg-[var(--accent-green)]/10 text-[var(--accent-green)]'
+														: 'border-(--border)/12 bg-(--background)/45 text-(--text-muted)'
+												}`}
+											>
+												<span>{ok ? '✓' : '○'}</span>
+												<span>{label}</span>
+											</div>
+										))}
+									</div>
+								);
+							})()}
+					</div>
+
+					<div>
+						<button
+							type="button"
+							onClick={() => setShowSelfHost((v) => !v)}
+							className="flex cursor-pointer items-center gap-1 text-xs font-semibold text-(--text-muted) hover:text-(--text)"
+						>
+							{showSelfHost ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+							<span>{t('modal.advancedSelfHost')}</span>
+						</button>
+						{showSelfHost && (
+							<div className="mt-2 space-y-2.5 rounded-2xl border border-(--border)/10 bg-(--background)/55 p-3.5">
+								<div>
+									<label className="mb-1 block text-[11px] font-semibold text-(--text-muted)">{t('modal.cloudApiUrl')}</label>
+									<Input value={apiUrlInput} onChange={(e) => setApiUrlInput(e.target.value)} className="font-mono text-xs" />
+								</div>
+								<div>
+									<label className="mb-1 block text-[11px] font-semibold text-(--text-muted)">{t('modal.relayWsUrl')}</label>
+									<Input value={relayUrlInput} onChange={(e) => setRelayUrlInput(e.target.value)} className="font-mono text-xs" />
+								</div>
+							</div>
+						)}
+					</div>
+
+					{authError && <div className="rounded-2xl border border-[var(--accent-red)]/35 bg-[var(--accent-red)]/12 px-4 py-2.5 text-xs text-[var(--accent-red)]">{authError}</div>}
+
+					<Button type="submit" loading={authLoading} className="w-full" size="lg">
+						{authLoading ? t('modal.connectingSyncing') : authMode === 'login' ? t('modal.loginAndSync') : t('modal.registerAndSync')}
+					</Button>
+				</form>
+			</Modal>
+
+			{/* Glassmorphic Confirm Modal (replaces window.confirm!) */}
+			<ConfirmModal
+				open={Boolean(confirmDialog)}
+				title={confirmDialog?.title || ''}
+				message={confirmDialog?.message || ''}
+				confirmLabel={confirmDialog?.confirmLabel}
+				cancelLabel={t('common.cancel')}
+				danger={confirmDialog?.danger}
+				onConfirm={() => {
+					void confirmDialog?.onConfirm();
+				}}
+				onCancel={() => setConfirmDialog(null)}
+			/>
+
+			{/* Setup Pop-up Wizard */}
+			{showWizard && systemInfo && (
+				<PermissionWizard
+					systemInfo={systemInfo}
+					sites={sites}
+					initialSiteId={state.siteId}
+					onCreateSite={handleCreateSite}
+					onComplete={handleWizardComplete}
+					onClose={() => setShowWizard(false)}
+					t={t}
+				/>
+			)}
+		</div>
+	);
+}

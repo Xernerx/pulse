@@ -1,0 +1,289 @@
+import {
+	type CreateDeviceInput,
+	type CreateSiteInput,
+	type Device,
+	type DiscoveredLanDevice,
+	type EnrollDeviceInput,
+	type LoginInput,
+	type NetworkSite,
+	type PowerAction,
+	type RegisterInput,
+	type RelayServerToClientMessage,
+	type UpdateDeviceInput,
+	type UserProfile,
+	RelayServerToClientMessageSchema,
+} from './schemas.js';
+
+export interface AuthResponse {
+	token: string;
+	user: UserProfile;
+}
+
+export interface EnrollDeviceResponse {
+	device: Device;
+	deviceToken: string;
+	relayUrl?: string;
+}
+
+export interface WakeResult {
+	ok: boolean;
+	route: 'local' | 'relay';
+	bridgeDeviceId?: string;
+	message?: string;
+}
+
+export interface PowerResult {
+	ok: boolean;
+	action: PowerAction;
+	message?: string;
+}
+
+export interface SiteScanResult {
+	ok: boolean;
+	siteId: string;
+	bridgeDeviceId?: string;
+	devices: DiscoveredLanDevice[];
+}
+
+export interface PulseClientOptions {
+	apiBaseUrl: string;
+	relayWsUrl?: string;
+	token?: string | null;
+	fetchImpl?: typeof fetch;
+	localWolSender?: (macAddress: string, broadcastIp?: string) => Promise<void>;
+}
+
+export class PulseApiError extends Error {
+	status: number;
+	details?: unknown;
+
+	constructor(message: string, status: number, details?: unknown) {
+		super(message);
+		this.name = 'PulseApiError';
+		this.status = status;
+		this.details = details;
+	}
+}
+
+export function createWolClient(options: PulseClientOptions) {
+	let authToken: string | null = options.token ?? null;
+	let apiBase = options.apiBaseUrl.replace(/\/+$/, '');
+	let relayWsBase = options.relayWsUrl?.replace(/\/+$/, '') ?? '';
+	const fetchFn = options.fetchImpl ?? globalThis.fetch;
+
+	async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+		const headers = new Headers(init.headers);
+		if (!headers.has('Content-Type') && init.body) {
+			headers.set('Content-Type', 'application/json');
+		}
+		if (authToken) {
+			headers.set('Authorization', `Bearer ${authToken}`);
+		}
+
+		const res = await fetchFn(`${apiBase}${path}`, {
+			...init,
+			headers,
+		});
+
+		const text = await res.text();
+		let json: unknown = undefined;
+		if (text) {
+			try {
+				json = JSON.parse(text);
+			} catch {
+				json = { error: text };
+			}
+		}
+
+		if (!res.ok) {
+			const msg = typeof json === 'object' && json !== null && 'error' in json ? String((json as { error: unknown }).error) : `Request failed with status ${res.status}`;
+			throw new PulseApiError(msg, res.status, json);
+		}
+
+		return json as T;
+	}
+
+	return {
+		setToken(token: string | null) {
+			authToken = token;
+		},
+		getToken() {
+			return authToken;
+		},
+		setBaseUrls(urls: { apiBaseUrl?: string; relayWsUrl?: string }) {
+			if (urls.apiBaseUrl !== undefined) {
+				apiBase = urls.apiBaseUrl.replace(/\/+$/, '');
+			}
+			if (urls.relayWsUrl !== undefined) {
+				relayWsBase = urls.relayWsUrl.replace(/\/+$/, '');
+			}
+		},
+
+		// Auth
+		async register(input: RegisterInput): Promise<AuthResponse> {
+			const res = await request<AuthResponse>('/api/auth/register', {
+				method: 'POST',
+				body: JSON.stringify(input),
+			});
+			authToken = res.token;
+			return res;
+		},
+
+		async login(input: LoginInput): Promise<AuthResponse> {
+			const res = await request<AuthResponse>('/api/auth/login', {
+				method: 'POST',
+				body: JSON.stringify(input),
+			});
+			authToken = res.token;
+			return res;
+		},
+
+		async me(): Promise<{ user: UserProfile; relayUrl?: string }> {
+			return request('/api/auth/me');
+		},
+
+		// Sites
+		async listSites(): Promise<{ sites: NetworkSite[] }> {
+			return request('/api/sites');
+		},
+
+		async createSite(input: CreateSiteInput): Promise<{ site: NetworkSite }> {
+			return request('/api/sites', {
+				method: 'POST',
+				body: JSON.stringify(input),
+			});
+		},
+
+		async deleteSite(siteId: string): Promise<{ ok: boolean }> {
+			return request(`/api/sites/${encodeURIComponent(siteId)}`, {
+				method: 'DELETE',
+			});
+		},
+
+		async scanSite(siteId: string): Promise<SiteScanResult> {
+			return request(`/api/sites/${encodeURIComponent(siteId)}/scan`, {
+				method: 'POST',
+			});
+		},
+
+		// Devices
+		async listDevices(siteId?: string): Promise<{ devices: Device[] }> {
+			const query = siteId ? `?siteId=${encodeURIComponent(siteId)}` : '';
+			return request(`/api/devices${query}`);
+		},
+
+		async createDevice(input: CreateDeviceInput): Promise<{ device: Device }> {
+			return request('/api/devices', {
+				method: 'POST',
+				body: JSON.stringify(input),
+			});
+		},
+
+		async updateDevice(deviceId: string, input: UpdateDeviceInput): Promise<{ device: Device }> {
+			return request(`/api/devices/${encodeURIComponent(deviceId)}`, {
+				method: 'PATCH',
+				body: JSON.stringify(input),
+			});
+		},
+
+		async deleteDevice(deviceId: string): Promise<{ ok: boolean }> {
+			return request(`/api/devices/${encodeURIComponent(deviceId)}`, {
+				method: 'DELETE',
+			});
+		},
+
+		async enrollDevice(input: EnrollDeviceInput): Promise<EnrollDeviceResponse> {
+			return request('/api/devices/enroll', {
+				method: 'POST',
+				body: JSON.stringify(input),
+			});
+		},
+
+		/**
+		 * Hybrid Wake: tries local UDP WOL if preferLocal=true and localWolSender is available,
+		 * otherwise dispatches through Cloud Panel + Relay to a site WOL-Bridge.
+		 */
+		async wakeDevice(device: Pick<Device, 'id' | 'macAddress' | 'broadcastIp'>, opts?: { preferLocal?: boolean }): Promise<WakeResult> {
+			if (opts?.preferLocal && options.localWolSender) {
+				try {
+					await options.localWolSender(device.macAddress, device.broadcastIp);
+					return {
+						ok: true,
+						route: 'local',
+						message: 'Magic Packet sent directly over local LAN',
+					};
+				} catch {
+					// Fall back to cloud relay automatically
+				}
+			}
+
+			const res = await request<{ ok: boolean; bridgeDeviceId?: string; message?: string }>(`/api/devices/${encodeURIComponent(device.id)}/wake`, { method: 'POST' });
+			return {
+				ok: res.ok,
+				route: 'relay',
+				bridgeDeviceId: res.bridgeDeviceId,
+				message: res.message,
+			};
+		},
+
+		async sendPowerAction(deviceId: string, action: PowerAction): Promise<PowerResult> {
+			return request(`/api/devices/${encodeURIComponent(deviceId)}/power`, {
+				method: 'POST',
+				body: JSON.stringify({ action }),
+			});
+		},
+
+		/**
+		 * Connects to the WebSocket relay client stream for live presence and telemetry updates.
+		 */
+		connectRealtime(onMessage: (msg: RelayServerToClientMessage) => void, onStatus?: (connected: boolean) => void, overrideRelayUrl?: string): () => void {
+			const wsBase = (overrideRelayUrl ?? relayWsBase).replace(/\/+$/, '');
+			if (!wsBase || !authToken || typeof WebSocket === 'undefined') {
+				onStatus?.(false);
+				return () => {};
+			}
+
+			let closed = false;
+			let ws: WebSocket | null = null;
+			let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+			const connect = () => {
+				if (closed || !authToken) return;
+				const url = `${wsBase}/ws/client?token=${encodeURIComponent(authToken)}`;
+				ws = new WebSocket(url);
+
+				ws.onopen = () => onStatus?.(true);
+				ws.onclose = () => {
+					onStatus?.(false);
+					if (!closed) {
+						reconnectTimer = setTimeout(connect, 3500);
+					}
+				};
+				ws.onerror = () => {
+					onStatus?.(false);
+				};
+				ws.onmessage = (event) => {
+					try {
+						const raw = JSON.parse(String(event.data));
+						const parsed = RelayServerToClientMessageSchema.safeParse(raw);
+						if (parsed.success) {
+							onMessage(parsed.data);
+						}
+					} catch {
+						// Ignore malformed messages
+					}
+				};
+			};
+
+			connect();
+
+			return () => {
+				closed = true;
+				if (reconnectTimer) clearTimeout(reconnectTimer);
+				if (ws) ws.close();
+			};
+		},
+	};
+}
+
+export type PulseClient = ReturnType<typeof createWolClient>;

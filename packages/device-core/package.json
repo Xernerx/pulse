@@ -1,0 +1,30 @@
+{
+	"name": "@xernerx/pulse-device-core",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js",
+			"default": "./dist/index.js"
+		}
+	},
+	"scripts": {
+		"build": "tsc -p tsconfig.json",
+		"typecheck": "tsc -p tsconfig.json --noEmit",
+		"test": "vitest run --passWithNoTests"
+	},
+	"dependencies": {
+		"@xernerx/pulse-shared": "workspace:*",
+		"ws": "^8.18.2"
+	},
+	"devDependencies": {
+		"@types/node": "^22.15.3",
+		"@types/ws": "^8.18.1",
+		"typescript": "^5.8.3",
+		"vitest": "^3.2.4"
+	}
+}

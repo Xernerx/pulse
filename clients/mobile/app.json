@@ -1,0 +1,24 @@
+{
+	"expo": {
+		"name": "Xernerx Pulse",
+		"slug": "xernerx-pulse",
+		"version": "0.1.0",
+		"scheme": "xernerx-pulse",
+		"orientation": "portrait",
+		"userInterfaceStyle": "automatic",
+		"backgroundColor": "#09090b",
+		"icon": "./assets/icon.png",
+		"splash": {
+			"image": "./assets/splash-icon.png",
+			"resizeMode": "contain",
+			"backgroundColor": "#09090b"
+		},
+		"android": {
+			"adaptiveIcon": {
+				"foregroundImage": "./assets/adaptive-icon.png",
+				"backgroundColor": "#09090b"
+			}
+		},
+		"plugins": ["expo-router", "expo-secure-store"]
+	}
+}

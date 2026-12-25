@@ -1,0 +1,10 @@
+node_modules
+dist
+dist-electron
+.next
+out
+.expo
+coverage
+release
+pnpm-lock.yaml
+.changeset

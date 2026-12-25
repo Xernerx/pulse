@@ -1,0 +1,96 @@
+import type { DeviceCapabilities, DeviceOs, DeviceType, DiscoveredLanDevice, PowerPolicy, PulseLocalePreference } from '@xernerx/pulse-shared';
+
+export interface DesktopPersistedState {
+	apiBaseUrl: string;
+	relayWsUrl: string;
+	authToken?: string;
+	userId?: string;
+	username?: string;
+	deviceId?: string;
+	deviceToken?: string;
+	siteId?: string;
+	deviceName?: string;
+	deviceType?: DeviceType;
+	capabilities?: DeviceCapabilities;
+	powerPolicy?: PowerPolicy;
+	wizardCompleted?: boolean;
+	localServerEnabled?: boolean;
+	locale?: PulseLocalePreference;
+	actionButtons?: {
+		ssh: boolean;
+		vscode: boolean;
+		rdp: boolean;
+	};
+}
+
+export interface SystemInfoSnapshot {
+	osInfo: {
+		os: DeviceOs;
+		osVersion: string;
+		hostname: string;
+		suggestedDeviceType: DeviceType;
+	};
+	netInfo: {
+		interfaceName: string;
+		lanIp: string;
+		netmask: string;
+		broadcastIp: string;
+		macAddress: string;
+	} | null;
+	wolStatus: {
+		supported: boolean;
+		adapterName?: string;
+		adapterDescription?: string;
+		macAddress?: string;
+		lanIp?: string;
+		broadcastIp?: string;
+		wakeOnMagicPacketEnabled: boolean | null;
+		fastStartupDisabled: boolean | null;
+		biosChecklist: string[];
+		details?: string;
+	};
+	autostartEnabled: boolean;
+	platform: string;
+}
+
+export interface AgentStatusSnapshot {
+	connected: boolean;
+	relayWsUrl: string;
+	lastHeartbeatAt?: string;
+	lastError?: string;
+}
+
+export interface PulseDesktopBridge {
+	windowMinimize: () => Promise<void>;
+	windowMaximize: () => Promise<boolean>;
+	windowIsMaximized: () => Promise<boolean>;
+	windowClose: () => Promise<void>;
+	onWindowMaximized: (listener: (maximized: boolean) => void) => () => void;
+	loadState: () => Promise<DesktopPersistedState>;
+	saveState: (partial: Partial<DesktopPersistedState>) => Promise<DesktopPersistedState>;
+	clearAuth: () => Promise<DesktopPersistedState>;
+	getSystemInfo: () => Promise<SystemInfoSnapshot>;
+	configureWindowsWol: () => Promise<{
+		ok: boolean;
+		status: SystemInfoSnapshot['wolStatus'];
+		error?: string;
+	}>;
+	setAutostart: (enabled: boolean) => Promise<{ ok: boolean; enabled: boolean; error?: string }>;
+	getAgentStatus: () => Promise<AgentStatusSnapshot>;
+	restartAgent: () => Promise<AgentStatusSnapshot>;
+	sendLocalWol: (macAddress: string, broadcastIp?: string) => Promise<{ packetsSent: number }>;
+	scanLocalLan: () => Promise<DiscoveredLanDevice[]>;
+	pingDevices: (targets: Array<{ deviceId: string; ip: string; ports?: number[] }>) => Promise<Array<{ deviceId: string; ip: string; online: boolean; latencyMs?: number }>>;
+	toggleLocalServer: (enabled: boolean, config?: { port?: number; jwtSecret?: string; internalSecret?: string }) => Promise<{ running: boolean; port?: number }>;
+	getLocalServerStatus: () => Promise<{ running: boolean; port: number; connectedDevices: number }>;
+	launchSsh: (target: { host: string; user?: string; port?: number }) => Promise<{ ok: boolean }>;
+	launchVscode: (target: { host: string; user?: string }) => Promise<{ ok: boolean }>;
+	launchRdp: (target: { host: string; port?: number }) => Promise<{ ok: boolean }>;
+	onAgentStatus: (listener: (status: AgentStatusSnapshot) => void) => () => void;
+}
+
+declare global {
+	interface Window {
+		pulseDesktop?: PulseDesktopBridge;
+	}
+}

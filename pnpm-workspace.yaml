@@ -1,0 +1,10 @@
+packages:
+    - 'packages/*'
+    - 'apps/*'
+    - 'services/*'
+    - 'clients/*'
+
+allowBuilds:
+    electron: true
+    esbuild: true
+    mongodb-memory-server: true
