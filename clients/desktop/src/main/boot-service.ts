@@ -335,8 +335,8 @@ export async function setWindowsBootService(
 
 	const stopRunningBootAgentSnippet = [
 		`Stop-ScheduledTask -TaskName ${psSingleQuote(BOOT_TASK_NAME)} -ErrorAction SilentlyContinue`,
-		`Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine -like '*boot-agent.js*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`,
-		`Start-Sleep -Milliseconds 300`,
+		`Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and ($_.CommandLine -like '*boot-agent.js*' -or $_.CommandLine -like '*run-boot-agent.cmd*' -or ($_.Name -like 'cloudflared*' -and $_.CommandLine -like '*Xernerx Pulse*')) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`,
+		`Start-Sleep -Milliseconds 800`,
 	].join('\r\n');
 
 	if (enabled) {
@@ -388,21 +388,24 @@ export async function setWindowsBootService(
 			};
 		}
 
-		// Use well-known Windows SIDs (*S-1-5-18 SYSTEM, *S-1-5-32-544 Administrators, *S-1-5-32-545 Users)
+		// Use well-known Windows SIDs (*S-1-5-18 SYSTEM, *S-1-5-32-544 Administrators, *S-1-5-32-545 Users, *S-1-5-11 Authenticated Users)
 		// so icacls works identically on English, Dutch, and all other Windows locales.
+		// Reset ownership/permissions BEFORE Copy-Item so files previously written by NT AUTHORITY\SYSTEM are always overwritable.
 		const cmdArg = `/d /c "${targetLauncher}"`;
 		const elevatedBody = [
 			`New-Item -ItemType Directory -Force -Path ${psSingleQuote(binDir)} | Out-Null`,
 			`New-Item -ItemType Directory -Force -Path ${psSingleQuote(stateDir)} | Out-Null`,
 			stopRunningBootAgentSnippet,
+			`icacls ${psSingleQuote(baseDir)} /grant '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-11:(OI)(CI)RX' | Out-Null`,
+			`icacls ${psSingleQuote(binDir)} /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' '*S-1-5-11:(OI)(CI)RX' /T /C | Out-Null`,
+			`icacls ${psSingleQuote(stateDir)} /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)M' '*S-1-5-11:(OI)(CI)M' /T /C | Out-Null`,
+			`Remove-Item -Force -ErrorAction SilentlyContinue ${psSingleQuote(targetStatus)}, ${psSingleQuote(targetScript)}, ${psSingleQuote(targetLauncher)}, ${psSingleQuote(targetConfig)}, ${psSingleQuote(targetInstalled)}`,
 			`Copy-Item -Force -Path ${psSingleQuote(stageScript)} -Destination ${psSingleQuote(targetScript)}`,
 			`Copy-Item -Force -Path ${psSingleQuote(stageLauncher)} -Destination ${psSingleQuote(targetLauncher)}`,
 			`Copy-Item -Force -Path ${psSingleQuote(stageConfig)} -Destination ${psSingleQuote(targetConfig)}`,
 			`Copy-Item -Force -Path ${psSingleQuote(stageInstalled)} -Destination ${psSingleQuote(targetInstalled)}`,
-			`Remove-Item -Force -ErrorAction SilentlyContinue ${psSingleQuote(targetStatus)}`,
-			`icacls ${psSingleQuote(baseDir)} /grant '*S-1-5-11:(OI)(CI)RX' | Out-Null`,
-			`icacls ${psSingleQuote(binDir)} /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' '*S-1-5-11:(OI)(CI)RX' /T | Out-Null`,
-			`icacls ${psSingleQuote(stateDir)} /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)M' '*S-1-5-11:(OI)(CI)M' /T | Out-Null`,
+			`icacls ${psSingleQuote(binDir)} /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' '*S-1-5-11:(OI)(CI)RX' /T /C | Out-Null`,
+			`icacls ${psSingleQuote(stateDir)} /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)M' '*S-1-5-11:(OI)(CI)M' /T /C | Out-Null`,
 			`$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument ${psSingleQuote(cmdArg)} -WorkingDirectory ${psSingleQuote(baseDir)}`,
 			`$trigger = New-ScheduledTaskTrigger -AtStartup`,
 			`$principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\\SYSTEM' -LogonType ServiceAccount -RunLevel Highest`,
