@@ -118,6 +118,12 @@ pnpm commit
 
 ---
 
-## 📄 License
+## 📄 License & Legal Policies
 
-All software, code, branding, and materials contained within this repository are the exclusive property of **Xernerx Studios** or its licensors. Unauthorized reproduction, distribution, or commercial exploitation is strictly prohibited. See the [LICENSE](./LICENSE) file for details.
+All software, code, branding, and materials contained within this repository are the exclusive property of **Xernerx Studios** or its licensors, governed by the **[Xernerx Studios Proprietary & SaaS License v1.2](https://xernerx.com/license)**. Unauthorized reproduction, distribution, or commercial exploitation is strictly prohibited. See [`LICENSE`](./LICENSE) for full terms.
+
+- **Terms of Service:** [https://xernerx.com/terms](https://xernerx.com/terms)
+- **Privacy Policy:** [https://xernerx.com/privacy](https://xernerx.com/privacy)
+- **Cookie & Client Storage Policy:** [https://xernerx.com/cookies](https://xernerx.com/cookies)
+- **Security Architecture:** [https://xernerx.com/security](https://xernerx.com/security)
+- **Internal Developer Policy:** [https://xernerx.com/developer-policy](https://xernerx.com/developer-policy)

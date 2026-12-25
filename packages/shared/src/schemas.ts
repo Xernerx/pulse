@@ -698,6 +698,7 @@ export const PanelServerSchema = z.object({
 	headlessPort: z.number().int().min(1).max(65535).default(4050),
 	os: DeviceOsSchema.default('linux'),
 	osVersion: z.string().max(128).optional(),
+	sharedWithUsernames: z.array(z.string()).default([]),
 	online: z.boolean().default(false),
 	appVersion: z.string().max(32).optional(),
 	lastSeenAt: z.string().nullable().optional(),
@@ -729,8 +730,24 @@ export const UpdatePanelServerInputSchema = z.object({
 	hostIp: z.string().trim().max(64).optional(),
 	panelPort: z.number().int().min(1).max(65535).optional(),
 	panelPublicUrl: z.string().trim().max(255).nullable().optional(),
+	sharedWithUsernames: z.array(z.string().trim().min(1).max(64)).optional(),
 });
 export type UpdatePanelServerInput = z.infer<typeof UpdatePanelServerInputSchema>;
+
+export const SyncPanelServerSharesInputSchema = z.object({
+	serverId: z.string().optional(),
+	name: z.string().trim().min(1).max(100),
+	hostname: z.string().trim().max(128).optional(),
+	hostIp: z.string().trim().max(64).optional(),
+	lanIp: z.string().trim().max(64).optional(),
+	publicIp: z.string().trim().max(64).optional(),
+	panelPort: z.number().int().min(1).max(65535).default(4060),
+	panelPublicUrl: z.string().trim().max(255).optional(),
+	os: DeviceOsSchema.default('linux'),
+	osVersion: z.string().trim().max(128).optional(),
+	sharedWithUsernames: z.array(z.string().trim().min(1).max(64)).default([]),
+});
+export type SyncPanelServerSharesInput = z.infer<typeof SyncPanelServerSharesInputSchema>;
 
 export interface ResolvedPanelTarget {
 	mode: 'public' | 'lan' | 'relay';

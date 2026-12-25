@@ -5,18 +5,23 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { jwtVerify } from 'jose';
 import type { WebSocket } from 'ws';
 import {
+	RelayClientToServerMessageSchema,
 	RelayDeviceToServerMessageSchema,
 	RelayDispatchRequestSchema,
+	RelayPanelToServerMessageSchema,
 	type DeviceCapabilities,
 	type DeviceOs,
 	type DeviceTelemetry,
 	type DeviceType,
+	type PanelServerTelemetry,
 	type PowerAction,
 	type PowerPolicy,
 	type RelayCommandResultMessage,
 	type RelayDevicePresence,
+	type RelayPanelServerPresence,
 	type RelayServerToClientMessage,
 	type RelayServerToDeviceMessage,
+	type RelayServerToPanelMessage,
 } from '@xernerx/pulse-shared';
 
 export interface RelayServerConfig {
@@ -48,6 +53,31 @@ interface ConnectedDevice {
 	telemetry?: DeviceTelemetry;
 }
 
+interface ConnectedPanelServer {
+	userId: string;
+	serverId: string;
+	siteId?: string | null;
+	name: string;
+	hostname?: string;
+	hostIp?: string;
+	lanIp?: string;
+	panelPort: number;
+	panelPublicUrl?: string;
+	appVersion?: string;
+	socket: WebSocket;
+	lastSeenAt: string;
+	lastActivityAtMs: number;
+	awaitingPong: boolean;
+	telemetry?: PanelServerTelemetry;
+}
+
+interface ActivePanelStream {
+	streamId: string;
+	serverId: string;
+	userId: string;
+	clientSocket: WebSocket;
+}
+
 interface PendingCommand {
 	resolve: (result: RelayCommandResultMessage) => void;
 	timer: ReturnType<typeof setTimeout>;
@@ -76,6 +106,8 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 	const jwtKey = new TextEncoder().encode(config.jwtSecret);
 
 	const devices = new Map<string, ConnectedDevice>();
+	const panelServers = new Map<string, ConnectedPanelServer>();
+	const activePanelStreams = new Map<string, ActivePanelStream>();
 	const clientsByUser = new Map<string, Set<WebSocket>>();
 	const clientMissedPongs = new WeakMap<WebSocket, number>();
 	const pendingCommands = new Map<string, PendingCommand>();
@@ -90,6 +122,19 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 		capabilities: dev.capabilities,
 		powerPolicy: dev.powerPolicy,
 		telemetry: dev.telemetry,
+	});
+
+	const toServerPresence = (srv: ConnectedPanelServer, online = true): RelayPanelServerPresence => ({
+		serverId: srv.serverId,
+		siteId: srv.siteId ?? null,
+		online,
+		appVersion: srv.appVersion,
+		panelPort: srv.panelPort,
+		panelPublicUrl: srv.panelPublicUrl,
+		hostIp: srv.hostIp,
+		lanIp: srv.lanIp ?? srv.telemetry?.lanIp,
+		lastSeenAt: srv.lastSeenAt,
+		telemetry: srv.telemetry,
 	});
 
 	const sendToUserClients = (userId: string, payload: RelayServerToClientMessage) => {
@@ -114,6 +159,25 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 		});
 	};
 
+	const evictPanelServer = (serverId: string, expectedSocket?: WebSocket) => {
+		const current = panelServers.get(serverId);
+		if (!current) return;
+		if (expectedSocket && current.socket !== expectedSocket) return;
+		panelServers.delete(serverId);
+		for (const [streamId, st] of Array.from(activePanelStreams.entries())) {
+			if (st.serverId === serverId) {
+				activePanelStreams.delete(streamId);
+				if (st.clientSocket.readyState === 1) {
+					st.clientSocket.send(JSON.stringify({ type: 'panel:stream-end', streamId, error: 'Server disconnected' }));
+				}
+			}
+		}
+		sendToUserClients(current.userId, {
+			type: 'server:presence:update',
+			server: toServerPresence(current, false),
+		});
+	};
+
 	// Keep WebSocket connections alive behind proxies/Cloudflare Tunnel AND actively evict
 	// half-open/zombie sockets (e.g. sleeping or powered-off PCs that never sent a TCP FIN).
 	const keepaliveTimer = setInterval(() => {
@@ -134,6 +198,25 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 				dev.socket.ping();
 			} catch {
 				evictDevice(dev.deviceId, dev.socket);
+			}
+		}
+
+		for (const srv of Array.from(panelServers.values())) {
+			const isStale = srv.awaitingPong || nowMs - srv.lastActivityAtMs > deviceStaleTimeoutMs;
+			if (srv.socket.readyState !== 1 || isStale) {
+				try {
+					srv.socket.terminate();
+				} catch {
+					// ignore
+				}
+				evictPanelServer(srv.serverId, srv.socket);
+				continue;
+			}
+			srv.awaitingPong = true;
+			try {
+				srv.socket.ping();
+			} catch {
+				evictPanelServer(srv.serverId, srv.socket);
 			}
 		}
 
@@ -199,6 +282,39 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 		});
 	};
 
+	const sendCommandToPanel = (server: ConnectedPanelServer, message: RelayServerToPanelMessage, requestId: string, timeoutOverrideMs?: number): Promise<RelayCommandResultMessage> => {
+		const timeout = timeoutOverrideMs ?? Math.max(commandTimeoutMs, 15_000);
+		return new Promise((resolve) => {
+			const timer = setTimeout(() => {
+				pendingCommands.delete(requestId);
+				resolve({
+					type: 'command:result',
+					requestId,
+					ok: false,
+					statusCode: 504,
+					error: `Panel server "${server.name}" timed out`,
+				});
+			}, timeout);
+
+			pendingCommands.set(requestId, { resolve, timer });
+
+			if (server.socket.readyState !== 1) {
+				clearTimeout(timer);
+				pendingCommands.delete(requestId);
+				resolve({
+					type: 'command:result',
+					requestId,
+					ok: false,
+					statusCode: 503,
+					error: `Panel server "${server.name}" socket is not open`,
+				});
+				return;
+			}
+
+			server.socket.send(JSON.stringify(message));
+		});
+	};
+
 	const verifyInternalSecret = (headerValue: unknown): boolean => {
 		if (typeof headerValue !== 'string') return false;
 		return headerValue === config.internalSecret;
@@ -211,6 +327,7 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 			ok: true,
 			service: 'xernerx-pulse-relay',
 			connectedDevices: devices.size,
+			connectedServers: panelServers.size,
 			connectedClients: clientCount,
 			timestamp: new Date().toISOString(),
 		};
@@ -335,6 +452,137 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 		});
 	});
 
+	app.get('/ws/panel', { websocket: true }, (socket) => {
+		let registeredServerId: string | null = null;
+
+		socket.on('pong', () => {
+			if (!registeredServerId) return;
+			const srv = panelServers.get(registeredServerId);
+			if (srv && srv.socket === socket) {
+				srv.awaitingPong = false;
+			}
+		});
+
+		socket.on('message', (rawData) => {
+			let json: unknown;
+			try {
+				json = JSON.parse(rawData.toString('utf8'));
+			} catch {
+				return;
+			}
+
+			const parsed = RelayPanelToServerMessageSchema.safeParse(json);
+			if (!parsed.success) return;
+			const msg = parsed.data;
+
+			if (msg.type === 'panel:hello') {
+				const now = new Date().toISOString();
+				const existing = panelServers.get(msg.serverId);
+				if (existing && existing.socket !== socket) {
+					try {
+						existing.socket.close(4009, 'Superseded by another panel connection');
+					} catch {
+						// ignore
+					}
+				}
+
+				const connected: ConnectedPanelServer = {
+					userId: msg.userId,
+					serverId: msg.serverId,
+					siteId: msg.siteId ?? null,
+					name: msg.name,
+					hostname: msg.hostname,
+					hostIp: msg.hostIp,
+					lanIp: msg.lanIp,
+					panelPort: msg.panelPort || 4060,
+					panelPublicUrl: msg.panelPublicUrl,
+					appVersion: msg.appVersion,
+					socket,
+					lastSeenAt: now,
+					lastActivityAtMs: Date.now(),
+					awaitingPong: false,
+					telemetry: existing?.telemetry,
+				};
+
+				panelServers.set(msg.serverId, connected);
+				registeredServerId = msg.serverId;
+
+				socket.send(
+					JSON.stringify({
+						type: 'server:welcome',
+						connectedAt: now,
+					} satisfies RelayServerToPanelMessage)
+				);
+
+				sendToUserClients(msg.userId, {
+					type: 'server:presence:update',
+					server: toServerPresence(connected, true),
+				});
+				return;
+			}
+
+			if (msg.type === 'panel:telemetry') {
+				if (!registeredServerId) return;
+				const srv = panelServers.get(registeredServerId);
+				if (!srv) return;
+				srv.telemetry = msg.telemetry;
+				srv.lastSeenAt = new Date().toISOString();
+				srv.lastActivityAtMs = Date.now();
+				srv.awaitingPong = false;
+				sendToUserClients(srv.userId, {
+					type: 'server:presence:update',
+					server: toServerPresence(srv, true),
+				});
+				return;
+			}
+
+			if (msg.type === 'command:result') {
+				if (registeredServerId) {
+					const srv = panelServers.get(registeredServerId);
+					if (srv && srv.socket === socket) {
+						srv.lastActivityAtMs = Date.now();
+						srv.awaitingPong = false;
+					}
+				}
+				const pending = pendingCommands.get(msg.requestId);
+				if (pending) {
+					clearTimeout(pending.timer);
+					pendingCommands.delete(msg.requestId);
+					pending.resolve(msg);
+				}
+				return;
+			}
+
+			if (msg.type === 'panel:stream-chunk') {
+				const st = activePanelStreams.get(msg.streamId);
+				if (st && st.serverId === registeredServerId && st.clientSocket.readyState === 1) {
+					st.clientSocket.send(JSON.stringify(msg));
+				}
+				return;
+			}
+
+			if (msg.type === 'panel:stream-end') {
+				const st = activePanelStreams.get(msg.streamId);
+				if (st && st.serverId === registeredServerId) {
+					activePanelStreams.delete(msg.streamId);
+					if (st.clientSocket.readyState === 1) {
+						st.clientSocket.send(JSON.stringify(msg));
+					}
+				}
+			}
+		});
+
+		socket.on('error', () => {
+			if (!registeredServerId) return;
+			evictPanelServer(registeredServerId, socket);
+		});
+
+		socket.on('close', () => {
+			if (!registeredServerId) return;
+			evictPanelServer(registeredServerId, socket);
+		});
+	});
+
 	app.get('/ws/client', { websocket: true }, async (socket, req) => {
 		const query = req.query as { token?: string } | undefined;
 		const authHeader = req.headers.authorization;
@@ -383,7 +631,81 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 			} satisfies RelayServerToClientMessage)
 		);
 
+		const serverSnapshot: RelayPanelServerPresence[] = [];
+		for (const srv of panelServers.values()) {
+			if (srv.userId === userId) {
+				serverSnapshot.push(toServerPresence(srv, true));
+			}
+		}
+		socket.send(
+			JSON.stringify({
+				type: 'server:presence:snapshot',
+				servers: serverSnapshot,
+			} satisfies RelayServerToClientMessage)
+		);
+
+		socket.on('message', (rawData) => {
+			let json: unknown;
+			try {
+				json = JSON.parse(rawData.toString('utf8'));
+			} catch {
+				return;
+			}
+			const parsed = RelayClientToServerMessageSchema.safeParse(json);
+			if (!parsed.success) return;
+			const msg = parsed.data;
+
+			if (msg.type === 'panel:stream-subscribe') {
+				const target = panelServers.get(msg.targetServerId);
+				if (!target || target.userId !== userId || target.socket.readyState !== 1) {
+					socket.send(
+						JSON.stringify({
+							type: 'panel:stream-end',
+							streamId: msg.streamId,
+							error: 'Target Panel server is offline',
+						} satisfies RelayServerToClientMessage)
+					);
+					return;
+				}
+				activePanelStreams.set(msg.streamId, {
+					streamId: msg.streamId,
+					serverId: target.serverId,
+					userId,
+					clientSocket: socket,
+				});
+				target.socket.send(
+					JSON.stringify({
+						type: 'panel:stream-open',
+						streamId: msg.streamId,
+						channel: msg.channel,
+						params: msg.params,
+					} satisfies RelayServerToPanelMessage)
+				);
+				return;
+			}
+
+			if (msg.type === 'panel:stream-unsubscribe') {
+				const st = activePanelStreams.get(msg.streamId);
+				if (st && st.clientSocket === socket) {
+					activePanelStreams.delete(msg.streamId);
+					const target = panelServers.get(st.serverId);
+					if (target && target.socket.readyState === 1) {
+						target.socket.send(JSON.stringify({ type: 'panel:stream-close', streamId: msg.streamId } satisfies RelayServerToPanelMessage));
+					}
+				}
+			}
+		});
+
 		socket.on('close', () => {
+			for (const [streamId, st] of Array.from(activePanelStreams.entries())) {
+				if (st.clientSocket === socket) {
+					activePanelStreams.delete(streamId);
+					const target = panelServers.get(st.serverId);
+					if (target && target.socket.readyState === 1) {
+						target.socket.send(JSON.stringify({ type: 'panel:stream-close', streamId } satisfies RelayServerToPanelMessage));
+					}
+				}
+			}
 			const set = clientsByUser.get(userId);
 			if (set) {
 				set.delete(socket);
@@ -405,7 +727,13 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 				list.push(toPresence(dev, true));
 			}
 		}
-		return { ok: true, devices: list };
+		const servers: RelayPanelServerPresence[] = [];
+		for (const srv of panelServers.values()) {
+			if (!query?.userId || srv.userId === query.userId) {
+				servers.push(toServerPresence(srv, true));
+			}
+		}
+		return { ok: true, devices: list, servers };
 	});
 
 	app.post('/internal/dispatch', async (req, reply) => {
@@ -712,6 +1040,48 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 
 			return {
 				ok: true,
+				data: result.data,
+			};
+		}
+
+		if (payload.command === 'panel-rpc') {
+			const target = panelServers.get(payload.targetServerId);
+			if (!target || target.userId !== payload.userId) {
+				return reply.code(404).send({
+					ok: false,
+					statusCode: 404,
+					error: 'Target Panel server is offline or not connected to the relay',
+				});
+			}
+
+			const requestId = crypto.randomUUID();
+			const result = await sendCommandToPanel(
+				target,
+				{
+					type: 'command:panel-rpc',
+					requestId,
+					method: payload.method,
+					path: payload.path,
+					query: payload.query,
+					body: payload.body,
+				},
+				requestId,
+				payload.timeoutMs
+			);
+
+			if (!result.ok) {
+				const code = result.statusCode ?? 502;
+				return reply.code(code).send({
+					ok: false,
+					statusCode: code,
+					error: result.error ?? 'Panel RPC failed',
+					data: result.data,
+				});
+			}
+
+			return {
+				ok: true,
+				statusCode: result.statusCode ?? 200,
 				data: result.data,
 			};
 		}

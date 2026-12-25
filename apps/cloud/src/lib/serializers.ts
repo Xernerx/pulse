@@ -1,6 +1,7 @@
-import type { Device, NetworkSite, RelayDevicePresence, UserProfile } from '@xernerx/pulse-shared';
+import type { Device, NetworkSite, PanelServer, RelayDevicePresence, RelayPanelServerPresence, UserProfile } from '@xernerx/pulse-shared';
 import type { IDevice } from '@/models/Device';
 import type { INetworkSite } from '@/models/NetworkSite';
+import type { IPanelServer } from '@/models/PanelServer';
 import type { IUser } from '@/models/User';
 
 export function serializeUser(user: IUser): UserProfile {
@@ -73,5 +74,30 @@ export function serializeDevice(device: IDevice, presence?: RelayDevicePresence)
 		wallpaperDataUrl: device.wallpaperDataUrl,
 		createdAt: device.createdAt.toISOString(),
 		updatedAt: device.updatedAt.toISOString(),
+	};
+}
+
+export function serializePanelServer(server: IPanelServer, presence?: RelayPanelServerPresence): PanelServer {
+	return {
+		id: server._id.toString(),
+		userId: server.userId.toString(),
+		siteId: server.siteId ? server.siteId.toString() : null,
+		name: server.name,
+		hostname: server.hostname,
+		hostIp: presence?.hostIp ?? server.hostIp,
+		lanIp: presence?.lanIp ?? presence?.telemetry?.lanIp ?? server.lanIp,
+		publicIp: presence?.telemetry?.publicIp ?? server.publicIp,
+		panelPort: presence?.panelPort ?? server.panelPort ?? 4060,
+		panelPublicUrl: presence?.panelPublicUrl ?? server.panelPublicUrl,
+		headlessPort: server.headlessPort ?? 4050,
+		os: presence?.telemetry?.os ?? server.os ?? 'linux',
+		osVersion: presence?.telemetry?.osVersion ?? server.osVersion,
+		sharedWithUsernames: server.sharedWithUsernames ?? [],
+		online: Boolean(presence?.online),
+		appVersion: presence?.appVersion,
+		lastSeenAt: presence?.lastSeenAt ?? server.lastSeenAt?.toISOString() ?? null,
+		telemetry: presence?.telemetry ?? null,
+		createdAt: server.createdAt.toISOString(),
+		updatedAt: server.updatedAt.toISOString(),
 	};
 }

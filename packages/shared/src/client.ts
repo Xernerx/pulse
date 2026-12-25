@@ -4,12 +4,16 @@ import {
 	type Device,
 	type DiscoveredLanDevice,
 	type EnrollDeviceInput,
+	type EnrollPanelServerInput,
 	type LoginInput,
 	type NetworkSite,
+	type PanelServer,
 	type PowerAction,
 	type RegisterInput,
 	type RelayServerToClientMessage,
+	type SyncPanelServerSharesInput,
 	type UpdateDeviceInput,
+	type UpdatePanelServerInput,
 	type UpdateSiteInput,
 	type UserProfile,
 	RelayServerToClientMessageSchema,
@@ -255,6 +259,47 @@ export function createWolClient(options: PulseClientOptions) {
 		}> {
 			return request(`/api/devices/${encodeURIComponent(deviceId)}/console-poll`, {
 				method: 'POST',
+			});
+		},
+
+		// Xernerx Panel Servers (Master/Slave)
+		async listServers(): Promise<{ servers: PanelServer[] }> {
+			return request('/api/servers');
+		},
+
+		async enrollServer(input: EnrollPanelServerInput): Promise<{ server: PanelServer; serverToken: string; relayUrl?: string }> {
+			return request('/api/servers/enroll', {
+				method: 'POST',
+				body: JSON.stringify(input),
+			});
+		},
+
+		async updateServer(serverId: string, input: UpdatePanelServerInput): Promise<{ server: PanelServer }> {
+			return request(`/api/servers/${encodeURIComponent(serverId)}`, {
+				method: 'PATCH',
+				body: JSON.stringify(input),
+			});
+		},
+
+		async deleteServer(serverId: string): Promise<{ ok: boolean }> {
+			return request(`/api/servers/${encodeURIComponent(serverId)}`, {
+				method: 'DELETE',
+			});
+		},
+
+		async syncServerShares(input: SyncPanelServerSharesInput): Promise<{ server: PanelServer }> {
+			return request('/api/servers/sync-shares', {
+				method: 'POST',
+				body: JSON.stringify(input),
+			});
+		},
+
+		async panelRpc<T = unknown>(serverId: string, method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', panelPath: string, opts?: { query?: Record<string, string>; body?: unknown }): Promise<T> {
+			const cleanPath = panelPath.replace(/^\/+/, '').replace(/^api\/v1\//, '');
+			const qs = opts?.query ? `?${new URLSearchParams(opts.query).toString()}` : '';
+			return request<T>(`/api/servers/${encodeURIComponent(serverId)}/panel/${cleanPath}${qs}`, {
+				method,
+				...(opts?.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
 			});
 		},
 

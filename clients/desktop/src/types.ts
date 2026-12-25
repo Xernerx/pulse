@@ -136,6 +136,7 @@ export interface PulseDesktopBridge {
 	wakeConsole: (params: { ip: string; consolePlatform: ConsolePlatform; psnCredential?: string }) => Promise<{ ok: boolean; message?: string; error?: string }>;
 	powerConsole: (params: { ip: string; consolePlatform: ConsolePlatform; action: PowerAction }) => Promise<{ ok: boolean; message?: string; error?: string }>;
 	openExternalUrl: (url: string) => Promise<{ ok: boolean }>;
+	probePanelHost: (ip: string, port?: number) => Promise<boolean>;
 	toggleLocalServer: (enabled: boolean, config?: { port?: number; jwtSecret?: string; internalSecret?: string }) => Promise<{ running: boolean; port?: number }>;
 	getLocalServerStatus: () => Promise<{ running: boolean; port: number; connectedDevices: number }>;
 	launchSsh: (target: { host: string; user?: string; port?: number }) => Promise<{ ok: boolean }>;

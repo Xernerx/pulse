@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -868,6 +869,48 @@ function registerIpcHandlers() {
 			return { ok: true };
 		}
 		return { ok: false };
+	});
+
+	ipcMain.handle('pulse:probePanelHost', async (_event, ip: string, port = 4060) => {
+		if (!ip || typeof ip !== 'string') return false;
+		return new Promise<boolean>((resolve) => {
+			let settled = false;
+			const finish = (ok: boolean) => {
+				if (settled) return;
+				settled = true;
+				resolve(ok);
+			};
+			const req = http.get(
+				{
+					hostname: ip.trim(),
+					port: Number(port) || 4060,
+					path: '/',
+					timeout: 800,
+					headers: { 'User-Agent': 'XernerxPulse/1.0' },
+				},
+				(res) => {
+					const headerStr = JSON.stringify(res.headers || {});
+					let body = '';
+					res.setEncoding('utf8');
+					res.on('data', (chunk: string) => {
+						body += chunk;
+						if (body.length >= 4096) res.destroy();
+					});
+					const inspect = () => {
+						const okStatus = (res.statusCode ?? 500) < 500;
+						const looksLikePanel = /xernerx[\s-]*panel|xernerx\s+panel/i.test(`${headerStr} ${body}`);
+						finish(okStatus && looksLikePanel);
+					};
+					res.on('end', inspect);
+					res.on('close', inspect);
+				}
+			);
+			req.on('timeout', () => {
+				req.destroy();
+				finish(false);
+			});
+			req.on('error', () => finish(false));
+		});
 	});
 
 	ipcMain.handle('pulse:toggleLocalServer', async (_event, enabled: boolean, config?: { port?: number; jwtSecret?: string; internalSecret?: string }) => {

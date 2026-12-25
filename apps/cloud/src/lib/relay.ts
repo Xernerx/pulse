@@ -1,4 +1,4 @@
-import type { RelayDevicePresence, RelayDispatchRequest, RelayDispatchResponse } from '@xernerx/pulse-shared';
+import type { RelayDevicePresence, RelayDispatchRequest, RelayDispatchResponse, RelayPanelServerPresence } from '@xernerx/pulse-shared';
 
 function getRelayConfig() {
 	return {
@@ -33,8 +33,30 @@ export async function fetchRelayPresence(userId: string): Promise<Map<string, Re
 	return map;
 }
 
+export async function fetchRelayServerPresence(userId: string): Promise<Map<string, RelayPanelServerPresence>> {
+	const { internalUrl, internalSecret } = getRelayConfig();
+	const map = new Map<string, RelayPanelServerPresence>();
+
+	try {
+		const res = await fetch(`${internalUrl}/internal/presence?userId=${encodeURIComponent(userId)}`, {
+			headers: { 'x-relay-secret': internalSecret },
+			signal: AbortSignal.timeout(2000),
+		});
+		if (!res.ok) return map;
+		const json = (await res.json()) as { ok?: boolean; servers?: RelayPanelServerPresence[] };
+		for (const srv of json.servers ?? []) {
+			map.set(srv.serverId, srv);
+		}
+	} catch {
+		// Relay offline or unreachable: return empty presence map gracefully
+	}
+
+	return map;
+}
+
 export async function dispatchToRelay(payload: RelayDispatchRequest): Promise<{ status: number; body: RelayDispatchResponse }> {
 	const { internalUrl, internalSecret } = getRelayConfig();
+	const timeoutMs = payload.command === 'panel-rpc' ? (payload.timeoutMs ?? 20_000) + 2_000 : 12_000;
 
 	try {
 		const res = await fetch(`${internalUrl}/internal/dispatch`, {
@@ -44,7 +66,7 @@ export async function dispatchToRelay(payload: RelayDispatchRequest): Promise<{ 
 				'x-relay-secret': internalSecret,
 			},
 			body: JSON.stringify(payload),
-			signal: AbortSignal.timeout(12_000),
+			signal: AbortSignal.timeout(timeoutMs),
 		});
 
 		const body = (await res.json()) as RelayDispatchResponse;

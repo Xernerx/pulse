@@ -8,3 +8,4 @@ export * from './DownloadAppsModal';
 export * from './HeaderSearch';
 export * from './NetworkMesh';
 export * from './RemoteRdpModal';
+export * from './ServersView';

@@ -60,6 +60,7 @@ import {
 	type DiscoveredLanDevice,
 	type NetworkFingerprint,
 	type NetworkSite,
+	type PanelServer,
 	type PowerAction,
 	type PulseLocalePreference,
 	type RdpMode,
@@ -77,16 +78,21 @@ import {
 	isNewerSemver,
 	Modal,
 	NetworkMesh,
+	PANEL_SIDEBAR_ITEMS,
 	RemoteRdpModal,
 	Selector,
+	ServersView,
 	ToastBanner,
 	Toggle,
+	XernerxBanner,
 	XernerxLogo,
+	type PanelEmbedState,
+	type PanelNavTab,
 } from '@xernerx/pulse-ui';
 import { PermissionWizard, type WizardCompletionPayload } from '@/components/PermissionWizard';
 import type { AgentStatusSnapshot, CloudflareTunnelStatusSnapshot, DesktopPersistedState, SystemInfoSnapshot } from '@/types';
 
-type ActiveTab = 'devices' | 'networks' | 'scanner' | 'wizard' | 'permissions' | 'local' | 'shortcuts';
+type ActiveTab = 'devices' | 'servers' | 'networks' | 'scanner' | 'wizard' | 'permissions' | 'local' | 'shortcuts';
 
 const LOCAL_SITES_KEY = 'xernerx_pulse_local_sites_v1';
 const LOCAL_DEVICES_KEY = 'xernerx_pulse_local_devices_v1';
@@ -294,6 +300,17 @@ export default function DesktopAppPage() {
 	const [user, setUser] = useState<UserProfile | null>(null);
 	const [sites, setSites] = useState<NetworkSite[]>([]);
 	const [devices, setDevices] = useState<Device[]>([]);
+	const [cloudServers, setCloudServers] = useState<PanelServer[]>([]);
+	const [panelSubTab, setPanelSubTab] = useState<PanelNavTab>('overview');
+	const [panelRefreshSignal, setPanelRefreshSignal] = useState(0);
+	const [selectedPanelServerId, setSelectedPanelServerId] = useState<string | null>(null);
+	const [selectedPanelServerName, setSelectedPanelServerName] = useState<string>('');
+	const [panelEmbedState, setPanelEmbedState] = useState<PanelEmbedState>({
+		tab: 'overview',
+		authenticated: false,
+		canManageUsers: true,
+		canManageSettings: true,
+	});
 	const [activeTab, setActiveTab] = useState<ActiveTab>('devices');
 	const [networksView, setNetworksView] = useState<'mesh' | 'list'>('mesh');
 	const [searchOpen, setSearchOpen] = useState(false);
@@ -905,7 +922,12 @@ export default function DesktopAppPage() {
 	}, [booting, devices.length, hasPendingActions, runPingBatch]);
 
 	const refreshCloudData = useCallback(async () => {
-		const [sitesRes, devicesRes] = await Promise.all([clientRef.current.listSites(), clientRef.current.listDevices()]);
+		const [sitesRes, devicesRes, serversRes] = await Promise.all([
+			clientRef.current.listSites(),
+			clientRef.current.listDevices(),
+			clientRef.current.listServers().catch(() => ({ servers: [] as PanelServer[] })),
+		]);
+		setCloudServers(serversRes.servers);
 		const prevById = new Map(loadLocalSites().map((s) => [s.id, s]));
 		const mergedSites = sitesRes.sites.map((s) => {
 			if ((s.fingerprints?.length ?? 0) > 0) return s;
@@ -1306,6 +1328,17 @@ export default function DesktopAppPage() {
 								: d
 						)
 					);
+				} else if (msg.type === 'server:presence:snapshot') {
+					const byId = new Map(msg.servers.map((s) => [s.serverId, s]));
+					setCloudServers((prev) =>
+						prev.map((srv) => {
+							const p = byId.get(srv.id);
+							return p ? { ...srv, online: p.online, lastSeenAt: p.lastSeenAt, telemetry: p.telemetry ?? srv.telemetry } : { ...srv, online: false };
+						})
+					);
+				} else if (msg.type === 'server:presence:update') {
+					const p = msg.server;
+					setCloudServers((prev) => prev.map((srv) => (srv.id === p.serverId ? { ...srv, online: p.online, lastSeenAt: p.lastSeenAt, telemetry: p.telemetry ?? srv.telemetry } : srv)));
 				}
 			},
 			(connected) => setRealtimeConnected(connected),
@@ -2319,12 +2352,8 @@ export default function DesktopAppPage() {
 						{sidebarCollapsed ? <PanelLeftOpen className="h-4 w-4" strokeWidth={2.2} /> : <PanelLeftClose className="h-4 w-4" strokeWidth={2.2} />}
 					</button>
 
-					<div className="flex items-center gap-2 select-none">
-						<XernerxLogo className="h-6 w-6 text-(--accent)" />
-						<div className="flex flex-col leading-none">
-							<span className="text-[9px] font-bold tracking-[0.2em] uppercase text-(--accent)">PULSE</span>
-							<span className="text-base font-bold tracking-tight text-(--text)">xernerx</span>
-						</div>
+					<div className="flex items-center select-none">
+						<XernerxBanner label="PULSE" className="h-7 w-auto text-(--accent)" />
 					</div>
 				</div>
 
@@ -2393,6 +2422,7 @@ export default function DesktopAppPage() {
 						onClick={() => {
 							void runPingBatch();
 							if (user) void refreshCloudData();
+							if (activeTab === 'servers') setPanelRefreshSignal((n) => n + 1);
 						}}
 						className={headerIconBtn}
 					>
@@ -2451,6 +2481,7 @@ export default function DesktopAppPage() {
 			category: t('nav.section.navigation'),
 			items: [
 				{ id: 'devices', label: t('nav.devices'), icon: Monitor },
+				{ id: 'servers', label: t('nav.servers'), icon: Server },
 				{ id: 'networks', label: t('nav.networks'), icon: Network },
 				{ id: 'scanner', label: t('nav.scanner'), icon: Radar },
 			],
@@ -2488,21 +2519,61 @@ export default function DesktopAppPage() {
 									const Icon = item.icon;
 									const active = activeTab === item.id;
 									return (
-										<button
-											key={item.id}
-											type="button"
-											title={item.label}
-											onClick={() => setActiveTab(item.id)}
-											className={`group relative flex w-full min-w-0 cursor-pointer items-center rounded-xl text-left text-[13.5px] transition-all duration-200 ${
-												active
-													? 'bg-(--active-accent)/50 font-semibold text-(--text) shadow-xs'
-													: 'font-medium text-(--text-muted) hover:bg-(--foreground)/35 hover:text-(--text)'
-											} ${sidebarCollapsed ? 'justify-center px-0 py-2.5' : 'justify-start gap-3 px-3.5 py-2.5'}`}
-										>
-											{active && !sidebarCollapsed && <div className="absolute left-0 h-5 w-1 rounded-r-full bg-(--accent-readable,var(--accent))" />}
-											<Icon className={`h-4 w-4 shrink-0 transition-transform group-hover:scale-110 ${active ? 'text-(--accent)' : ''}`} />
-											{!sidebarCollapsed && <span className="min-w-0 flex-1 truncate">{item.label}</span>}
-										</button>
+										<React.Fragment key={item.id}>
+											<button
+												type="button"
+												title={item.label}
+												onClick={() => {
+													if (item.id === 'servers' && activeTab === 'servers') {
+														setSelectedPanelServerId(null);
+														setSelectedPanelServerName('');
+														setPanelSubTab('overview');
+													}
+													setActiveTab(item.id);
+												}}
+												className={`group relative flex w-full min-w-0 cursor-pointer items-center rounded-xl text-left text-[13.5px] transition-all duration-200 ${
+													active
+														? 'bg-(--active-accent)/50 font-semibold text-(--text) shadow-xs'
+														: 'font-medium text-(--text-muted) hover:bg-(--foreground)/35 hover:text-(--text)'
+												} ${sidebarCollapsed ? 'justify-center px-0 py-2.5' : 'justify-start gap-3 px-3.5 py-2.5'}`}
+											>
+												{active && !sidebarCollapsed && <div className="absolute left-0 h-5 w-1 rounded-r-full bg-(--accent-readable,var(--accent))" />}
+												<Icon className={`h-4 w-4 shrink-0 transition-transform group-hover:scale-110 ${active ? 'text-(--accent)' : ''}`} />
+												{!sidebarCollapsed && <span className="min-w-0 flex-1 truncate">{item.label}</span>}
+											</button>
+
+											{item.id === 'servers' && active && selectedPanelServerId && !sidebarCollapsed && (
+												<div className="ml-4 mt-0.5 mb-1 flex flex-col gap-0.5 border-l border-(--border)/18 pl-2.5">
+													{selectedPanelServerName && (
+														<div className="px-2.5 py-1 text-[10.5px] font-bold tracking-wide uppercase text-(--accent) truncate">{selectedPanelServerName}</div>
+													)}
+													{PANEL_SIDEBAR_ITEMS.filter(
+														(sub) =>
+															!sub.requires ||
+															(sub.requires === 'users' && panelEmbedState.canManageUsers) ||
+															(sub.requires === 'settings' && panelEmbedState.canManageSettings)
+													).map((sub) => {
+														const SubIcon = sub.icon;
+														const subActive = panelSubTab === sub.id;
+														return (
+															<button
+																key={sub.id}
+																type="button"
+																onClick={() => setPanelSubTab(sub.id)}
+																className={`flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
+																	subActive
+																		? 'bg-(--accent)/18 font-semibold text-(--accent)'
+																		: 'font-medium text-(--text-muted) hover:bg-(--foreground)/35 hover:text-(--text)'
+																}`}
+															>
+																<SubIcon className="h-3.5 w-3.5 shrink-0" />
+																<span className="truncate">{sub.label}</span>
+															</button>
+														);
+													})}
+												</div>
+											)}
+										</React.Fragment>
 									);
 								})}
 							</React.Fragment>
@@ -2605,9 +2676,63 @@ export default function DesktopAppPage() {
 				</aside>
 
 				{/* Xernerx Suite Inset Rounded Body Viewport */}
-				<div id="main-scroll-container" className="relative h-full min-h-0 flex-1 overflow-y-auto overscroll-y-contain rounded-tl-2xl shadow-inner" style={suiteBodyStyle}>
-					<main className="relative z-10" style={{ padding: 'var(--ui-gap)' }}>
-						<div className="mx-auto w-full max-w-(--page-width)">
+				<div
+					id="main-scroll-container"
+					className={`relative h-full min-h-0 flex-1 rounded-tl-2xl shadow-inner ${
+						activeTab === 'servers' && selectedPanelServerId ? 'overflow-hidden' : 'overflow-y-auto overscroll-y-contain'
+					}`}
+					style={suiteBodyStyle}
+				>
+					<main
+						className={`relative z-10 ${activeTab === 'servers' && selectedPanelServerId ? 'h-full w-full' : ''}`}
+						style={activeTab === 'servers' && selectedPanelServerId ? undefined : { padding: 'var(--ui-gap)' }}
+					>
+						<div className={activeTab === 'servers' && selectedPanelServerId ? 'h-full w-full' : 'mx-auto w-full max-w-(--page-width)'}>
+							{/* TAB: SERVERS (XERNERX PANEL EMBEDDED WITHOUT SIDEBAR) */}
+							{activeTab === 'servers' && (
+								<ServersView
+									cloudServers={cloudServers}
+									serverDevices={devices}
+									pulseAuthToken={clientRef.current.getToken()}
+									loading={booting}
+									selectedServerId={selectedPanelServerId}
+									onSelectServer={(id, name) => {
+										setSelectedPanelServerId(id);
+										setSelectedPanelServerName(name || '');
+										setPanelSubTab('overview');
+									}}
+									activePanelTab={panelSubTab}
+									refreshSignal={panelRefreshSignal}
+									onPanelStateChange={(st) => {
+										setPanelEmbedState(st);
+										setPanelSubTab(st.tab);
+									}}
+									probePanelHost={window.pulseDesktop ? (ip, port) => window.pulseDesktop!.probePanelHost(ip, port) : undefined}
+									onSyncServerShares={
+										user
+											? async (payload) => {
+													const res = await clientRef.current.syncServerShares(payload).catch(() => null);
+													if (res?.server) {
+														setCloudServers((prev) => {
+															const exists = prev.some((s) => s.id === res.server.id);
+															return exists ? prev.map((s) => (s.id === res.server.id ? res.server : s)) : [res.server, ...prev];
+														});
+													}
+												}
+											: undefined
+									}
+									onDeleteCloudServer={
+										user
+											? async (srv) => {
+													await clientRef.current.deleteServer(srv.id).catch(() => {});
+													setCloudServers((prev) => prev.filter((s) => s.id !== srv.id));
+												}
+											: undefined
+									}
+									onOpenExternal={(url) => (window.pulseDesktop ? void window.pulseDesktop.openExternalUrl(url) : window.open(url, '_blank', 'noopener,noreferrer'))}
+								/>
+							)}
+
 							{/* TAB 1: DEVICES */}
 							{activeTab === 'devices' && (
 								<div className="space-y-5">

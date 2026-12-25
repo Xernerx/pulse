@@ -386,4 +386,117 @@ describe('Relay Core multi-site bridge dispatch & policy enforcement', () => {
 			await fastRelay.stop();
 		}
 	});
+
+	it('handles /ws/panel RPC dispatch and live stream multiplexing without colliding with devices', async () => {
+		const panelWs = new WebSocket(`${wsBaseUrl}/ws/panel`);
+		await new Promise<void>((resolve, reject) => {
+			panelWs.once('error', reject);
+			panelWs.once('open', () => {
+				panelWs.send(
+					JSON.stringify({
+						type: 'panel:hello',
+						userId: 'user-panel',
+						serverId: 'srv-linode-1',
+						name: 'Linode Docker Host',
+						hostIp: '172.239.6.77',
+						panelPort: 4060,
+						os: 'linux',
+						appVersion: 'panel-0.1.0',
+					})
+				);
+			});
+			panelWs.on('message', (data) => {
+				const msg = JSON.parse(data.toString('utf8')) as Record<string, unknown>;
+				if (msg.type === 'server:welcome') {
+					resolve();
+				} else if (msg.type === 'command:panel-rpc') {
+					panelWs.send(
+						JSON.stringify({
+							type: 'command:result',
+							requestId: msg.requestId,
+							ok: true,
+							statusCode: 200,
+							data: { containers: [{ id: 'c1', name: 'nginx' }], path: msg.path },
+						})
+					);
+				} else if (msg.type === 'panel:stream-open') {
+					panelWs.send(
+						JSON.stringify({
+							type: 'panel:stream-chunk',
+							streamId: msg.streamId,
+							payload: { stream: 'stdout', line: 'hello from linode container', timestamp: new Date().toISOString() },
+						})
+					);
+					panelWs.send(JSON.stringify({ type: 'panel:stream-end', streamId: msg.streamId }));
+				}
+			});
+		});
+
+		// 1. Internal RPC dispatch
+		const rpcRes = await fetch(`${baseUrl}/internal/dispatch`, {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				'x-relay-secret': INTERNAL_SECRET,
+			},
+			body: JSON.stringify({
+				command: 'panel-rpc',
+				userId: 'user-panel',
+				targetServerId: 'srv-linode-1',
+				method: 'GET',
+				path: '/api/v1/containers',
+			}),
+		});
+		expect(rpcRes.status).toBe(200);
+		const rpcJson = (await rpcRes.json()) as { ok: boolean; data: { containers: Array<{ name: string }> } };
+		expect(rpcJson.ok).toBe(true);
+		expect(rpcJson.data.containers[0]?.name).toBe('nginx');
+
+		// 2. Ownership enforcement (different user must get 404)
+		const deniedRes = await fetch(`${baseUrl}/internal/dispatch`, {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				'x-relay-secret': INTERNAL_SECRET,
+			},
+			body: JSON.stringify({
+				command: 'panel-rpc',
+				userId: 'other-user',
+				targetServerId: 'srv-linode-1',
+				method: 'GET',
+				path: '/api/v1/containers',
+			}),
+		});
+		expect(deniedRes.status).toBe(404);
+
+		// 3. Live log stream multiplexing over /ws/client
+		const token = await new SignJWT({ username: 'panel-owner' }).setProtectedHeader({ alg: 'HS256' }).setSubject('user-panel').setExpirationTime('1h').sign(new TextEncoder().encode(JWT_SECRET));
+
+		const clientWs = new WebSocket(`${wsBaseUrl}/ws/client?token=${encodeURIComponent(token)}`);
+		const receivedChunk = await new Promise<string>((resolve, reject) => {
+			const timeout = setTimeout(() => reject(new Error('Stream timeout')), 3000);
+			clientWs.on('open', () => {
+				clientWs.send(
+					JSON.stringify({
+						type: 'panel:stream-subscribe',
+						streamId: 'stream-test-1',
+						targetServerId: 'srv-linode-1',
+						channel: 'container-logs',
+						params: { containerId: 'c1' },
+					})
+				);
+			});
+			clientWs.on('message', (raw) => {
+				const msg = JSON.parse(raw.toString('utf8')) as { type?: string; streamId?: string; payload?: { line?: string } };
+				if (msg.type === 'panel:stream-chunk' && msg.streamId === 'stream-test-1' && msg.payload?.line) {
+					clearTimeout(timeout);
+					resolve(msg.payload.line);
+				}
+			});
+		});
+
+		expect(receivedChunk).toBe('hello from linode container');
+		clientWs.close();
+		panelWs.close();
+	});
 });

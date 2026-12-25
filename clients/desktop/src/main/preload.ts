@@ -29,6 +29,7 @@ const pulseDesktopApi = {
 	wakeConsole: (params: { ip: string; consolePlatform: string; psnCredential?: string }) => ipcRenderer.invoke('pulse:wakeConsole', params),
 	powerConsole: (params: { ip: string; consolePlatform: string; action: string }) => ipcRenderer.invoke('pulse:powerConsole', params),
 	openExternalUrl: (url: string) => ipcRenderer.invoke('pulse:openExternalUrl', url),
+	probePanelHost: (ip: string, port?: number) => ipcRenderer.invoke('pulse:probePanelHost', ip, port),
 	toggleLocalServer: (enabled: boolean, config?: Record<string, unknown>) => ipcRenderer.invoke('pulse:toggleLocalServer', enabled, config),
 	getLocalServerStatus: () => ipcRenderer.invoke('pulse:getLocalServerStatus'),
 	launchSsh: (target: { host: string; user?: string; port?: number }) => ipcRenderer.invoke('pulse:launchSsh', target),
