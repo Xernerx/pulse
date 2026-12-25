@@ -86,6 +86,7 @@ export async function POST(request: Request) {
 				wolConfigured: Boolean(data.capabilities?.wolConfigured),
 			},
 			powerPolicy: mergedPolicy,
+			notifyOnStatusChange: Boolean(data.notifyOnStatusChange),
 			wallpaperDataUrl: data.wallpaperDataUrl,
 		});
 

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, safeStorage, shell, Tray } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, protocol, safeStorage, shell, Tray } from 'electron';
 
 const execFileAsync = promisify(execFile);
 import {
@@ -511,8 +511,11 @@ function registerIpcHandlers() {
 	ipcMain.handle('pulse:loadState', () => loadState());
 
 	ipcMain.handle('pulse:saveState', (_event, partial: Partial<DesktopPersistedState>) => {
+		const prev = loadState();
 		const next = saveState(partial);
-		if (next.deviceId && next.siteId && next.userId) {
+		const agentKeys: Array<keyof DesktopPersistedState> = ['relayWsUrl', 'userId', 'deviceId', 'siteId', 'deviceName', 'deviceType', 'deviceToken', 'capabilities', 'powerPolicy', 'roaming'];
+		const agentChanged = agentKeys.some((k) => k in partial && JSON.stringify(prev[k]) !== JSON.stringify(next[k]));
+		if (next.deviceId && next.siteId && next.userId && (!activeAgent || agentChanged)) {
 			startAgentFromState(next);
 		}
 		return next;
@@ -575,6 +578,21 @@ function registerIpcHandlers() {
 
 	ipcMain.handle('pulse:getWallpaper', async () => {
 		return captureDesktopWallpaperDataUrl();
+	});
+
+	ipcMain.handle('pulse:showNotification', (_event, payload: { title: string; body?: string }) => {
+		if (!Notification.isSupported()) return { ok: false };
+		const iconPath = path.resolve(__dirname, '../public/brand/icon.png');
+		const n = new Notification({
+			title: payload.title,
+			body: payload.body || '',
+			icon: fs.existsSync(iconPath) ? iconPath : undefined,
+		});
+		n.on('click', () => {
+			showMainWindow();
+		});
+		n.show();
+		return { ok: true };
 	});
 
 	ipcMain.handle('pulse:getNetworkFingerprint', async (_event, forceRefresh?: boolean) => {

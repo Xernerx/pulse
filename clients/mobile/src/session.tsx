@@ -80,7 +80,9 @@ interface PulseSessionContextValue {
 	loading: boolean;
 	client: PulseClient;
 	addSite: (name: string) => Promise<NetworkSite>;
+	renameSite: (siteId: string, name: string) => Promise<NetworkSite>;
 	addDevice: (input: { siteId: string; name: string; macAddress: string; lanIp?: string; deviceType: DeviceType; os: DeviceOs; kind?: 'managed' | 'generic' }) => Promise<Device>;
+	toggleDeviceNotify: (deviceId: string, enabled: boolean) => Promise<void>;
 	deleteDevice: (deviceId: string) => Promise<void>;
 	login: (params: { apiBaseUrl?: string; relayWsUrl?: string; username: string; password: string; mode: 'login' | 'register' }) => Promise<void>;
 	logout: () => Promise<void>;
@@ -281,6 +283,29 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 		return localSite;
 	};
 
+	const renameSite: PulseSessionContextValue['renameSite'] = async (siteId, name) => {
+		const cleanName = name.trim();
+		if (!cleanName) throw new Error('Vul een naam in voor de site.');
+		if (user && !siteId.startsWith('local_')) {
+			const { site } = await clientRef.current.updateSite(siteId, { name: cleanName });
+			const next = sites.map((s) => (s.id === siteId ? site : s));
+			setSites(next);
+			await writeLocalStore({ sites: next, devices });
+			return site;
+		}
+		const now = new Date().toISOString();
+		let updated: NetworkSite | null = null;
+		const next = sites.map((s) => {
+			if (s.id !== siteId) return s;
+			updated = { ...s, name: cleanName, updatedAt: now };
+			return updated;
+		});
+		if (!updated) throw new Error('Netwerk niet gevonden.');
+		setSites(next);
+		await writeLocalStore({ sites: next, devices });
+		return updated;
+	};
+
 	const addDevice: PulseSessionContextValue['addDevice'] = async (input) => {
 		const mac = normalizeMacAddress(input.macAddress);
 		if (user) {
@@ -334,6 +359,22 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 		return localDev;
 	};
 
+	const toggleDeviceNotify = async (deviceId: string, enabled: boolean) => {
+		const next = devices.map((d) => (d.id === deviceId ? { ...d, notifyOnStatusChange: enabled } : d));
+		setDevices(next);
+		await writeLocalStore({ sites, devices: next });
+		if (user && !deviceId.startsWith('local_')) {
+			try {
+				await clientRef.current.updateDevice(deviceId, { notifyOnStatusChange: enabled });
+			} catch (err) {
+				const rollback = devices.map((d) => (d.id === deviceId ? { ...d, notifyOnStatusChange: !enabled } : d));
+				setDevices(rollback);
+				await writeLocalStore({ sites, devices: rollback });
+				throw err;
+			}
+		}
+	};
+
 	const deleteDevice = async (deviceId: string) => {
 		if (user && !deviceId.startsWith('local_')) {
 			await clientRef.current.deleteDevice(deviceId);
@@ -379,7 +420,9 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 				loading,
 				client: clientRef.current,
 				addSite,
+				renameSite,
 				addDevice,
+				toggleDeviceNotify,
 				deleteDevice,
 				login,
 				logout,

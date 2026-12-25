@@ -76,6 +76,7 @@ export interface PulseDesktopBridge {
 	clearAuth: () => Promise<DesktopPersistedState>;
 	getSystemInfo: (opts?: { includeWol?: boolean }) => Promise<SystemInfoSnapshot>;
 	getWallpaper: () => Promise<string | null>;
+	showNotification: (payload: { title: string; body?: string }) => Promise<{ ok: boolean }>;
 	getNetworkFingerprint: (forceRefresh?: boolean) => Promise<NetworkFingerprint>;
 	configureWindowsWol: () => Promise<{
 		ok: boolean;

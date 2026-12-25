@@ -140,6 +140,7 @@ export default function PulseCloudDashboard() {
 	const [toast, setToast] = useState<{ type: 'ok' | 'err' | 'pending'; text: string } | null>(null);
 	const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const [pendingActions, setPendingActions] = useState<Record<string, { action: 'wake' | PowerAction; name: string; phase: 'starting' | 'rebooting'; startedAt: number }>>({});
+	const prevOnlineRef = useRef<Map<string, boolean>>(new Map());
 
 	// Confirm dialog (replaces window.confirm)
 	const [confirmDialog, setConfirmDialog] = useState<{
@@ -239,6 +240,56 @@ export default function PulseCloudDashboard() {
 			setPendingActions(nextMap);
 		}
 	}, [devices, pendingActions, showToast, t]);
+
+	// Fire browser notification + toast when a watched device comes online or goes offline
+	useEffect(() => {
+		if (!user) return;
+		const prevMap = prevOnlineRef.current;
+		const siteLookup = new Map(sites.map((s) => [s.id, s.name]));
+
+		for (const d of devices) {
+			const prevOnline = prevMap.get(d.id);
+			prevMap.set(d.id, d.online);
+			if (prevOnline === undefined || prevOnline === d.online) continue;
+			if (!d.notifyOnStatusChange) continue;
+
+			const siteName = siteLookup.get(d.siteId) || t('common.cloud');
+			const title = d.online ? t('devices.notifyOnlineTitle', { name: d.name }) : t('devices.notifyOfflineTitle', { name: d.name });
+			const body = d.online ? t('devices.notifyOnlineBody', { name: d.name, site: siteName }) : t('devices.notifyOfflineBody', { name: d.name, site: siteName });
+
+			if (typeof window !== 'undefined' && 'Notification' in window && window.Notification.permission === 'granted') {
+				try {
+					new window.Notification(title, { body, icon: '/brand/icon.png' });
+				} catch {}
+			}
+
+			if (!pendingActions[d.id]) {
+				showToast(d.online ? 'ok' : 'err', title);
+			}
+		}
+	}, [user, devices, sites, pendingActions, showToast, t]);
+
+	const handleToggleDeviceNotify = useCallback(
+		async (device: Device) => {
+			const nextVal = !device.notifyOnStatusChange;
+			if (nextVal && typeof window !== 'undefined' && 'Notification' in window && window.Notification.permission === 'default') {
+				const perm = await window.Notification.requestPermission().catch(() => 'denied');
+				if (perm !== 'granted') {
+					showToast('err', t('devices.notifyPermissionDenied'));
+				}
+			}
+
+			setDevices((prev) => prev.map((d) => (d.id === device.id ? { ...d, notifyOnStatusChange: nextVal } : d)));
+			try {
+				await clientRef.current.updateDevice(device.id, { notifyOnStatusChange: nextVal });
+				showToast('ok', nextVal ? t('devices.notifyEnabledToast', { name: device.name }) : t('devices.notifyDisabledToast', { name: device.name }));
+			} catch (err) {
+				setDevices((prev) => prev.map((d) => (d.id === device.id ? { ...d, notifyOnStatusChange: !nextVal } : d)));
+				showToast('err', err instanceof Error ? err.message : 'Update failed');
+			}
+		},
+		[showToast, t]
+	);
 
 	useEffect(() => {
 		if (Object.keys(pendingActions).length === 0) return;
@@ -959,6 +1010,7 @@ export default function PulseCloudDashboard() {
 														showToast('ok', t('action.rdpOpening', { name: device.name, host }));
 														window.location.href = `rdp://${host}:${device.rdpPort}`;
 													}}
+													onToggleNotify={() => void handleToggleDeviceNotify(device)}
 													onDelete={() => requestDeleteDevice(device)}
 													t={t}
 												/>

@@ -100,6 +100,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 		if (data.roaming !== undefined) {
 			device.roaming = data.roaming;
 		}
+		if (data.notifyOnStatusChange !== undefined) {
+			device.notifyOnStatusChange = data.notifyOnStatusChange;
+		}
 
 		await device.save();
 		return NextResponse.json({ device: serializeDevice(device) });

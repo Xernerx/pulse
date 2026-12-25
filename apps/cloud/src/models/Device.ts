@@ -23,6 +23,7 @@ export interface IDevice extends Document {
 	deviceTokenHash?: string;
 	autoSiteSwitch?: boolean;
 	roaming?: boolean;
+	notifyOnStatusChange?: boolean;
 	wallpaperDataUrl?: string;
 	lastSeenAt?: Date | null;
 	createdAt: Date;
@@ -71,6 +72,7 @@ const DeviceSchema = new Schema<IDevice>(
 		deviceTokenHash: { type: String },
 		autoSiteSwitch: { type: Boolean, default: false },
 		roaming: { type: Boolean, default: false },
+		notifyOnStatusChange: { type: Boolean, default: false },
 		wallpaperDataUrl: { type: String },
 		lastSeenAt: { type: Date, default: null },
 	},

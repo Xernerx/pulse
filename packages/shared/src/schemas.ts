@@ -144,6 +144,7 @@ export const DeviceSchema = z.object({
 	online: z.boolean().default(false),
 	autoSiteSwitch: z.boolean().default(false).optional(),
 	roaming: z.boolean().default(false).optional(),
+	notifyOnStatusChange: z.boolean().default(false).optional(),
 	lastSeenAt: z.string().nullable().optional(),
 	telemetry: DeviceTelemetrySchema.nullable().optional(),
 	wallpaperDataUrl: z.string().max(160_000).optional(),
@@ -297,6 +298,7 @@ export const CreateDeviceInputSchema = z.object({
 	rdpPort: z.number().int().min(1).max(65535).default(3389),
 	capabilities: DeviceCapabilitiesSchema.partial().optional(),
 	powerPolicy: PowerPolicySchema.partial().optional(),
+	notifyOnStatusChange: z.boolean().optional(),
 	wallpaperDataUrl: z.string().max(160_000).optional(),
 });
 export type CreateDeviceInput = z.infer<typeof CreateDeviceInputSchema>;
@@ -319,6 +321,7 @@ export const UpdateDeviceInputSchema = z.object({
 	powerPolicy: PowerPolicySchema.partial().optional(),
 	autoSiteSwitch: z.boolean().optional(),
 	roaming: z.boolean().optional(),
+	notifyOnStatusChange: z.boolean().optional(),
 	wallpaperDataUrl: z.string().max(160_000).optional(),
 });
 export type UpdateDeviceInput = z.infer<typeof UpdateDeviceInputSchema>;
@@ -342,6 +345,7 @@ export const EnrollDeviceInputSchema = z.object({
 	powerPolicy: PowerPolicySchema.partial().optional(),
 	autoSiteSwitch: z.boolean().optional(),
 	roaming: z.boolean().optional(),
+	notifyOnStatusChange: z.boolean().optional(),
 	networkFingerprint: NetworkFingerprintSchema.optional(),
 	wallpaperDataUrl: z.string().max(160_000).optional(),
 });

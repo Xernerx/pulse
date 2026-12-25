@@ -3,7 +3,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Activity, Code2, Cpu, Globe, HardDrive, Info, Laptop, Loader2, Lock, Monitor, Moon, Power, RotateCw, Server, Shield, Terminal, Trash2, X, Zap } from 'lucide-react';
+import { Activity, Bell, BellRing, Code2, Cpu, Globe, HardDrive, Info, Laptop, Loader2, Lock, Monitor, Moon, Power, RotateCw, Server, Shield, Terminal, Trash2, X, Zap } from 'lucide-react';
 import type { Device, PowerAction, PulseTranslator } from '@xernerx/pulse-shared';
 
 export interface DeviceTileProps {
@@ -25,6 +25,7 @@ export interface DeviceTileProps {
 	onSsh?: (host: string) => void;
 	onVscode?: (host: string) => void;
 	onRdp?: (host: string) => void;
+	onToggleNotify?: () => void;
 	onDelete: () => void;
 	t: PulseTranslator;
 }
@@ -110,6 +111,7 @@ export function DeviceTile({
 	onSsh,
 	onVscode,
 	onRdp,
+	onToggleNotify,
 	onDelete,
 	t,
 }: DeviceTileProps) {
@@ -208,6 +210,23 @@ export function DeviceTile({
 					</div>
 
 					<div className="flex items-center gap-1.5">
+						{onToggleNotify && (
+							<button
+								type="button"
+								title={device.notifyOnStatusChange ? t('devices.notifyDisable') : t('devices.notifyEnable')}
+								aria-label={device.notifyOnStatusChange ? t('devices.notifyDisable') : t('devices.notifyEnable')}
+								aria-pressed={Boolean(device.notifyOnStatusChange)}
+								onClick={onToggleNotify}
+								className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border backdrop-blur-md transition ${
+									device.notifyOnStatusChange
+										? 'border-(--accent) bg-(--accent) text-(--accent-contrast)'
+										: 'border-white/15 bg-black/55 text-white/80 hover:border-(--accent)/60 hover:bg-(--accent)/30 hover:text-white'
+								}`}
+							>
+								{device.notifyOnStatusChange ? <BellRing className="h-3.5 w-3.5" /> : <Bell className="h-3.5 w-3.5" />}
+							</button>
+						)}
+
 						<button
 							type="button"
 							title={t('devices.infoToggle')}

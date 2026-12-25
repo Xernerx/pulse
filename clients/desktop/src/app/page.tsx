@@ -239,6 +239,7 @@ export default function DesktopAppPage() {
 		connected: false,
 		relayWsUrl: DEFAULT_CLOUD_RELAY,
 	});
+	const [realtimeConnected, setRealtimeConnected] = useState(false);
 	const [localServer, setLocalServer] = useState<{ running: boolean; port: number; connectedDevices: number }>({
 		running: false,
 		port: 5000,
@@ -306,6 +307,7 @@ export default function DesktopAppPage() {
 	const autoLearnedFpRef = useRef<string | null>(null);
 	const devicesRef = useRef<Device[]>([]);
 	const systemInfoRef = useRef<SystemInfoSnapshot | null>(null);
+	const prevOnlineRef = useRef<Map<string, boolean>>(new Map());
 
 	const clientRef = useRef(
 		createWolClient({
@@ -388,6 +390,69 @@ export default function DesktopAppPage() {
 			setPendingActions(nextMap);
 		}
 	}, [devices, pendingActions, showToast, t]);
+
+	// Fire native OS / toast notification when a watched device comes online or goes offline
+	useEffect(() => {
+		if (booting) return;
+		const prevMap = prevOnlineRef.current;
+		const siteLookup = new Map(sites.map((s) => [s.id, s.name]));
+
+		for (const d of devices) {
+			const prevOnline = prevMap.get(d.id);
+			prevMap.set(d.id, d.online);
+			if (prevOnline === undefined || prevOnline === d.online) continue;
+			if (!d.notifyOnStatusChange) continue;
+
+			const siteName = siteLookup.get(d.siteId) || t('common.local');
+			const title = d.online ? t('devices.notifyOnlineTitle', { name: d.name }) : t('devices.notifyOfflineTitle', { name: d.name });
+			const body = d.online ? t('devices.notifyOnlineBody', { name: d.name, site: siteName }) : t('devices.notifyOfflineBody', { name: d.name, site: siteName });
+
+			if (window.pulseDesktop?.showNotification) {
+				void window.pulseDesktop.showNotification({ title, body }).catch(() => {});
+			} else if (typeof window !== 'undefined' && 'Notification' in window && window.Notification.permission === 'granted') {
+				try {
+					new window.Notification(title, { body });
+				} catch {}
+			}
+
+			if (!pendingActions[d.id]) {
+				showToast(d.online ? 'ok' : 'err', title);
+			}
+		}
+	}, [booting, devices, sites, pendingActions, showToast, t]);
+
+	const handleToggleDeviceNotify = useCallback(
+		async (device: Device) => {
+			const nextVal = !device.notifyOnStatusChange;
+			if (nextVal && !window.pulseDesktop && typeof window !== 'undefined' && 'Notification' in window && window.Notification.permission === 'default') {
+				const perm = await window.Notification.requestPermission().catch(() => 'denied');
+				if (perm !== 'granted') {
+					showToast('err', t('devices.notifyPermissionDenied'));
+				}
+			}
+
+			setDevices((prev) => {
+				const next = prev.map((d) => (d.id === device.id ? { ...d, notifyOnStatusChange: nextVal } : d));
+				persistLocalDevices(next);
+				return next;
+			});
+
+			try {
+				if (user && !device.id.startsWith('local_')) {
+					await clientRef.current.updateDevice(device.id, { notifyOnStatusChange: nextVal });
+				}
+				showToast('ok', nextVal ? t('devices.notifyEnabledToast', { name: device.name }) : t('devices.notifyDisabledToast', { name: device.name }));
+			} catch (err) {
+				setDevices((prev) => {
+					const rollback = prev.map((d) => (d.id === device.id ? { ...d, notifyOnStatusChange: !nextVal } : d));
+					persistLocalDevices(rollback);
+					return rollback;
+				});
+				showToast('err', err instanceof Error ? err.message : 'Update failed');
+			}
+		},
+		[user, showToast, t]
+	);
 
 	// Safety cleanup after 90s if a device never transitions
 	useEffect(() => {
@@ -892,7 +957,7 @@ export default function DesktopAppPage() {
 					);
 				}
 			},
-			undefined,
+			(connected) => setRealtimeConnected(connected),
 			state.relayWsUrl
 		);
 	}, [user, state.relayWsUrl]);
@@ -1865,13 +1930,13 @@ export default function DesktopAppPage() {
 										<Cloud className="h-4 w-4" />
 										<span
 											className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-(--background) ${
-												agentStatus.connected ? 'bg-[var(--accent-green)]' : 'bg-(--accent)'
+												realtimeConnected || agentStatus.connected ? 'bg-[var(--accent-green)]' : 'bg-(--accent)'
 											}`}
 										/>
 									</div>
 									<div className="min-w-0">
 										<div className="truncate text-xs font-bold text-(--text)">{user.displayName || user.username}</div>
-										<div className="truncate text-[10px] text-(--text-muted)">{agentStatus.connected ? t('nav.cloudBridgeLive') : `@${user.username}`}</div>
+										<div className="truncate text-[10px] text-(--text-muted)">{realtimeConnected || agentStatus.connected ? t('nav.cloudBridgeLive') : `@${user.username}`}</div>
 									</div>
 								</div>
 								<button
@@ -1978,6 +2043,7 @@ export default function DesktopAppPage() {
 																port: device.rdpPort,
 															});
 														}}
+														onToggleNotify={() => void handleToggleDeviceNotify(device)}
 														onDelete={() => requestDeleteDevice(device)}
 														t={t}
 													/>
@@ -2078,7 +2144,7 @@ export default function DesktopAppPage() {
 														sites={sites}
 														devices={devices}
 														isCloudConnected={Boolean(user)}
-														relayLive={agentStatus.connected}
+														relayLive={realtimeConnected || agentStatus.connected}
 														cloudUsername={user?.displayName || user?.username}
 														viewerMode={state.roaming ? 'roaming' : 'local-site'}
 														viewerSiteName={(matchSiteByFingerprint(sites, currentNetworkFp) || sites.find((s) => s.id === state.siteId))?.name}
@@ -2122,7 +2188,8 @@ export default function DesktopAppPage() {
 																return d.online || (isThisPc && Boolean(state.capabilities?.wolBridge));
 															}).length;
 
-															const remoteReady = onlineCount > 0 && Boolean(user ? agentStatus.connected || siteBridges.some((b) => b.online) : false);
+															const remoteReady =
+																onlineCount > 0 && Boolean(user ? realtimeConnected || agentStatus.connected || siteBridges.some((b) => b.online) : false);
 															const localBridgeReady = onlineCount > 0;
 
 															return (

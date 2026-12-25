@@ -61,6 +61,7 @@ export function serializeDevice(device: IDevice, presence?: RelayDevicePresence)
 		online: Boolean(presence?.online),
 		autoSiteSwitch: Boolean(device.autoSiteSwitch),
 		roaming: Boolean(presence?.roaming ?? presence?.telemetry?.roaming ?? device.roaming),
+		notifyOnStatusChange: Boolean(device.notifyOnStatusChange),
 		lastSeenAt: presence?.lastSeenAt ?? device.lastSeenAt?.toISOString() ?? null,
 		telemetry: presence?.telemetry ?? null,
 		wallpaperDataUrl: device.wallpaperDataUrl,

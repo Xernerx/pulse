@@ -1,6 +1,6 @@
 /** @format */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
@@ -62,13 +62,14 @@ export default function MobileDashboardScreen() {
 	const router = useRouter();
 	const { palette } = useXernerxTheme();
 	const { t } = usePulseI18n();
-	const { ready, user, sites, devices, loading, client, deleteDevice, refresh } = usePulseSession();
+	const { ready, user, sites, devices, loading, client, toggleDeviceNotify, deleteDevice, refresh } = usePulseSession();
 	const { selectedSiteId, setSelectedSiteId, openAddDevice, showToast } = usePulseSidebar();
 
 	const [openInfoIds, setOpenInfoIds] = useState<Record<string, boolean>>({});
 	const [pingMsMap, setPingMsMap] = useState<Record<string, number | undefined>>({});
 	const [pingingMap, setPingingMap] = useState<Record<string, boolean>>({});
 	const [pendingActions, setPendingActions] = useState<Record<string, { action: 'wake' | PowerAction; name: string; phase: 'starting' | 'rebooting'; startedAt: number }>>({});
+	const prevOnlineRef = useRef<Map<string, boolean>>(new Map());
 
 	const [confirmModal, setConfirmModal] = useState<{
 		title: string;
@@ -147,6 +148,35 @@ export default function MobileDashboardScreen() {
 			setPendingActions(nextMap);
 		}
 	}, [devices, pendingActions, showToast, t]);
+
+	// Trigger haptic + alert toast when a watched device flips online/offline
+	useEffect(() => {
+		if (!ready) return;
+		const prevMap = prevOnlineRef.current;
+		for (const d of devices) {
+			const prevOnline = prevMap.get(d.id);
+			prevMap.set(d.id, d.online);
+			if (prevOnline === undefined || prevOnline === d.online) continue;
+			if (!d.notifyOnStatusChange) continue;
+
+			const title = d.online ? t('devices.notifyOnlineTitle', { name: d.name }) : t('devices.notifyOfflineTitle', { name: d.name });
+			void Haptics.notificationAsync(d.online ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Warning).catch(() => {});
+			if (!pendingActions[d.id]) {
+				showToast(d.online ? 'ok' : 'err', title);
+			}
+		}
+	}, [ready, devices, pendingActions, showToast, t]);
+
+	const handleToggleNotify = async (device: Device) => {
+		void Haptics.selectionAsync().catch(() => {});
+		const nextVal = !device.notifyOnStatusChange;
+		try {
+			await toggleDeviceNotify(device.id, nextVal);
+			showToast('ok', nextVal ? t('devices.notifyEnabledToast', { name: device.name }) : t('devices.notifyDisabledToast', { name: device.name }));
+		} catch (err) {
+			showToast('err', err instanceof Error ? err.message : 'Update failed');
+		}
+	};
 
 	useEffect(() => {
 		if (Object.keys(pendingActions).length === 0) return;
@@ -371,6 +401,16 @@ export default function MobileDashboardScreen() {
 									</View>
 
 									<View style={styles.heroRightBtns}>
+										<Pressable
+											onPress={() => void handleToggleNotify(device)}
+											hitSlop={8}
+											style={[styles.heroIconBtn, device.notifyOnStatusChange && { backgroundColor: palette.accent, borderColor: palette.accent }]}
+										>
+											<Text style={[styles.heroIconText, { fontSize: 11 }, device.notifyOnStatusChange && { color: palette.accentContrast }]}>
+												{device.notifyOnStatusChange ? '🔔' : '🔕'}
+											</Text>
+										</Pressable>
+
 										<Pressable
 											onPress={() => toggleInfo(device.id)}
 											hitSlop={8}
