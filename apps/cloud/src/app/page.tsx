@@ -409,6 +409,18 @@ export default function PulseCloudDashboard() {
 		}
 	};
 
+	const handleRenameSite = async (siteId: string, newName: string) => {
+		const trimmed = newName.trim();
+		if (!trimmed) return;
+		try {
+			const { site } = await clientRef.current.updateSite(siteId, { name: trimmed });
+			setSites((prev) => prev.map((s) => (s.id === siteId ? site : s)));
+			showToast('ok', t('toast.settingSaved'));
+		} catch (err) {
+			showToast('err', err instanceof Error ? err.message : 'Failed to rename site');
+		}
+	};
+
 	const handleCreateDevice = async (e: React.FormEvent) => {
 		e.preventDefault();
 		const targetSite = newDevSiteId || sites[0]?.id;
@@ -996,6 +1008,17 @@ export default function PulseCloudDashboard() {
 														relayLive={relayConnected}
 														cloudUsername={user.displayName || user.username}
 														onWakeDevice={(d) => void handleWake(d)}
+														onPowerDevice={(d, action) => requestPower(d, action)}
+														onSshDevice={(d, host) => {
+															window.location.href = `ssh://${d.sshUser ? `${d.sshUser}@` : ''}${host}:${d.sshPort}`;
+														}}
+														onVscodeDevice={(d, host) => {
+															window.location.href = `vscode://vscode-remote/ssh-remote+${d.sshUser ? `${d.sshUser}@` : ''}${host}/`;
+														}}
+														onRdpDevice={(d, host) => {
+															window.location.href = `rdp://${host}:${d.rdpPort}`;
+														}}
+														onRenameSite={handleRenameSite}
 														onScanSite={(siteId) => {
 															setScanSiteId(siteId);
 															setActiveTab('scanner');

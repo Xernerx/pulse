@@ -275,7 +275,7 @@ export function DeviceTile({
 
 						<div className="space-y-1.5">
 							{device.telemetry ? (
-								<div className="grid grid-cols-2 gap-2.5">
+								<div className={`grid gap-2 ${typeof device.telemetry.storagePercent === 'number' ? 'grid-cols-3' : 'grid-cols-2'}`}>
 									<div>
 										<div className="mb-1 flex items-center justify-between text-[10px]">
 											<span className="font-bold tracking-wider uppercase text-white/55">{t('devices.infoCpu')}</span>
@@ -291,7 +291,7 @@ export function DeviceTile({
 											<span className="font-bold tracking-wider uppercase text-white/55">{t('devices.infoRam')}</span>
 											<span className="font-mono font-semibold text-white">
 												{device.telemetry.ramPercent}%
-												{ramUsedGb && ramTotalGb ? (
+												{typeof device.telemetry.storagePercent !== 'number' && ramUsedGb && ramTotalGb ? (
 													<span className="text-white/55">
 														{' '}
 														({ramUsedGb}/{ramTotalGb}G)
@@ -303,6 +303,24 @@ export function DeviceTile({
 											<div className="h-full rounded-full bg-emerald-400 transition-all" style={{ width: `${Math.min(100, Math.max(2, device.telemetry.ramPercent))}%` }} />
 										</div>
 									</div>
+
+									{typeof device.telemetry.storagePercent === 'number' && (
+										<div
+											title={
+												device.telemetry.storageUsedGb !== undefined && device.telemetry.storageTotalGb !== undefined
+													? `${device.telemetry.storageUsedGb} / ${device.telemetry.storageTotalGb} GB`
+													: undefined
+											}
+										>
+											<div className="mb-1 flex items-center justify-between text-[10px]">
+												<span className="font-bold tracking-wider uppercase text-white/55">Disk</span>
+												<span className="font-mono font-semibold text-white">{Math.round(device.telemetry.storagePercent)}%</span>
+											</div>
+											<div className="h-1.5 w-full overflow-hidden rounded-full bg-white/12">
+												<div className="h-full rounded-full bg-sky-400 transition-all" style={{ width: `${Math.min(100, Math.max(2, device.telemetry.storagePercent))}%` }} />
+											</div>
+										</div>
+									)}
 								</div>
 							) : (
 								<div className="text-[10px] text-white/55">{t('devices.infoNoTelemetry')}</div>

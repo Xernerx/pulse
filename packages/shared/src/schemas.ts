@@ -61,6 +61,9 @@ export const DeviceTelemetrySchema = z.object({
 	ramPercent: z.number().min(0).max(100),
 	ramUsedMb: z.number().nonnegative(),
 	ramTotalMb: z.number().nonnegative(),
+	storagePercent: z.number().min(0).max(100).optional(),
+	storageUsedGb: z.number().nonnegative().optional(),
+	storageTotalGb: z.number().nonnegative().optional(),
 	uptimeSeconds: z.number().nonnegative(),
 	lanIp: z.string().optional(),
 	macAddress: z.string().optional(),
@@ -187,6 +190,14 @@ export const CreateSiteInputSchema = z.object({
 	description: z.string().trim().max(255).optional(),
 });
 export type CreateSiteInput = z.infer<typeof CreateSiteInputSchema>;
+
+export const UpdateSiteInputSchema = z.object({
+	name: z.string().trim().min(1).max(100).optional(),
+	subnetCidr: z.string().trim().max(64).optional(),
+	broadcastIp: z.string().trim().max(64).optional(),
+	description: z.string().trim().max(255).optional(),
+});
+export type UpdateSiteInput = z.infer<typeof UpdateSiteInputSchema>;
 
 export const CreateDeviceInputSchema = z.object({
 	siteId: z.string().min(1),

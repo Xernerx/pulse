@@ -3,9 +3,33 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { Cloud, CloudOff, Monitor, Network, Radar, Server, Shield, Wifi, Zap } from 'lucide-react';
-import type { Device, NetworkSite, PulseTranslator } from '@xernerx/pulse-shared';
-import { Badge, Button } from './primitives';
+import {
+	Check,
+	Clock,
+	Cloud,
+	CloudOff,
+	Code2,
+	Cpu,
+	HardDrive,
+	Laptop,
+	Link2,
+	Lock,
+	Monitor,
+	Moon,
+	Network,
+	Pencil,
+	Power,
+	Radar,
+	RotateCw,
+	Server,
+	Shield,
+	Terminal,
+	Wifi,
+	X,
+	Zap,
+} from 'lucide-react';
+import type { Device, NetworkSite, PowerAction, PulseTranslator } from '@xernerx/pulse-shared';
+import { Badge, Button, Input } from './primitives';
 
 interface MeshPoint {
 	x: number;
@@ -41,12 +65,43 @@ export interface NetworkMeshProps {
 	thisDeviceId?: string;
 	thisPcWolBridge?: boolean;
 	onWakeDevice: (device: Device) => void;
+	onPowerDevice?: (device: Device, action: PowerAction) => void;
+	onSshDevice?: (device: Device, host: string) => void;
+	onVscodeDevice?: (device: Device, host: string) => void;
+	onRdpDevice?: (device: Device, host: string) => void;
+	onRenameSite?: (siteId: string, newName: string) => Promise<void>;
 	onScanSite: (siteId: string) => void;
 	onViewSiteDevices: (siteId: string) => void;
 	onSetupBridge?: (siteId: string) => void;
 	onAddSite: () => void;
 	onOpenCloudSync?: () => void;
 	t: PulseTranslator;
+}
+
+function formatUptime(seconds?: number): string {
+	if (!seconds || seconds <= 0) return '-';
+	const days = Math.floor(seconds / 86400);
+	const hours = Math.floor((seconds % 86400) / 3600);
+	const mins = Math.floor((seconds % 3600) / 60);
+	if (days > 0) return `${days}d ${hours}h`;
+	if (hours > 0) return `${hours}h ${mins}m`;
+	return `${mins}m`;
+}
+
+function formatLastSeen(iso?: string | null): string {
+	if (!iso) return '-';
+	const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+	if (diffSec < 60) return 'just now';
+	if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+	if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+	return new Date(iso).toLocaleDateString();
+}
+
+function DeviceKindIcon({ type, className = 'h-5 w-5' }: { type: Device['deviceType']; className?: string }) {
+	if (type === 'server') return <Server className={className} />;
+	if (type === 'laptop') return <Laptop className={className} />;
+	if (type === 'nas') return <HardDrive className={className} />;
+	return <Monitor className={className} />;
 }
 
 export function NetworkMesh({
@@ -59,6 +114,11 @@ export function NetworkMesh({
 	thisDeviceId,
 	thisPcWolBridge,
 	onWakeDevice,
+	onPowerDevice,
+	onSshDevice,
+	onVscodeDevice,
+	onRdpDevice,
+	onRenameSite,
 	onScanSite,
 	onViewSiteDevices,
 	onSetupBridge,
@@ -70,10 +130,14 @@ export function NetworkMesh({
 	const [hoveredId, setHoveredId] = useState<string | null>(null);
 	const [wakingDeviceId, setWakingDeviceId] = useState<string | null>(null);
 
+	const [renamingSiteId, setRenamingSiteId] = useState<string | null>(null);
+	const [renameInput, setRenameInput] = useState('');
+	const [renamingBusy, setRenamingBusy] = useState(false);
+
 	const { hub, siteNodes, allDeviceNodes } = useMemo(() => {
 		const normalizedLocalMac = localMac?.toUpperCase();
 		const singleSite = sites.length === 1;
-		const hubPos: MeshPoint = singleSite ? { x: 230, y: 270 } : { x: 500, y: 270 };
+		const hubPos: MeshPoint = singleSite ? { x: 220, y: 270 } : { x: 500, y: 270 };
 
 		const computedSites: MeshSiteNode[] = sites.map((site, idx) => {
 			let sx = 635;
@@ -90,8 +154,13 @@ export function NetworkMesh({
 			}
 
 			const siteDevicesRaw = devices.filter((d) => d.siteId === site.id);
-			const bridgesRaw = siteDevicesRaw.filter((d) => d.capabilities.wolBridge || d.kind === 'managed');
-			const targetsRaw = siteDevicesRaw.filter((d) => !(d.capabilities.wolBridge || d.kind === 'managed'));
+			const isDeviceBridge = (d: Device) => {
+				const isThisPc = Boolean(normalizedLocalMac && d.macAddress.toUpperCase() === normalizedLocalMac) || Boolean(thisDeviceId && d.id === thisDeviceId);
+				return Boolean(d.capabilities.wolBridge || (isThisPc && thisPcWolBridge));
+			};
+
+			const bridgesRaw = siteDevicesRaw.filter(isDeviceBridge);
+			const targetsRaw = siteDevicesRaw.filter((d) => !isDeviceBridge(d));
 
 			const makeNode = (d: Device, x: number, y: number, isBridge: boolean): MeshDeviceNode => {
 				const isThisPc = Boolean(normalizedLocalMac && d.macAddress.toUpperCase() === normalizedLocalMac) || Boolean(thisDeviceId && d.id === thisDeviceId);
@@ -99,23 +168,23 @@ export function NetworkMesh({
 				return { device: d, x, y, isBridge, isOnline, isThisPc, siteId: site.id };
 			};
 
-			// Position bridges slightly toward the hub so they visually act as the site's gateway
+			// Position bridges in a gateway arc facing the hub
 			const dirToHub = Math.atan2(hubPos.y - sy, hubPos.x - sx);
 			const bridgeNodes: MeshDeviceNode[] = bridgesRaw.map((d, bIdx) => {
-				const spread = bridgesRaw.length === 1 ? 0 : (bIdx - (bridgesRaw.length - 1) / 2) * 0.55;
-				const r = singleSite ? 115 : 78;
+				const spread = bridgesRaw.length === 1 ? 0 : (bIdx - (bridgesRaw.length - 1) / 2) * (singleSite ? 0.8 : 0.6);
+				const r = singleSite ? 135 : 85;
 				const a = dirToHub + spread;
 				return makeNode(d, sx + Math.cos(a) * r, sy + Math.sin(a) * r, true);
 			});
 
-			// Position regular devices fanning outward away from the hub
+			// Position non-bridge devices fanning outward away from the hub
 			const outwardAngle = singleSite ? 0 : baseAngle;
-			const maxShown = Math.min(targetsRaw.length, 10);
+			const maxShown = Math.min(targetsRaw.length, 12);
 			const targetNodes: MeshDeviceNode[] = targetsRaw.slice(0, maxShown).map((d, tIdx) => {
 				const span = singleSite ? Math.PI * 1.15 : Math.PI * 0.85;
 				const step = maxShown === 1 ? 0 : (tIdx / (maxShown - 1) - 0.5) * span;
 				const a = outwardAngle + step;
-				const r = singleSite ? 155 + (tIdx % 2) * 34 : 96 + (tIdx % 2) * 24;
+				const r = singleSite ? 165 + (tIdx % 2) * 34 : 102 + (tIdx % 2) * 24;
 				const nx = Math.max(55, Math.min(945, sx + Math.cos(a) * r));
 				const ny = Math.max(55, Math.min(485, sy + Math.sin(a) * r));
 				return makeNode(d, nx, ny, false);
@@ -153,13 +222,32 @@ export function NetworkMesh({
 		}, 1800);
 	};
 
+	const startRename = (site: NetworkSite) => {
+		setRenamingSiteId(site.id);
+		setRenameInput(site.name);
+	};
+
+	const submitRename = async (siteId: string) => {
+		const trimmed = renameInput.trim();
+		if (!trimmed || !onRenameSite) {
+			setRenamingSiteId(null);
+			return;
+		}
+		setRenamingBusy(true);
+		try {
+			await onRenameSite(siteId, trimmed);
+			setRenamingSiteId(null);
+		} finally {
+			setRenamingBusy(false);
+		}
+	};
+
 	const totalOnlineBridges = siteNodes.reduce((acc, s) => acc + s.onlineBridges.length, 0);
 
 	return (
 		<div className="space-y-4">
 			{/* Mesh Canvas */}
 			<div className="relative overflow-hidden rounded-3xl border border-(--border)/10 bg-(--background)/45 backdrop-blur-md">
-				{/* Subtle top-left legend & top-right add button */}
 				<div className="pointer-events-none absolute left-4 top-4 z-10 flex flex-wrap items-center gap-2">
 					<Badge variant={totalOnlineBridges > 0 ? 'green' : 'muted'}>
 						<span className={`h-1.5 w-1.5 rounded-full ${totalOnlineBridges > 0 ? 'bg-[var(--accent-green)]' : 'bg-(--text-muted)'}`} />
@@ -205,7 +293,7 @@ export function NetworkMesh({
 					{/* LAYER 1: Site Cluster Halos */}
 					{siteNodes.map((sn) => {
 						const isActiveSite = hoveredId === sn.site.id || activeSelectedSite?.site.id === sn.site.id;
-						const haloR = sites.length === 1 ? 195 : 122;
+						const haloR = sites.length === 1 ? 205 : 126;
 						return (
 							<circle
 								key={`halo-${sn.site.id}`}
@@ -268,63 +356,96 @@ export function NetworkMesh({
 						});
 					})}
 
-					{/* LAYER 3: Peer-to-peer Bridge Mesh Links inside same site */}
+					{/* LAYER 3: Full Bridge Mesh Web — Every Bridge connects to EVERY other device in the same Site */}
 					{siteNodes.map((sn) => {
 						const links: React.ReactNode[] = [];
-						for (let i = 0; i < sn.bridges.length; i++) {
-							for (let j = i + 1; j < sn.bridges.length; j++) {
-								const a = sn.bridges[i]!;
-								const b = sn.bridges[j]!;
+						const seenPairs = new Set<string>();
+
+						for (const bridge of sn.bridges) {
+							for (const other of sn.devices) {
+								if (other.device.id === bridge.device.id) continue;
+								const pairKey = [bridge.device.id, other.device.id].sort().join('::');
+								if (seenPairs.has(pairKey)) continue;
+								seenPairs.add(pairKey);
+
+								const isPairSelected =
+									activeSelectedDevice?.device.id === bridge.device.id ||
+									activeSelectedDevice?.device.id === other.device.id ||
+									hoveredId === bridge.device.id ||
+									hoveredId === other.device.id;
+								const isWakeActive = wakingDeviceId === other.device.id || wakingDeviceId === bridge.device.id;
+								const bothBridges = bridge.isBridge && other.isBridge;
+								const activeLink = bridge.isOnline || (other.isBridge && other.isOnline) || isWakeActive;
+
+								// Slight quadratic arc so dense webs remain crisp and readable
+								const mx = (bridge.x + other.x) / 2;
+								const my = (bridge.y + other.y) / 2 + (bothBridges ? -16 : 12);
+								const dStr = `M ${bridge.x} ${bridge.y} Q ${mx} ${my} ${other.x} ${other.y}`;
+								const strokeColor = isWakeActive
+									? 'var(--accent)'
+									: activeLink
+										? bothBridges
+											? 'var(--accent-green)'
+											: 'var(--accent)'
+										: 'color-mix(in srgb, var(--border) 24%, transparent)';
+
 								links.push(
-									<line
-										key={`peer-${a.device.id}-${b.device.id}`}
-										x1={a.x}
-										y1={a.y}
-										x2={b.x}
-										y2={b.y}
-										stroke="var(--accent)"
-										strokeOpacity={a.isOnline && b.isOnline ? 0.5 : 0.2}
-										strokeWidth="1.4"
-										strokeDasharray="3 4"
-									/>
-								);
-							}
-						}
-						return links;
-					})}
-
-					{/* LAYER 4: Bridges / Site Hub <-> LAN Target Devices */}
-					{siteNodes.map((sn) => {
-						const targets = sn.devices.filter((d) => !d.isBridge);
-						const anchors = sn.bridges.length > 0 ? sn.bridges : [{ x: sn.x, y: sn.y, isOnline: false, device: { id: sn.site.id } }];
-
-						return targets.map((t) =>
-							anchors.map((anchor) => {
-								const isWakeActive = wakingDeviceId === t.device.id;
-								const isHover = hoveredId === t.device.id || activeSelectedDevice?.device.id === t.device.id;
-								const activeLink = anchor.isOnline || isWakeActive;
-								const dStr = `M ${anchor.x} ${anchor.y} L ${t.x} ${t.y}`;
-
-								return (
-									<g key={`link-${anchor.device.id}-${t.device.id}`}>
+									<g key={`mesh-${pairKey}`}>
 										<path
 											d={dStr}
 											fill="none"
-											stroke={isWakeActive ? 'var(--accent)' : activeLink ? 'var(--accent)' : 'color-mix(in srgb, var(--border) 24%, transparent)'}
-											strokeOpacity={isWakeActive ? 1 : isHover ? 0.85 : activeLink ? 0.42 : 0.35}
-											strokeWidth={isWakeActive ? 3 : isHover ? 2 : 1.3}
-											strokeDasharray={activeLink ? undefined : '4 4'}
+											stroke={strokeColor}
+											strokeOpacity={isWakeActive ? 1 : isPairSelected ? 0.92 : activeLink ? (bothBridges ? 0.55 : 0.45) : 0.28}
+											strokeWidth={isWakeActive ? 3 : isPairSelected ? 2.2 : bothBridges ? 1.6 : 1.35}
+											strokeDasharray={activeLink ? (bothBridges && !isPairSelected ? '4 4' : undefined) : '4 4'}
 										/>
-										{isWakeActive && (
-											<circle r="4.5" fill="var(--accent)" filter="url(#meshGlow)">
-												<animateMotion dur="0.7s" repeatCount="indefinite" path={dStr} />
+										{(isWakeActive || (activeLink && isPairSelected)) && (
+											<circle r={isWakeActive ? 4.2 : 3} fill={strokeColor} filter="url(#meshGlow)">
+												<animateMotion dur={isWakeActive ? '0.7s' : '2.1s'} repeatCount="indefinite" path={dStr} />
 											</circle>
 										)}
 									</g>
 								);
-							})
-						);
+							}
+						}
+
+						// If a site has NO bridges yet, connect its devices to the site anchor so they stay grouped
+						if (sn.bridges.length === 0) {
+							for (const dev of sn.devices) {
+								const isHover = hoveredId === dev.device.id || activeSelectedDevice?.device.id === dev.device.id;
+								links.push(
+									<line
+										key={`site-dev-${sn.site.id}-${dev.device.id}`}
+										x1={sn.x}
+										y1={sn.y}
+										x2={dev.x}
+										y2={dev.y}
+										stroke={isHover ? 'var(--accent)' : 'color-mix(in srgb, var(--border) 24%, transparent)'}
+										strokeWidth={isHover ? 1.8 : 1.2}
+										strokeDasharray="4 4"
+									/>
+								);
+							}
+						}
+
+						return links;
 					})}
+
+					{/* LAYER 4: Subtle Site-center anchor spokes to bridges */}
+					{siteNodes.map((sn) =>
+						sn.bridges.map((b) => (
+							<line
+								key={`anchor-${sn.site.id}-${b.device.id}`}
+								x1={sn.x}
+								y1={sn.y}
+								x2={b.x}
+								y2={b.y}
+								stroke="color-mix(in srgb, var(--border) 22%, transparent)"
+								strokeWidth="1"
+								strokeDasharray="2 4"
+							/>
+						))
+					)}
 
 					{/* LAYER 5: Site Center Anchor Nodes */}
 					{siteNodes.map((sn) => {
@@ -334,7 +455,10 @@ export function NetworkMesh({
 							<g
 								key={`site-node-${sn.site.id}`}
 								transform={`translate(${sn.x}, ${sn.y})`}
-								onClick={() => setSelected({ kind: 'site', id: sn.site.id })}
+								onClick={() => {
+									setSelected({ kind: 'site', id: sn.site.id });
+									setRenamingSiteId(null);
+								}}
 								onMouseEnter={() => setHoveredId(sn.site.id)}
 								onMouseLeave={() => setHoveredId(null)}
 								className="cursor-pointer"
@@ -394,7 +518,6 @@ export function NetworkMesh({
 									}
 									strokeWidth={node.isBridge ? 2.4 : 1.6}
 								/>
-								{/* Status core dot */}
 								<circle
 									r={node.isBridge ? 5 : 3.5}
 									fill={isSelected ? '#ffffff' : node.isOnline ? 'var(--accent-green)' : node.isBridge ? 'var(--accent-orange)' : 'var(--text-muted)'}
@@ -434,80 +557,427 @@ export function NetworkMesh({
 				</svg>
 			</div>
 
-			{/* Inspector Card below the Mesh */}
-			{activeSelectedDevice ? (
-				<div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-(--border)/10 bg-(--foreground)/35 p-4 backdrop-blur-md">
-					<div className="flex items-center gap-3">
-						<div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-(--accent)/30 bg-(--accent)/12 text-(--accent)">
-							{activeSelectedDevice.device.deviceType === 'server' ? <Server className="h-5 w-5" /> : <Monitor className="h-5 w-5" />}
-						</div>
-						<div>
-							<div className="flex flex-wrap items-center gap-2">
-								<span className="text-sm font-bold text-(--text)">{activeSelectedDevice.device.name}</span>
-								<Badge variant={activeSelectedDevice.isOnline ? 'green' : 'muted'}>{activeSelectedDevice.isOnline ? t('common.online') : t('common.offline')}</Badge>
-								{activeSelectedDevice.isBridge && (
-									<Badge variant="accent">
-										<Shield className="h-3 w-3" /> WOL-Bridge
-									</Badge>
-								)}
-								{activeSelectedDevice.isThisPc && <Badge variant="muted">{t('networks.thisPc')}</Badge>}
+			{/* RICH DETAIL INSPECTOR VIEW */}
+			{activeSelectedDevice && activeSelectedSite ? (
+				(() => {
+					const d = activeSelectedDevice.device;
+					const host = d.tailscaleIp || d.lanIp;
+					const ramUsedGb = d.telemetry ? (d.telemetry.ramUsedMb / 1024).toFixed(1) : null;
+					const ramTotalGb = d.telemetry ? (d.telemetry.ramTotalMb / 1024).toFixed(0) : null;
+					const connectedPeers = activeSelectedDevice.isBridge
+						? activeSelectedSite.devices.filter((peer) => peer.device.id !== d.id)
+						: activeSelectedSite.bridges.filter((peer) => peer.device.id !== d.id);
+
+					return (
+						<div className="space-y-4 rounded-3xl border border-(--border)/12 bg-(--foreground)/40 p-5 backdrop-blur-md">
+							{/* Header Bar */}
+							<div className="flex flex-wrap items-start justify-between gap-4">
+								<div className="flex items-center gap-3.5">
+									{d.wallpaperDataUrl ? (
+										<img src={d.wallpaperDataUrl} alt={d.name} className="h-14 w-24 shrink-0 rounded-2xl border border-(--border)/15 object-cover shadow-xs" />
+									) : (
+										<div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-(--accent)/30 bg-(--accent)/12 text-(--accent)">
+											<DeviceKindIcon type={d.deviceType} className="h-5 w-5" />
+										</div>
+									)}
+									<div>
+										<div className="flex flex-wrap items-center gap-2">
+											<h3 className="text-base font-bold text-(--text)">{d.name}</h3>
+											<Badge variant={activeSelectedDevice.isOnline ? 'green' : 'muted'}>
+												<span className={`h-1.5 w-1.5 rounded-full ${activeSelectedDevice.isOnline ? 'bg-[var(--accent-green)]' : 'bg-(--text-muted)'}`} />
+												<span>{activeSelectedDevice.isOnline ? t('common.online') : t('common.offline')}</span>
+											</Badge>
+											{activeSelectedDevice.isBridge && (
+												<Badge variant="accent">
+													<Shield className="h-3 w-3" /> WOL-Bridge
+												</Badge>
+											)}
+											{activeSelectedDevice.isThisPc && <Badge variant="muted">{t('networks.thisPc')}</Badge>}
+										</div>
+										<p className="mt-0.5 text-xs text-(--text-muted)">
+											{activeSelectedSite.site.name} • {d.deviceType} • {d.osVersion || d.os}
+										</p>
+									</div>
+								</div>
+
+								<div className="flex flex-wrap items-center gap-1.5">
+									{!activeSelectedDevice.isOnline ? (
+										<Button size="sm" onClick={() => handleTriggerWake(activeSelectedDevice)} className="rounded-xl">
+											<Zap className="h-3.5 w-3.5" />
+											<span>{t('devices.wakeSend')}</span>
+										</Button>
+									) : (
+										<>
+											{host && onSshDevice && (
+												<Button size="sm" variant="secondary" onClick={() => onSshDevice(d, host)} className="rounded-xl">
+													<Terminal className="h-3.5 w-3.5" />
+													<span>SSH</span>
+												</Button>
+											)}
+											{host && onVscodeDevice && (
+												<Button size="sm" variant="secondary" onClick={() => onVscodeDevice(d, host)} className="rounded-xl">
+													<Code2 className="h-3.5 w-3.5" />
+													<span>Code</span>
+												</Button>
+											)}
+											{host && onRdpDevice && (
+												<Button size="sm" variant="secondary" onClick={() => onRdpDevice(d, host)} className="rounded-xl">
+													<Monitor className="h-3.5 w-3.5" />
+													<span>RDP</span>
+												</Button>
+											)}
+											{d.kind === 'managed' && onPowerDevice && (
+												<>
+													<button
+														type="button"
+														disabled={!d.powerPolicy.allowSleep}
+														title={d.powerPolicy.allowSleep ? t('devices.sleep') : `${t('devices.sleep')} (locked)`}
+														onClick={() => onPowerDevice(d, 'sleep')}
+														className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl border border-(--border)/14 bg-(--background)/55 text-(--text-muted) transition hover:border-(--accent)/45 hover:text-(--text) disabled:cursor-not-allowed disabled:opacity-35"
+													>
+														{d.powerPolicy.allowSleep ? <Moon className="h-3.5 w-3.5" /> : <Lock className="h-3 w-3" />}
+													</button>
+													<button
+														type="button"
+														disabled={!d.powerPolicy.allowRestart}
+														title={d.powerPolicy.allowRestart ? t('devices.restart') : `${t('devices.restart')} (locked)`}
+														onClick={() => onPowerDevice(d, 'restart')}
+														className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl border border-(--border)/14 bg-(--background)/55 text-(--text-muted) transition hover:border-(--accent)/45 hover:text-(--text) disabled:cursor-not-allowed disabled:opacity-35"
+													>
+														{d.powerPolicy.allowRestart ? <RotateCw className="h-3.5 w-3.5" /> : <Lock className="h-3 w-3" />}
+													</button>
+													<button
+														type="button"
+														disabled={!d.powerPolicy.allowShutdown}
+														title={d.powerPolicy.allowShutdown ? t('devices.shutdown') : `${t('devices.shutdown')} (locked)`}
+														onClick={() => onPowerDevice(d, 'shutdown')}
+														className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl border border-[var(--accent-red)]/30 bg-[var(--accent-red)]/12 text-[var(--accent-red)] transition hover:bg-[var(--accent-red)]/25 disabled:cursor-not-allowed disabled:opacity-35"
+													>
+														{d.powerPolicy.allowShutdown ? <Power className="h-3.5 w-3.5" /> : <Lock className="h-3 w-3" />}
+													</button>
+												</>
+											)}
+										</>
+									)}
+									<Button size="sm" variant="secondary" onClick={() => onViewSiteDevices(activeSelectedDevice.siteId)} className="rounded-xl">
+										{t('networks.openInDevices')}
+									</Button>
+									<button
+										type="button"
+										onClick={() => setSelected(null)}
+										aria-label={t('common.close')}
+										className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl border border-(--border)/12 bg-(--background)/50 text-(--text-muted) hover:text-(--text)"
+									>
+										<X className="h-3.5 w-3.5" />
+									</button>
+								</div>
 							</div>
-							<p className="mt-0.5 font-mono text-xs text-(--text-muted)">
-								{activeSelectedDevice.device.lanIp || t('common.noIp')} • {activeSelectedDevice.device.macAddress}
-								{activeSelectedDevice.device.telemetry ? ` • CPU ${activeSelectedDevice.device.telemetry.cpuPercent}% • RAM ${activeSelectedDevice.device.telemetry.ramPercent}%` : ''}
-							</p>
+
+							{/* Full Detail Grid */}
+							<div className="grid gap-3 md:grid-cols-3">
+								{/* 1. Network & Identity */}
+								<div className="space-y-2 rounded-2xl border border-(--border)/10 bg-(--background)/45 p-3.5 text-xs">
+									<div className="text-[10px] font-bold tracking-wider uppercase text-(--text-muted)">Network &amp; Identity</div>
+									<div className="divide-y divide-(--border)/10">
+										<div className="flex justify-between py-1.5">
+											<span className="text-(--text-muted)">Site</span>
+											<button
+												type="button"
+												onClick={() => setSelected({ kind: 'site', id: activeSelectedSite.site.id })}
+												className="cursor-pointer font-semibold text-(--accent) hover:underline"
+											>
+												{activeSelectedSite.site.name}
+											</button>
+										</div>
+										<div className="flex justify-between py-1.5">
+											<span className="text-(--text-muted)">Hostname</span>
+											<span className="font-mono font-semibold text-(--text)">{d.hostname || d.name}</span>
+										</div>
+										<div className="flex justify-between py-1.5">
+											<span className="text-(--text-muted)">LAN IP</span>
+											<span className="font-mono text-(--text)">{d.lanIp || '-'}</span>
+										</div>
+										<div className="flex justify-between py-1.5">
+											<span className="text-(--text-muted)">MAC</span>
+											<span className="font-mono text-(--text)">{d.macAddress}</span>
+										</div>
+										{d.tailscaleIp && (
+											<div className="flex justify-between py-1.5">
+												<span className="text-(--text-muted)">Tailscale</span>
+												<span className="font-mono text-(--accent)">{d.tailscaleIp}</span>
+											</div>
+										)}
+										<div className="flex justify-between py-1.5">
+											<span className="text-(--text-muted)">Ports</span>
+											<span className="font-mono text-(--text)">
+												SSH :{d.sshPort} • RDP :{d.rdpPort}
+											</span>
+										</div>
+									</div>
+								</div>
+
+								{/* 2. Live Telemetry */}
+								<div className="space-y-2.5 rounded-2xl border border-(--border)/10 bg-(--background)/45 p-3.5 text-xs">
+									<div className="flex items-center justify-between">
+										<span className="text-[10px] font-bold tracking-wider uppercase text-(--text-muted)">Live Telemetry</span>
+										<span className="inline-flex items-center gap-1 text-[10px] text-(--text-muted)">
+											<Clock className="h-3 w-3" />
+											{formatLastSeen(d.lastSeenAt)}
+										</span>
+									</div>
+
+									{d.telemetry ? (
+										<div className="space-y-2.5">
+											<div>
+												<div className="mb-1 flex justify-between text-[11px]">
+													<span className="flex items-center gap-1 text-(--text-muted)">
+														<Cpu className="h-3 w-3 text-(--accent)" /> CPU
+													</span>
+													<span className="font-mono font-bold text-(--text)">{d.telemetry.cpuPercent}%</span>
+												</div>
+												<div className="h-1.5 w-full overflow-hidden rounded-full bg-(--border)/15">
+													<div className="h-full rounded-full bg-(--accent)" style={{ width: `${Math.min(100, Math.max(2, d.telemetry.cpuPercent))}%` }} />
+												</div>
+											</div>
+
+											<div>
+												<div className="mb-1 flex justify-between text-[11px]">
+													<span className="text-(--text-muted)">RAM</span>
+													<span className="font-mono font-bold text-(--text)">
+														{d.telemetry.ramPercent}%
+														{ramUsedGb && ramTotalGb ? (
+															<span className="font-normal text-(--text-muted)">
+																{' '}
+																({ramUsedGb}/{ramTotalGb} GB)
+															</span>
+														) : null}
+													</span>
+												</div>
+												<div className="h-1.5 w-full overflow-hidden rounded-full bg-(--border)/15">
+													<div className="h-full rounded-full bg-[var(--accent-green)]" style={{ width: `${Math.min(100, Math.max(2, d.telemetry.ramPercent))}%` }} />
+												</div>
+											</div>
+
+											{typeof d.telemetry.storagePercent === 'number' && (
+												<div>
+													<div className="mb-1 flex justify-between text-[11px]">
+														<span className="flex items-center gap-1 text-(--text-muted)">
+															<HardDrive className="h-3 w-3 text-sky-400" /> Storage
+														</span>
+														<span className="font-mono font-bold text-(--text)">
+															{d.telemetry.storagePercent}%
+															{d.telemetry.storageUsedGb !== undefined && d.telemetry.storageTotalGb !== undefined ? (
+																<span className="font-normal text-(--text-muted)">
+																	{' '}
+																	({d.telemetry.storageUsedGb}/{d.telemetry.storageTotalGb} GB)
+																</span>
+															) : null}
+														</span>
+													</div>
+													<div className="h-1.5 w-full overflow-hidden rounded-full bg-(--border)/15">
+														<div className="h-full rounded-full bg-sky-400" style={{ width: `${Math.min(100, Math.max(2, d.telemetry.storagePercent))}%` }} />
+													</div>
+												</div>
+											)}
+
+											<div className="flex flex-wrap items-center justify-between gap-2 border-t border-(--border)/10 pt-2 text-[11px]">
+												<span className="text-(--text-muted)">
+													Uptime: <strong className="font-mono text-(--text)">{formatUptime(d.telemetry.uptimeSeconds)}</strong>
+												</span>
+												<div className="flex gap-1">
+													{d.telemetry.sshOpen && <Badge variant="green">SSH Open</Badge>}
+													{d.telemetry.rdpOpen && <Badge variant="green">RDP Open</Badge>}
+												</div>
+											</div>
+										</div>
+									) : (
+										<div className="py-4 text-center text-[11px] text-(--text-muted)">{t('devices.infoNoTelemetry')}</div>
+									)}
+								</div>
+
+								{/* 3. Capabilities, Policy & Mesh Connections */}
+								<div className="space-y-2.5 rounded-2xl border border-(--border)/10 bg-(--background)/45 p-3.5 text-xs">
+									<div className="text-[10px] font-bold tracking-wider uppercase text-(--text-muted)">Capabilities &amp; Mesh Links</div>
+
+									<div className="flex flex-wrap gap-1.5">
+										{d.capabilities.wolBridge && <Badge variant="green">WOL-Bridge</Badge>}
+										{d.capabilities.lanScanner && <Badge variant="muted">LAN Scanner</Badge>}
+										{d.capabilities.remotePower && <Badge variant="accent">Remote Power</Badge>}
+										{d.capabilities.wolConfigured && <Badge variant="muted">WOL Ready</Badge>}
+										{d.kind === 'generic' && <Badge variant="muted">Generic WOL</Badge>}
+									</div>
+
+									{d.kind === 'managed' && (
+										<div className="flex flex-wrap gap-1.5 border-t border-(--border)/10 pt-2">
+											<Badge variant={d.powerPolicy.allowSleep ? 'green' : 'muted'}>
+												{d.powerPolicy.allowSleep ? '✓' : '✕'} {t('devices.sleep')}
+											</Badge>
+											<Badge variant={d.powerPolicy.allowRestart ? 'green' : 'muted'}>
+												{d.powerPolicy.allowRestart ? '✓' : '✕'} {t('devices.restart')}
+											</Badge>
+											<Badge variant={d.powerPolicy.allowShutdown ? 'green' : 'muted'}>
+												{d.powerPolicy.allowShutdown ? '✓' : '✕'} {t('devices.shutdown')}
+											</Badge>
+										</div>
+									)}
+
+									<div className="border-t border-(--border)/10 pt-2">
+										<div className="mb-1.5 flex items-center gap-1 text-[10px] font-bold uppercase text-(--text-muted)">
+											<Link2 className="h-3 w-3 text-(--accent)" />
+											<span>{activeSelectedDevice.isBridge ? `Connected Devices (${connectedPeers.length})` : `Reachable via Bridges (${connectedPeers.length})`}</span>
+										</div>
+										{connectedPeers.length === 0 ? (
+											<div className="text-[11px] text-(--text-muted)">-</div>
+										) : (
+											<div className="flex flex-wrap gap-1.5">
+												{connectedPeers.map((peer) => (
+													<button
+														key={peer.device.id}
+														type="button"
+														onClick={() => setSelected({ kind: 'device', id: peer.device.id })}
+														className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-(--border)/14 bg-(--foreground)/60 px-2.5 py-0.5 text-[11px] font-semibold text-(--text) transition hover:border-(--accent)/50 hover:text-(--accent)"
+													>
+														<span className={`h-1.5 w-1.5 rounded-full ${peer.isOnline ? 'bg-[var(--accent-green)]' : 'bg-(--text-muted)'}`} />
+														<span>{peer.device.name}</span>
+													</button>
+												))}
+											</div>
+										)}
+									</div>
+								</div>
+							</div>
+						</div>
+					);
+				})()
+			) : activeSelectedSite ? (
+				<div className="space-y-4 rounded-3xl border border-(--border)/12 bg-(--foreground)/40 p-5 backdrop-blur-md">
+					<div className="flex flex-wrap items-center justify-between gap-4">
+						<div className="flex items-center gap-3">
+							<div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-(--accent)/30 bg-(--accent)/12 text-(--accent)">
+								<Network className="h-5 w-5" />
+							</div>
+							<div>
+								{renamingSiteId === activeSelectedSite.site.id ? (
+									<form
+										onSubmit={(e) => {
+											e.preventDefault();
+											void submitRename(activeSelectedSite.site.id);
+										}}
+										className="flex items-center gap-2"
+									>
+										<Input value={renameInput} onChange={(e) => setRenameInput(e.target.value)} className="h-8 w-52 text-xs" autoFocus required />
+										<Button size="sm" type="submit" loading={renamingBusy} className="h-8 rounded-xl px-2.5">
+											<Check className="h-3.5 w-3.5" />
+										</Button>
+										<Button size="sm" type="button" variant="secondary" onClick={() => setRenamingSiteId(null)} className="h-8 rounded-xl px-2.5">
+											<X className="h-3.5 w-3.5" />
+										</Button>
+									</form>
+								) : (
+									<div className="flex flex-wrap items-center gap-2">
+										<h3 className="text-base font-bold text-(--text)">{activeSelectedSite.site.name}</h3>
+										{onRenameSite && (
+											<button
+												type="button"
+												title="Rename network"
+												onClick={() => startRename(activeSelectedSite.site)}
+												className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-lg border border-(--border)/12 bg-(--background)/50 text-(--text-muted) transition hover:border-(--accent)/40 hover:text-(--accent)"
+											>
+												<Pencil className="h-3 w-3" />
+											</button>
+										)}
+										<Badge variant={activeSelectedSite.onlineBridges.length > 0 ? 'green' : 'orange'}>
+											{activeSelectedSite.onlineBridges.length > 0
+												? activeSelectedSite.onlineBridges.length === 1
+													? t('networks.bridgeOnlineSingle')
+													: t('networks.bridgeOnlinePlural', { count: activeSelectedSite.onlineBridges.length })
+												: t('networks.noActiveBridge')}
+										</Badge>
+									</div>
+								)}
+								<p className="mt-0.5 text-xs text-(--text-muted)">
+									{t('networks.devicesInNetwork', { count: activeSelectedSite.devices.length })}
+									{activeSelectedSite.site.subnetCidr ? ` • ${activeSelectedSite.site.subnetCidr}` : ''}
+									{activeSelectedSite.site.broadcastIp ? ` • Broadcast ${activeSelectedSite.site.broadcastIp}` : ''}
+								</p>
+							</div>
+						</div>
+
+						<div className="flex flex-wrap items-center gap-2">
+							{activeSelectedSite.bridges.length === 0 && onSetupBridge && (
+								<Button size="sm" onClick={() => onSetupBridge(activeSelectedSite.site.id)} className="rounded-xl">
+									<Shield className="h-3.5 w-3.5" />
+									<span>{t('networks.setThisPcAsBridge')}</span>
+								</Button>
+							)}
+							<Button size="sm" variant="secondary" onClick={() => onScanSite(activeSelectedSite.site.id)} className="rounded-xl">
+								<Radar className="h-3.5 w-3.5 text-(--accent)" />
+								<span>{t('networks.scanAction')}</span>
+							</Button>
+							<Button size="sm" variant="secondary" onClick={() => onViewSiteDevices(activeSelectedSite.site.id)} className="rounded-xl">
+								<Monitor className="h-3.5 w-3.5" />
+								<span>{t('networks.devicesAction')}</span>
+							</Button>
+							<button
+								type="button"
+								onClick={() => setSelected(null)}
+								aria-label={t('common.close')}
+								className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl border border-(--border)/12 bg-(--background)/50 text-(--text-muted) hover:text-(--text)"
+							>
+								<X className="h-3.5 w-3.5" />
+							</button>
 						</div>
 					</div>
 
-					<div className="flex items-center gap-2">
-						<Button size="sm" onClick={() => handleTriggerWake(activeSelectedDevice)} className="rounded-xl">
-							<Zap className="h-3.5 w-3.5" />
-							<span>{t('devices.wakeSend')}</span>
-						</Button>
-						<Button size="sm" variant="secondary" onClick={() => onViewSiteDevices(activeSelectedDevice.siteId)} className="rounded-xl">
-							{t('networks.openInDevices')}
-						</Button>
-					</div>
+					{/* Clickable Devices in this Network */}
+					{activeSelectedSite.devices.length > 0 && (
+						<div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+							{activeSelectedSite.devices.map((node) => (
+								<button
+									key={node.device.id}
+									type="button"
+									onClick={() => setSelected({ kind: 'device', id: node.device.id })}
+									className="flex cursor-pointer items-center justify-between gap-2 rounded-2xl border border-(--border)/10 bg-(--background)/45 px-3 py-2.5 text-left transition hover:border-(--accent)/45"
+								>
+									<div className="flex min-w-0 items-center gap-2.5">
+										<span className={`h-2 w-2 shrink-0 rounded-full ${node.isOnline ? 'bg-[var(--accent-green)]' : 'bg-(--text-muted)'}`} />
+										<div className="min-w-0">
+											<div className="truncate text-xs font-bold text-(--text)">{node.device.name}</div>
+											<div className="truncate font-mono text-[10px] text-(--text-muted)">{node.device.lanIp || node.device.macAddress}</div>
+										</div>
+									</div>
+									{node.isBridge && <Badge variant="green">Bridge</Badge>}
+								</button>
+							))}
+						</div>
+					)}
 				</div>
-			) : activeSelectedSite ? (
-				<div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-(--border)/10 bg-(--foreground)/35 p-4 backdrop-blur-md">
+			) : selected?.kind === 'hub' ? (
+				<div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-(--border)/12 bg-(--foreground)/40 p-5 backdrop-blur-md">
 					<div className="flex items-center gap-3">
-						<div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-(--accent)/30 bg-(--accent)/12 text-(--accent)">
-							<Network className="h-5 w-5" />
+						<div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-(--accent)/30 bg-(--accent)/12 text-(--accent)">
+							{isCloudConnected ? <Cloud className="h-5 w-5" /> : <CloudOff className="h-5 w-5" />}
 						</div>
 						<div>
 							<div className="flex flex-wrap items-center gap-2">
-								<span className="text-sm font-bold text-(--text)">{activeSelectedSite.site.name}</span>
-								<Badge variant={activeSelectedSite.onlineBridges.length > 0 ? 'green' : 'orange'}>
-									{activeSelectedSite.onlineBridges.length > 0
-										? activeSelectedSite.onlineBridges.length === 1
-											? t('networks.bridgeOnlineSingle')
-											: t('networks.bridgeOnlinePlural', { count: activeSelectedSite.onlineBridges.length })
-										: t('networks.noActiveBridge')}
-								</Badge>
+								<h3 className="text-base font-bold text-(--text)">{isCloudConnected ? cloudUsername || 'Xernerx Cloud' : t('networks.hubLocal')}</h3>
+								<Badge variant={relayLive ? 'green' : 'muted'}>{relayLive ? t('modal.relayLive') : isCloudConnected ? t('modal.relayOffline') : t('common.local')}</Badge>
 							</div>
 							<p className="mt-0.5 text-xs text-(--text-muted)">
-								{t('networks.devicesInNetwork', { count: activeSelectedSite.devices.length })}
-								{activeSelectedSite.site.subnetCidr ? ` • ${activeSelectedSite.site.subnetCidr}` : ''}
+								{sites.length} {sites.length === 1 ? t('common.network').toLowerCase() : t('common.networks').toLowerCase()} • {devices.length} {t('common.devices').toLowerCase()} •{' '}
+								{totalOnlineBridges} {t('devices.bridge').toLowerCase()}
 							</p>
 						</div>
 					</div>
-
-					<div className="flex flex-wrap items-center gap-2">
-						{activeSelectedSite.bridges.length === 0 && onSetupBridge && (
-							<Button size="sm" onClick={() => onSetupBridge(activeSelectedSite.site.id)} className="rounded-xl">
-								<Shield className="h-3.5 w-3.5" />
-								<span>{t('networks.setThisPcAsBridge')}</span>
+					<div className="flex items-center gap-2">
+						<Button size="sm" variant="secondary" onClick={onAddSite} className="rounded-xl">
+							{t('networks.newNetwork')}
+						</Button>
+						{!isCloudConnected && onOpenCloudSync && (
+							<Button size="sm" onClick={onOpenCloudSync} className="rounded-xl">
+								{t('networks.connectCloud')}
 							</Button>
 						)}
-						<Button size="sm" variant="secondary" onClick={() => onScanSite(activeSelectedSite.site.id)} className="rounded-xl">
-							<Radar className="h-3.5 w-3.5 text-(--accent)" />
-							<span>{t('networks.scanAction')}</span>
-						</Button>
-						<Button size="sm" variant="secondary" onClick={() => onViewSiteDevices(activeSelectedSite.site.id)} className="rounded-xl">
-							<Monitor className="h-3.5 w-3.5" />
-							<span>{t('networks.devicesAction')}</span>
-						</Button>
 					</div>
 				</div>
 			) : (

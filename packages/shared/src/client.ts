@@ -10,6 +10,7 @@ import {
 	type RegisterInput,
 	type RelayServerToClientMessage,
 	type UpdateDeviceInput,
+	type UpdateSiteInput,
 	type UserProfile,
 	RelayServerToClientMessageSchema,
 } from './schemas.js';
@@ -150,6 +151,13 @@ export function createWolClient(options: PulseClientOptions) {
 		async createSite(input: CreateSiteInput): Promise<{ site: NetworkSite }> {
 			return request('/api/sites', {
 				method: 'POST',
+				body: JSON.stringify(input),
+			});
+		},
+
+		async updateSite(siteId: string, input: UpdateSiteInput): Promise<{ site: NetworkSite }> {
+			return request(`/api/sites/${encodeURIComponent(siteId)}`, {
+				method: 'PATCH',
 				body: JSON.stringify(input),
 			});
 		},

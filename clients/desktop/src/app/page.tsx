@@ -867,6 +867,31 @@ export default function DesktopAppPage() {
 		return localSite;
 	};
 
+	const handleRenameSite = async (siteId: string, newName: string) => {
+		const trimmed = newName.trim();
+		if (!trimmed) return;
+		try {
+			if (user && !siteId.startsWith('local_')) {
+				const { site } = await clientRef.current.updateSite(siteId, { name: trimmed });
+				setSites((prev) => {
+					const next = prev.map((s) => (s.id === siteId ? site : s));
+					persistLocalSites(next);
+					return next;
+				});
+			} else {
+				const slug = trimmed.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'site';
+				setSites((prev) => {
+					const next = prev.map((s) => (s.id === siteId ? { ...s, name: trimmed, slug, updatedAt: new Date().toISOString() } : s));
+					persistLocalSites(next);
+					return next;
+				});
+			}
+			showToast('ok', t('toast.settingSaved'));
+		} catch (err) {
+			showToast('err', err instanceof Error ? err.message : 'Rename failed');
+		}
+	};
+
 	const handleSaveDevice = async (input: {
 		siteId: string;
 		name: string;
@@ -1810,6 +1835,11 @@ export default function DesktopAppPage() {
 															const isSameSite = !user || Boolean(state.siteId && d.siteId === state.siteId);
 															void handleWake(d, isSameSite);
 														}}
+														onPowerDevice={user ? (d, action) => requestPower(d, action) : undefined}
+														onSshDevice={window.pulseDesktop ? (d, host) => window.pulseDesktop?.launchSsh({ host, user: d.sshUser, port: d.sshPort }) : undefined}
+														onVscodeDevice={window.pulseDesktop ? (d, host) => window.pulseDesktop?.launchVscode({ host, user: d.sshUser }) : undefined}
+														onRdpDevice={window.pulseDesktop ? (d, host) => window.pulseDesktop?.launchRdp({ host, port: d.rdpPort }) : undefined}
+														onRenameSite={handleRenameSite}
 														onScanSite={(siteId) => {
 															setScanSiteId(siteId);
 															setActiveTab('scanner');

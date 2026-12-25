@@ -472,7 +472,8 @@ export default function MobileDashboardScreen() {
 													<View style={styles.meterHeader}>
 														<Text style={styles.infoLabel}>{t('devices.infoRam')}</Text>
 														<Text style={styles.meterValue}>
-															{device.telemetry.ramPercent}%{ramUsedGb && ramTotalGb ? ` (${ramUsedGb}/${ramTotalGb}G)` : ''}
+															{device.telemetry.ramPercent}%
+															{typeof device.telemetry.storagePercent !== 'number' && ramUsedGb && ramTotalGb ? ` (${ramUsedGb}/${ramTotalGb}G)` : ''}
 														</Text>
 													</View>
 													<View style={styles.meterTrack}>
@@ -487,6 +488,26 @@ export default function MobileDashboardScreen() {
 														/>
 													</View>
 												</View>
+
+												{typeof device.telemetry.storagePercent === 'number' && (
+													<View style={styles.meterCol}>
+														<View style={styles.meterHeader}>
+															<Text style={styles.infoLabel}>DISK</Text>
+															<Text style={styles.meterValue}>{Math.round(device.telemetry.storagePercent)}%</Text>
+														</View>
+														<View style={styles.meterTrack}>
+															<View
+																style={[
+																	styles.meterFill,
+																	{
+																		backgroundColor: '#38bdf8',
+																		width: `${Math.min(100, Math.max(3, device.telemetry.storagePercent))}%`,
+																	},
+																]}
+															/>
+														</View>
+													</View>
+												)}
 											</View>
 										) : (
 											<Text style={styles.noTelemetryText}>{t('devices.infoNoTelemetry')}</Text>

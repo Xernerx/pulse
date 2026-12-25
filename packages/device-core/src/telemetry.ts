@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import { promisify } from 'node:util';
@@ -198,6 +199,26 @@ function sampleCpuPercent(): number {
 	return Math.max(0, Math.min(100, Math.round(usage * 10) / 10));
 }
 
+function sampleStorageInfo(): { storagePercent?: number; storageUsedGb?: number; storageTotalGb?: number } {
+	try {
+		if (typeof fs.statfsSync !== 'function') return {};
+		const targetPath = os.platform() === 'win32' ? `${process.env.SystemDrive || 'C:'}\\` : '/';
+		const stats = fs.statfsSync(targetPath);
+		const totalBytes = Number(stats.blocks) * Number(stats.bsize);
+		const freeBytes = Number(stats.bavail) * Number(stats.bsize);
+		if (!Number.isFinite(totalBytes) || totalBytes <= 0) return {};
+		const usedBytes = Math.max(0, totalBytes - freeBytes);
+		const gb = 1024 * 1024 * 1024;
+		return {
+			storagePercent: Math.max(0, Math.min(100, Math.round((usedBytes / totalBytes) * 1000) / 10)),
+			storageUsedGb: Math.round((usedBytes / gb) * 10) / 10,
+			storageTotalGb: Math.round((totalBytes / gb) * 10) / 10,
+		};
+	} catch {
+		return {};
+	}
+}
+
 export async function collectTelemetry(): Promise<DeviceTelemetry> {
 	const osInfo = detectOsInfo();
 	const netInfo = getPrimaryNetworkInfo();
@@ -205,6 +226,7 @@ export async function collectTelemetry(): Promise<DeviceTelemetry> {
 	const freeMem = os.freemem();
 	const usedMem = Math.max(0, totalMem - freeMem);
 	const ramPercent = totalMem > 0 ? Math.round((usedMem / totalMem) * 1000) / 10 : 0;
+	const storage = sampleStorageInfo();
 
 	const [tailscaleIp, sshOpen, rdpOpen] = await Promise.all([detectTailscaleIp(), checkTcpPort('127.0.0.1', 22, 350), checkTcpPort('127.0.0.1', 3389, 350)]);
 
@@ -213,6 +235,7 @@ export async function collectTelemetry(): Promise<DeviceTelemetry> {
 		ramPercent,
 		ramUsedMb: Math.round(usedMem / (1024 * 1024)),
 		ramTotalMb: Math.round(totalMem / (1024 * 1024)),
+		...storage,
 		uptimeSeconds: Math.floor(os.uptime()),
 		lanIp: netInfo?.lanIp,
 		macAddress: netInfo?.macAddress,
