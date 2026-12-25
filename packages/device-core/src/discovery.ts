@@ -4,8 +4,9 @@ import dns from 'node:dns/promises';
 import os from 'node:os';
 import { promisify } from 'node:util';
 import { isValidMacAddress, normalizeMacAddress, type DeviceOs, type DeviceType, type DiscoveredLanDevice } from '@xernerx/pulse-shared';
-import { checkTcpPort, getPrimaryNetworkInfo } from './telemetry.js';
+import { checkTcpPort, detectCurrentNetworkFingerprint, getPrimaryNetworkInfo } from './telemetry.js';
 import { discoverPlayStations, pollPs3Webman } from './playstation.js';
+import { discoverMdnsDevices, discoverSsdpDevices, fingerprintLanDevice } from './fingerprint.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -167,32 +168,17 @@ async function resolveHostnameSafe(ip: string): Promise<string | undefined> {
 	}
 }
 
-async function inferDeviceHints(ip: string): Promise<{ osHint: DeviceOs; deviceTypeHint: DeviceType }> {
-	const [rdp, smb, ssh, nasHttp] = await Promise.all([checkTcpPort(ip, 3389, 250), checkTcpPort(ip, 445, 250), checkTcpPort(ip, 22, 250), checkTcpPort(ip, 5000, 250)]);
-
-	if (nasHttp) {
-		return { osHint: 'linux', deviceTypeHint: 'nas' };
-	}
-	if (rdp) {
-		return { osHint: 'windows', deviceTypeHint: 'workstation' };
-	}
-	if (ssh && !smb) {
-		return { osHint: 'linux', deviceTypeHint: 'server' };
-	}
-	if (smb) {
-		return { osHint: 'windows', deviceTypeHint: 'desktop' };
-	}
-	return { osHint: 'unknown', deviceTypeHint: 'other' };
-}
-
 export async function scanLocalNetwork(options?: { timeoutMs?: number; excludeMac?: string }): Promise<DiscoveredLanDevice[]> {
 	const timeoutMs = options?.timeoutMs ?? 2000;
 	const excludeMac = options?.excludeMac ? normalizeMacAddress(options.excludeMac) : null;
 	const primaryNet = getPrimaryNetworkInfo();
 
-	const [beaconDevices, psDdpList] = await Promise.all([
+	const [beaconDevices, psDdpList, ssdpMap, mdnsMap, netFp] = await Promise.all([
 		discoverBeaconDevices(Math.min(timeoutMs, 1800)),
 		discoverPlayStations(primaryNet?.broadcastIp || '255.255.255.255', Math.min(timeoutMs, 1400)).catch(() => []),
+		discoverSsdpDevices(Math.min(timeoutMs, 1000)).catch(() => new Map()),
+		discoverMdnsDevices(Math.min(timeoutMs, 950)).catch(() => new Map()),
+		detectCurrentNetworkFingerprint().catch(() => null),
 		warmSubnetArpCache(true),
 	]);
 	const psByIp = new Map(psDdpList.map((p) => [p.ip, p]));
@@ -209,7 +195,7 @@ export async function scanLocalNetwork(options?: { timeoutMs?: number; excludeMa
 
 	const arpEntries = parseArpTable(arpOutput).filter((e) => !merged.has(e.macAddress) && (!excludeMac || e.macAddress !== excludeMac));
 
-	const limited = arpEntries.slice(0, 24);
+	const limited = arpEntries.slice(0, 64);
 	const enriched = await Promise.all(
 		limited.map(async (entry): Promise<DiscoveredLanDevice> => {
 			const psDdp = psByIp.get(entry.ip);
@@ -248,14 +234,23 @@ export async function scanLocalNetwork(options?: { timeoutMs?: number; excludeMa
 				}
 			}
 
-			const [hostname, hints] = await Promise.all([resolveHostnameSafe(entry.ip), inferDeviceHints(entry.ip)]);
+			const dnsHostname = await resolveHostnameSafe(entry.ip);
+			const fp = await fingerprintLanDevice({
+				ip: entry.ip,
+				macAddress: entry.macAddress,
+				dnsHostname,
+				gatewayIp: netFp?.gatewayIp,
+				ssdp: ssdpMap.get(entry.ip),
+				mdns: mdnsMap.get(entry.ip),
+			});
 			return {
 				ip: entry.ip,
 				macAddress: entry.macAddress,
-				hostname,
+				hostname: fp.hostname,
 				kind: 'generic',
-				deviceTypeHint: hints.deviceTypeHint,
-				osHint: hints.osHint,
+				deviceTypeHint: fp.deviceTypeHint,
+				osHint: fp.osHint,
+				osVersionHint: fp.osVersionHint,
 				source: 'arp',
 			};
 		})
