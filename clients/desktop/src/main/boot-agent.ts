@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createDeviceAgent, detectOsInfo, type DeviceAgentStatus } from '@xernerx/pulse-device-core';
 import type { DeviceCapabilities, DeviceType, PowerPolicy } from '@xernerx/pulse-shared';
+import { createCloudflareManager, type CloudflareTunnelStatus } from './cloudflare';
 
 interface BootAgentConfigFile {
 	disabled?: boolean;
@@ -17,6 +18,11 @@ interface BootAgentConfigFile {
 	roaming?: boolean;
 	capabilities?: DeviceCapabilities;
 	powerPolicy?: PowerPolicy;
+	cloudflareTunnel?: {
+		enabled?: boolean;
+		token?: string;
+		hostname?: string;
+	};
 }
 
 const PROGRAM_DATA = process.env.ProgramData || 'C:\\ProgramData';
@@ -49,6 +55,22 @@ let latestStatus: DeviceAgentStatus = {
 	connected: false,
 	relayWsUrl: '',
 };
+let latestCloudflareStatus: CloudflareTunnelStatus = {
+	enabled: false,
+	configured: false,
+	running: false,
+	connected: false,
+	downloading: false,
+};
+
+const cloudflareManager = createCloudflareManager({
+	installBaseDir: path.dirname(STATE_DIR),
+	onLog: (entry) => log(entry),
+	onStatusChange: (next) => {
+		latestCloudflareStatus = next;
+		writeStatusFile();
+	},
+});
 
 function writeStatusFile() {
 	try {
@@ -62,6 +84,7 @@ function writeStatusFile() {
 				lastHeartbeatAt: latestStatus.lastHeartbeatAt,
 				lastError: latestStatus.lastError,
 				updatedAt: Date.now(),
+				cloudflare: latestCloudflareStatus,
 			}),
 			'utf8'
 		);
@@ -91,6 +114,16 @@ function syncFromConfigFile() {
 	}
 
 	const loaded = readConfig();
+	if (!loaded || loaded.cfg.disabled) {
+		void cloudflareManager.sync({ enabled: false });
+	} else {
+		void cloudflareManager.sync({
+			enabled: Boolean(loaded.cfg.cloudflareTunnel?.enabled),
+			token: loaded.cfg.cloudflareTunnel?.token,
+			hostname: loaded.cfg.cloudflareTunnel?.hostname,
+		});
+	}
+
 	if (!loaded || loaded.cfg.disabled || !loaded.cfg.userId || !loaded.cfg.deviceId || !loaded.cfg.siteId || !loaded.cfg.relayWsUrl) {
 		if (agent) {
 			log('Config disabled or incomplete; stopping agent.');
@@ -178,6 +211,7 @@ const pollTimer = setInterval(() => {
 
 function shutdown() {
 	clearInterval(pollTimer);
+	cloudflareManager.stopAll();
 	if (agent) {
 		agent.stop();
 		agent = null;

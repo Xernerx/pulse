@@ -36,6 +36,25 @@ export interface DesktopPersistedState {
 		vscode: boolean;
 		rdp: boolean;
 	};
+	cloudflareTunnel?: {
+		enabled: boolean;
+		token?: string;
+		hostname?: string;
+	};
+}
+
+export interface CloudflareTunnelStatusSnapshot {
+	enabled: boolean;
+	configured: boolean;
+	running: boolean;
+	connected: boolean;
+	downloading: boolean;
+	binaryPath?: string;
+	hostname?: string;
+	pid?: number;
+	lastError?: string;
+	startedAt?: string;
+	managedByBootService?: boolean;
 }
 
 export interface SystemInfoSnapshot {
@@ -124,6 +143,9 @@ export interface PulseDesktopBridge {
 		missingCloudflared?: boolean;
 		error?: string;
 	}>;
+	getCloudflareStatus: () => Promise<CloudflareTunnelStatusSnapshot>;
+	configureCloudflareTunnel: (config: { enabled: boolean; token?: string; hostname?: string; clearToken?: boolean }) => Promise<CloudflareTunnelStatusSnapshot>;
+	onCloudflareStatus: (listener: (status: CloudflareTunnelStatusSnapshot) => void) => () => void;
 	onAgentStatus: (listener: (status: AgentStatusSnapshot) => void) => () => void;
 }
 

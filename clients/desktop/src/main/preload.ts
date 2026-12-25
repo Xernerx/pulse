@@ -34,6 +34,13 @@ const pulseDesktopApi = {
 	launchSsh: (target: { host: string; user?: string; port?: number }) => ipcRenderer.invoke('pulse:launchSsh', target),
 	launchVscode: (target: { host: string; user?: string }) => ipcRenderer.invoke('pulse:launchVscode', target),
 	launchRdp: (target: { host: string; port?: number; mode?: 'lan' | 'direct' | 'cloudflare' }) => ipcRenderer.invoke('pulse:launchRdp', target),
+	getCloudflareStatus: () => ipcRenderer.invoke('pulse:getCloudflareStatus'),
+	configureCloudflareTunnel: (config: { enabled: boolean; token?: string; hostname?: string; clearToken?: boolean }) => ipcRenderer.invoke('pulse:configureCloudflareTunnel', config),
+	onCloudflareStatus: (listener: (status: unknown) => void) => {
+		const wrapped = (_event: unknown, status: unknown) => listener(status);
+		ipcRenderer.on('pulse:cloudflareStatus', wrapped);
+		return () => ipcRenderer.removeListener('pulse:cloudflareStatus', wrapped);
+	},
 	onAgentStatus: (listener: (status: unknown) => void) => {
 		const wrapped = (_event: unknown, status: unknown) => listener(status);
 		ipcRenderer.on('pulse:agentStatus', wrapped);

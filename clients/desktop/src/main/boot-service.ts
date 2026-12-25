@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { DesktopPersistedState } from '../types';
+import type { CloudflareTunnelStatus } from './cloudflare';
 
 const execFileAsync = promisify(execFile);
 
@@ -55,6 +56,7 @@ export interface BootAgentLiveStatus {
 	lastHeartbeatAt?: string;
 	lastError?: string;
 	updatedAt?: number;
+	cloudflare?: CloudflareTunnelStatus;
 }
 
 export interface BootServiceStatus {
@@ -80,6 +82,7 @@ export function readBootAgentLiveStatus(): BootAgentLiveStatus {
 			lastHeartbeatAt?: string;
 			lastError?: string;
 			updatedAt?: number;
+			cloudflare?: CloudflareTunnelStatus;
 		};
 		const updatedAt = typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0;
 		const fresh = Date.now() - updatedAt < 18_000;
@@ -91,6 +94,7 @@ export function readBootAgentLiveStatus(): BootAgentLiveStatus {
 			lastHeartbeatAt: parsed.lastHeartbeatAt,
 			lastError: parsed.lastError,
 			updatedAt,
+			cloudflare: fresh ? parsed.cloudflare : undefined,
 		};
 	} catch {
 		return { alive: false, connected: false, relayWsUrl: '' };
@@ -165,6 +169,13 @@ function buildBootConfigPayload(state: DesktopPersistedState) {
 			allowRestart: true,
 			allowShutdown: true,
 		},
+		cloudflareTunnel: state.cloudflareTunnel?.token
+			? {
+					enabled: Boolean(state.cloudflareTunnel.enabled),
+					token: state.cloudflareTunnel.token,
+					hostname: state.cloudflareTunnel.hostname,
+				}
+			: { enabled: false },
 	};
 }
 

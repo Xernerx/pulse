@@ -1,6 +1,5 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
-import nodeNet from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -31,6 +30,7 @@ import {
 import { createRelayServer } from '@xernerx/pulse-relay-core';
 import type { ConsolePlatform, DeviceCapabilities, DeviceType, PowerAction, PowerPolicy, PulseLocalePreference } from '@xernerx/pulse-shared';
 import { disableBootAgentConfig, getBootServiceStatus, readBootAgentLiveStatus, setWindowsBootService, syncBootAgentConfig } from './boot-service';
+import { createCloudflareManager, extractCloudflareTunnelToken, type CloudflareTunnelStatus } from './cloudflare';
 
 protocol.registerSchemesAsPrivileged([
 	{
@@ -68,6 +68,11 @@ export interface DesktopPersistedState {
 		vscode: boolean;
 		rdp: boolean;
 	};
+	cloudflareTunnel?: {
+		enabled: boolean;
+		token?: string;
+		hostname?: string;
+	};
 }
 
 const DEFAULT_STATE: DesktopPersistedState = {
@@ -97,159 +102,60 @@ let localRelayServer: Awaited<ReturnType<typeof createRelayServer>> | null = nul
 let cachedWolStatus: Awaited<ReturnType<typeof getWindowsWolStatus>> | null = null;
 let wolStatusPromise: Promise<Awaited<ReturnType<typeof getWindowsWolStatus>>> | null = null;
 let cachedWallpaper: { filePath: string; mtimeMs: number; size: number; dataUrl: string } | null = null;
-const activeCloudflaredTunnels = new Map<string, { proc: ChildProcess; port: number; hostname: string }>();
+let cloudflareManager: ReturnType<typeof createCloudflareManager> | null = null;
 
-async function findCloudflaredBinary(): Promise<string | null> {
-	const candidates =
-		process.platform === 'win32'
-			? [
-					'C:\\Program Files (x86)\\cloudflared\\cloudflared.exe',
-					'C:\\Program Files\\cloudflared\\cloudflared.exe',
-					path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WinGet', 'Links', 'cloudflared.exe'),
-					path.join(process.env.USERPROFILE || '', 'scoop', 'shims', 'cloudflared.exe'),
-				]
-			: ['/opt/homebrew/bin/cloudflared', '/usr/local/bin/cloudflared', '/usr/bin/cloudflared'];
-
-	for (const candidate of candidates) {
-		if (candidate && fs.existsSync(candidate)) {
-			return candidate;
-		}
-	}
-
-	try {
-		const cmd = process.platform === 'win32' ? 'where.exe' : 'which';
-		const { stdout } = await execFileAsync(cmd, ['cloudflared'], { timeout: 2500, windowsHide: true });
-		const found = stdout
-			.split(/\r?\n/)
-			.map((line) => line.trim())
-			.find((line) => Boolean(line) && fs.existsSync(line));
-		return found || null;
-	} catch {
-		return null;
-	}
-}
-
-function getFreeLocalPort(): Promise<number> {
-	return new Promise((resolve, reject) => {
-		const srv = nodeNet.createServer();
-		srv.unref();
-		srv.on('error', reject);
-		srv.listen(0, '127.0.0.1', () => {
-			const addr = srv.address();
-			if (!addr || typeof addr === 'string') {
-				srv.close(() => reject(new Error('Could not allocate local port')));
-				return;
-			}
-			const { port } = addr;
-			srv.close(() => resolve(port));
+function getCloudflareManager() {
+	if (!cloudflareManager) {
+		const programDataBase = path.join(process.env.ProgramData || 'C:\\ProgramData', 'Xernerx Pulse');
+		cloudflareManager = createCloudflareManager({
+			installBaseDir: app.getPath('userData'),
+			extraSearchDirs: process.platform === 'win32' ? [programDataBase] : [],
+			onStatusChange: (next) => {
+				mainWindow?.webContents.send('pulse:cloudflareStatus', getEffectiveCloudflareStatus(next));
+			},
 		});
-	});
+	}
+	return cloudflareManager;
 }
 
-function probeLocalTcpPort(port: number, timeoutMs = 400): Promise<boolean> {
-	return new Promise((resolve) => {
-		const sock = new nodeNet.Socket();
-		let settled = false;
-		const finish = (ok: boolean) => {
-			if (settled) return;
-			settled = true;
-			try {
-				sock.destroy();
-			} catch {}
-			resolve(ok);
-		};
-		sock.setTimeout(timeoutMs);
-		sock.once('connect', () => finish(true));
-		sock.once('timeout', () => finish(false));
-		sock.once('error', () => finish(false));
-		sock.connect(port, '127.0.0.1');
-	});
-}
-
-async function ensureCloudflaredRdpTunnel(hostname: string): Promise<{ ok: boolean; port?: number; missingCloudflared?: boolean; error?: string }> {
-	const normalizedHost = hostname
-		.trim()
-		.replace(/^(https?|rdp):\/\//i, '')
-		.replace(/\/.*$/, '');
-	if (!normalizedHost) {
-		return { ok: false, error: 'Missing Cloudflare Access hostname' };
-	}
-
-	const existing = activeCloudflaredTunnels.get(normalizedHost);
-	if (existing && existing.proc.exitCode === null && !existing.proc.killed) {
-		if (await probeLocalTcpPort(existing.port, 500)) {
-			return { ok: true, port: existing.port };
-		}
-		try {
-			existing.proc.kill();
-		} catch {}
-		activeCloudflaredTunnels.delete(normalizedHost);
-	}
-
-	const bin = await findCloudflaredBinary();
-	if (!bin) {
+function getEffectiveCloudflareStatus(localOverride?: CloudflareTunnelStatus) {
+	const state = loadState();
+	const bootLive = readBootAgentLiveStatus();
+	if (bootLive.alive && bootLive.cloudflare && (bootLive.cloudflare.enabled || bootLive.cloudflare.running)) {
 		return {
-			ok: false,
-			missingCloudflared: true,
-			error: 'cloudflared is not installed (install via: winget install Cloudflare.cloudflared)',
+			...bootLive.cloudflare,
+			configured: Boolean(state.cloudflareTunnel?.token) || bootLive.cloudflare.configured,
+			hostname: state.cloudflareTunnel?.hostname || bootLive.cloudflare.hostname,
+			managedByBootService: true,
 		};
 	}
-
-	const port = await getFreeLocalPort();
-	let stderrTail = '';
-	const proc = spawn(bin, ['access', 'rdp', '--hostname', normalizedHost, '--url', `127.0.0.1:${port}`], {
-		stdio: ['ignore', 'pipe', 'pipe'],
-		windowsHide: true,
-	});
-
-	proc.stderr?.on('data', (chunk: Buffer) => {
-		stderrTail = `${stderrTail}${chunk.toString('utf8')}`.slice(-400);
-	});
-	proc.stdout?.on('data', (chunk: Buffer) => {
-		stderrTail = `${stderrTail}${chunk.toString('utf8')}`.slice(-400);
-	});
-
-	proc.on('exit', () => {
-		const cur = activeCloudflaredTunnels.get(normalizedHost);
-		if (cur?.proc === proc) {
-			activeCloudflaredTunnels.delete(normalizedHost);
-		}
-	});
-
-	activeCloudflaredTunnels.set(normalizedHost, { proc, port, hostname: normalizedHost });
-
-	const deadline = Date.now() + 8000;
-	while (Date.now() < deadline) {
-		if (proc.exitCode !== null) {
-			activeCloudflaredTunnels.delete(normalizedHost);
-			return {
-				ok: false,
-				error: stderrTail.trim() || `cloudflared exited with code ${proc.exitCode}`,
-			};
-		}
-		if (await probeLocalTcpPort(port, 300)) {
-			return { ok: true, port };
-		}
-		await new Promise((r) => setTimeout(r, 180));
-	}
-
-	try {
-		proc.kill();
-	} catch {}
-	activeCloudflaredTunnels.delete(normalizedHost);
+	const base = localOverride ?? getCloudflareManager().getStatus();
 	return {
-		ok: false,
-		error: stderrTail.trim() || 'Timed out waiting for cloudflared RDP tunnel to listen',
+		...base,
+		configured: Boolean(state.cloudflareTunnel?.token) || base.configured,
+		hostname: state.cloudflareTunnel?.hostname || base.hostname,
+		managedByBootService: false,
 	};
 }
 
-function stopAllCloudflaredTunnels() {
-	for (const entry of activeCloudflaredTunnels.values()) {
-		try {
-			entry.proc.kill();
-		} catch {}
+async function syncCloudflareFromState(state: DesktopPersistedState) {
+	const bootLive = readBootAgentLiveStatus();
+	const mgr = getCloudflareManager();
+	if (bootLive.alive && state.cloudflareTunnel?.enabled && state.cloudflareTunnel?.token) {
+		// Pre-login Boot Service owns the tunnel daemon; keep Desktop daemon stopped to avoid duplicate connections
+		await mgr.sync({ enabled: false, hostname: state.cloudflareTunnel.hostname });
+		const effective = getEffectiveCloudflareStatus();
+		mainWindow?.webContents.send('pulse:cloudflareStatus', effective);
+		return effective;
 	}
-	activeCloudflaredTunnels.clear();
+	const next = await mgr.sync({
+		enabled: Boolean(state.cloudflareTunnel?.enabled),
+		token: state.cloudflareTunnel?.token,
+		hostname: state.cloudflareTunnel?.hostname,
+	});
+	const effective = getEffectiveCloudflareStatus(next);
+	mainWindow?.webContents.send('pulse:cloudflareStatus', effective);
+	return effective;
 }
 
 async function resolveDesktopWallpaperCandidates(): Promise<string[]> {
@@ -376,6 +282,13 @@ function loadState(): DesktopPersistedState {
 			relayWsUrl: isStaleDevRelay ? DEFAULT_STATE.relayWsUrl : raw.relayWsUrl || DEFAULT_STATE.relayWsUrl,
 			authToken,
 			deviceToken: decryptSecret(raw.deviceToken),
+			cloudflareTunnel: raw.cloudflareTunnel
+				? {
+						enabled: Boolean(raw.cloudflareTunnel.enabled),
+						token: decryptSecret(raw.cloudflareTunnel.token),
+						hostname: raw.cloudflareTunnel.hostname,
+					}
+				: undefined,
 		};
 	} catch {
 		return { ...DEFAULT_STATE };
@@ -389,6 +302,13 @@ function saveState(partial: Partial<DesktopPersistedState>): DesktopPersistedSta
 		...merged,
 		authToken: encryptSecret(merged.authToken),
 		deviceToken: encryptSecret(merged.deviceToken),
+		cloudflareTunnel: merged.cloudflareTunnel
+			? {
+					enabled: Boolean(merged.cloudflareTunnel.enabled),
+					token: encryptSecret(merged.cloudflareTunnel.token),
+					hostname: merged.cloudflareTunnel.hostname,
+				}
+			: undefined,
 	};
 	fs.mkdirSync(path.dirname(getStateFilePath()), { recursive: true });
 	fs.writeFileSync(getStateFilePath(), JSON.stringify(toDisk, null, 2), 'utf8');
@@ -464,6 +384,9 @@ function startAgentFromState(state: DesktopPersistedState) {
 				if (nextStatus.connected !== agentStatus.connected || nextStatus.lastHeartbeatAt !== agentStatus.lastHeartbeatAt) {
 					agentStatus = nextStatus;
 					mainWindow?.webContents.send('pulse:agentStatus', agentStatus);
+				}
+				if (latest.cloudflare) {
+					mainWindow?.webContents.send('pulse:cloudflareStatus', getEffectiveCloudflareStatus());
 				}
 			}, 4000);
 		}
@@ -727,7 +650,18 @@ function registerIpcHandlers() {
 		mainWindow?.close();
 	});
 
-	ipcMain.handle('pulse:loadState', () => loadState());
+	ipcMain.handle('pulse:loadState', () => {
+		const st = loadState();
+		return {
+			...st,
+			cloudflareTunnel: st.cloudflareTunnel
+				? {
+						enabled: Boolean(st.cloudflareTunnel.enabled),
+						hostname: st.cloudflareTunnel.hostname,
+					}
+				: undefined,
+		};
+	});
 
 	ipcMain.handle('pulse:saveState', (_event, partial: Partial<DesktopPersistedState>) => {
 		const prev = loadState();
@@ -836,9 +770,32 @@ function registerIpcHandlers() {
 		const bundledScript = path.join(__dirname, 'boot-agent.js');
 		const res = await setWindowsBootService(enabled, currentState, bundledScript, process.execPath);
 		if (res.ok) {
-			startAgentFromState(loadState());
+			const freshState = loadState();
+			startAgentFromState(freshState);
+			void syncCloudflareFromState(freshState);
 		}
 		return res;
+	});
+
+	ipcMain.handle('pulse:getCloudflareStatus', () => getEffectiveCloudflareStatus());
+
+	ipcMain.handle('pulse:configureCloudflareTunnel', async (_event, input: { enabled: boolean; token?: string; hostname?: string; clearToken?: boolean }) => {
+		const prev = loadState();
+		const incomingToken = input.clearToken ? undefined : input.token !== undefined ? extractCloudflareTunnelToken(input.token) || undefined : prev.cloudflareTunnel?.token;
+		const nextHostname =
+			input.hostname !== undefined
+				? input.hostname
+						.trim()
+						.replace(/^(https?|rdp):\/\//i, '')
+						.replace(/\/.*$/, '') || undefined
+				: prev.cloudflareTunnel?.hostname;
+		const nextEnabled = Boolean(input.enabled && incomingToken);
+
+		const updated = saveState({
+			cloudflareTunnel: incomingToken || nextHostname ? { enabled: nextEnabled, token: incomingToken, hostname: nextHostname } : undefined,
+		});
+		syncBootAgentConfig(updated);
+		return syncCloudflareFromState(updated);
 	});
 
 	ipcMain.handle('pulse:getAgentStatus', () => agentStatus);
@@ -945,12 +902,11 @@ function registerIpcHandlers() {
 		const mode = target.mode || 'direct';
 
 		if (mode === 'cloudflare') {
-			const tunnel = await ensureCloudflaredRdpTunnel(target.host);
+			const tunnel = await getCloudflareManager().openAccessRdpProxy(target.host);
 			if (!tunnel.ok || !tunnel.port) {
 				return {
 					ok: false,
 					via: 'cloudflare' as const,
-					missingCloudflared: tunnel.missingCloudflared,
 					error: tunnel.error || 'Failed to start Cloudflare RDP tunnel',
 				};
 			}
@@ -993,6 +949,9 @@ if (!gotSingleInstanceLock) {
 		if (initial.deviceId && initial.siteId && initial.userId) {
 			startAgentFromState(initial);
 		}
+		if (initial.cloudflareTunnel?.enabled && initial.cloudflareTunnel?.token) {
+			void syncCloudflareFromState(initial);
+		}
 
 		const startedHidden = process.argv.includes('--hidden') || Boolean(app.getLoginItemSettings().wasOpenedAsHidden);
 		if (startedHidden) {
@@ -1008,6 +967,6 @@ if (!gotSingleInstanceLock) {
 app.on('before-quit', () => {
 	isQuitting = true;
 	stopBootStatusMirror();
-	stopAllCloudflaredTunnels();
+	cloudflareManager?.stopAll();
 	activeAgent?.stop();
 });

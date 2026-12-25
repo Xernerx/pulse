@@ -79,7 +79,7 @@ import {
 	XernerxLogo,
 } from '@xernerx/pulse-ui';
 import { PermissionWizard, type WizardCompletionPayload } from '@/components/PermissionWizard';
-import type { AgentStatusSnapshot, DesktopPersistedState, SystemInfoSnapshot } from '@/types';
+import type { AgentStatusSnapshot, CloudflareTunnelStatusSnapshot, DesktopPersistedState, SystemInfoSnapshot } from '@/types';
 
 type ActiveTab = 'devices' | 'networks' | 'scanner' | 'this-machine';
 
@@ -281,6 +281,16 @@ export default function DesktopAppPage() {
 	const [showWizard, setShowWizard] = useState(false);
 	const [showDownloads, setShowDownloads] = useState(false);
 	const [rdpConfigDevice, setRdpConfigDevice] = useState<Device | null>(null);
+	const [cfStatus, setCfStatus] = useState<CloudflareTunnelStatusSnapshot>({
+		enabled: false,
+		configured: false,
+		running: false,
+		connected: false,
+		downloading: false,
+	});
+	const [cfTokenInput, setCfTokenInput] = useState('');
+	const [cfHostInput, setCfHostInput] = useState('');
+	const [cfBusy, setCfBusy] = useState(false);
 	const [updateInfo, setUpdateInfo] = useState<{
 		checking: boolean;
 		latestVersion?: string;
@@ -952,6 +962,7 @@ export default function DesktopAppPage() {
 	useEffect(() => {
 		let unsubAgent = () => {};
 		let unsubMax = () => {};
+		let unsubCf = () => {};
 		async function init() {
 			const initialSites = loadLocalSites();
 			const initialDevices = loadLocalDevices();
@@ -967,14 +978,17 @@ export default function DesktopAppPage() {
 			}
 
 			if (window.pulseDesktop) {
-				const [loaded, sysInfo, status, srvStatus, maximized] = await Promise.all([
+				const [loaded, sysInfo, status, srvStatus, maximized, cfInitial] = await Promise.all([
 					window.pulseDesktop.loadState(),
 					window.pulseDesktop.getSystemInfo(),
 					window.pulseDesktop.getAgentStatus(),
 					window.pulseDesktop.getLocalServerStatus(),
 					window.pulseDesktop.windowIsMaximized?.() ?? Promise.resolve(false),
+					window.pulseDesktop.getCloudflareStatus?.() ?? Promise.resolve({ enabled: false, configured: false, running: false, connected: false, downloading: false }),
 				]);
 				setState(loaded);
+				setCfStatus(cfInitial);
+				setCfHostInput(loaded.cloudflareTunnel?.hostname || cfInitial.hostname || '');
 				if (loaded.actionButtons) {
 					const mergedBtns: ActionButtonsPrefs = {
 						ssh: Boolean(loaded.actionButtons.ssh),
@@ -996,6 +1010,7 @@ export default function DesktopAppPage() {
 				setIsMaximized(Boolean(maximized));
 				unsubAgent = window.pulseDesktop.onAgentStatus((next) => setAgentStatus(next));
 				unsubMax = window.pulseDesktop.onWindowMaximized?.((next) => setIsMaximized(next)) ?? (() => {});
+				unsubCf = window.pulseDesktop.onCloudflareStatus?.((next) => setCfStatus(next)) ?? (() => {});
 
 				clientRef.current.setBaseUrls({
 					apiBaseUrl: loaded.apiBaseUrl || DEFAULT_CLOUD_API,
@@ -1045,6 +1060,7 @@ export default function DesktopAppPage() {
 		return () => {
 			unsubAgent();
 			unsubMax();
+			unsubCf();
 		};
 	}, [refreshCloudData]);
 
@@ -1999,6 +2015,101 @@ export default function DesktopAppPage() {
 			showToast('ok', t('toast.settingSaved'));
 		} catch (err) {
 			showToast('err', err instanceof Error ? err.message : 'Update failed');
+		}
+	};
+
+	const handleSaveCloudflareTunnel = async (forceEnable?: boolean) => {
+		if (!window.pulseDesktop?.configureCloudflareTunnel) return;
+		const trimmedToken = cfTokenInput.trim();
+		const trimmedHost = cfHostInput
+			.trim()
+			.replace(/^(https?|rdp):\/\//i, '')
+			.replace(/\/.*$/, '');
+		const hasToken = Boolean(trimmedToken || cfStatus.configured);
+		const nextEnabled = forceEnable !== undefined ? forceEnable : hasToken ? true : cfStatus.enabled;
+
+		if (nextEnabled && !hasToken) {
+			showToast('err', t('cf.needsToken'));
+			return;
+		}
+
+		setCfBusy(true);
+		try {
+			const nextStatus = await window.pulseDesktop.configureCloudflareTunnel({
+				enabled: nextEnabled,
+				...(trimmedToken ? { token: trimmedToken } : {}),
+				hostname: trimmedHost,
+			});
+			setCfStatus(nextStatus);
+			if (trimmedToken) setCfTokenInput('');
+
+			// Automatically sync this machine's Remote RDP hostname so RDP button works immediately
+			if (trimmedHost) {
+				const localMac = systemInfo?.netInfo?.macAddress?.toUpperCase();
+				const selfDevice = devices.find((d) => (state.deviceId && d.id === state.deviceId) || (localMac && d.macAddress.toUpperCase() === localMac));
+				if (selfDevice && (selfDevice.rdpHost !== trimmedHost || selfDevice.rdpMode !== 'cloudflare')) {
+					await handleSaveRemoteRdp(selfDevice, {
+						rdpHost: trimmedHost,
+						rdpPort: selfDevice.rdpPort || 3389,
+						rdpMode: 'cloudflare',
+					});
+				}
+			}
+
+			if (nextStatus.lastError) {
+				showToast('err', nextStatus.lastError);
+			} else if (nextEnabled) {
+				showToast('ok', t('cf.startedToast'));
+			} else {
+				showToast('ok', t('cf.savedToast'));
+			}
+		} catch (err) {
+			showToast('err', err instanceof Error ? err.message : 'Failed to update Cloudflare Tunnel');
+		} finally {
+			setCfBusy(false);
+		}
+	};
+
+	const handleToggleCloudflareTunnel = async (nextEnabled: boolean) => {
+		if (!window.pulseDesktop?.configureCloudflareTunnel) return;
+		if (nextEnabled && !cfStatus.configured && !cfTokenInput.trim()) {
+			showToast('err', t('cf.needsToken'));
+			return;
+		}
+		setCfBusy(true);
+		try {
+			const nextStatus = await window.pulseDesktop.configureCloudflareTunnel({
+				enabled: nextEnabled,
+				...(cfTokenInput.trim() ? { token: cfTokenInput.trim() } : {}),
+				hostname: cfHostInput.trim(),
+			});
+			setCfStatus(nextStatus);
+			if (cfTokenInput.trim()) setCfTokenInput('');
+			showToast('ok', nextEnabled ? t('cf.startedToast') : t('cf.stoppedToast'));
+		} catch (err) {
+			showToast('err', err instanceof Error ? err.message : 'Cloudflare Tunnel error');
+		} finally {
+			setCfBusy(false);
+		}
+	};
+
+	const handleClearCloudflareTunnel = async () => {
+		if (!window.pulseDesktop?.configureCloudflareTunnel) return;
+		setCfBusy(true);
+		try {
+			const nextStatus = await window.pulseDesktop.configureCloudflareTunnel({
+				enabled: false,
+				clearToken: true,
+				hostname: '',
+			});
+			setCfStatus(nextStatus);
+			setCfTokenInput('');
+			setCfHostInput('');
+			showToast('ok', t('cf.clearedToast'));
+		} catch (err) {
+			showToast('err', err instanceof Error ? err.message : 'Failed to clear Cloudflare Tunnel');
+		} finally {
+			setCfBusy(false);
 		}
 	};
 
@@ -3208,6 +3319,89 @@ export default function DesktopAppPage() {
 												description={t('machine.showRdpDesc')}
 											/>
 										</div>
+
+										{window.pulseDesktop && (
+											<div className="space-y-3 rounded-3xl border border-(--border)/10 bg-(--foreground)/30 p-5 backdrop-blur-md">
+												<div className="flex flex-wrap items-start justify-between gap-2">
+													<div>
+														<div className="flex flex-wrap items-center gap-2">
+															<h3 className="text-sm font-bold text-(--text)">{t('cf.title')}</h3>
+															{cfStatus.downloading ? (
+																<Badge variant="accent">{t('cf.statusDownloading')}</Badge>
+															) : cfStatus.connected ? (
+																<Badge variant="green">
+																	{t('cf.statusLive')}
+																	{cfStatus.managedByBootService ? ` • ${t('cf.statusPreLogin')}` : ''}
+																</Badge>
+															) : cfStatus.running ? (
+																<Badge variant="accent">{t('cf.statusConnecting')}</Badge>
+															) : (
+																<Badge variant="muted">{t('cf.statusStopped')}</Badge>
+															)}
+														</div>
+														<p className="mt-0.5 text-xs text-(--text-muted)">{t('cf.subtitle')}</p>
+													</div>
+												</div>
+
+												<Toggle
+													checked={Boolean(cfStatus.enabled)}
+													onChange={(v) => void handleToggleCloudflareTunnel(v)}
+													label={t('cf.enableLabel')}
+													description={t('cf.enableDesc')}
+												/>
+
+												<div className="space-y-2.5 pt-1">
+													<div>
+														<label className="mb-1 block text-[11px] font-bold tracking-wider uppercase text-(--text-muted)">{t('cf.tokenLabel')}</label>
+														<Input
+															type="password"
+															value={cfTokenInput}
+															onChange={(e) => setCfTokenInput(e.target.value)}
+															placeholder={cfStatus.configured ? t('cf.tokenSavedPlaceholder') : t('cf.tokenPlaceholder')}
+															className="font-mono text-xs"
+														/>
+													</div>
+													<div>
+														<label className="mb-1 block text-[11px] font-bold tracking-wider uppercase text-(--text-muted)">{t('cf.hostLabel')}</label>
+														<Input
+															value={cfHostInput}
+															onChange={(e) => setCfHostInput(e.target.value)}
+															placeholder={t('cf.hostPlaceholder')}
+															className="font-mono text-xs"
+														/>
+													</div>
+												</div>
+
+												<p className="rounded-2xl border border-(--border)/10 bg-(--background)/45 px-3 py-2 text-[11px] leading-relaxed text-(--text-muted)">{t('cf.hint')}</p>
+
+												{cfStatus.lastError && (
+													<div className="rounded-2xl border border-[var(--accent-red)]/35 bg-[var(--accent-red)]/12 px-3 py-2 text-[11px] text-[var(--accent-red)]">
+														{cfStatus.lastError}
+													</div>
+												)}
+
+												<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+													{cfStatus.configured ? (
+														<Button
+															size="sm"
+															variant="ghost"
+															disabled={cfBusy}
+															onClick={() => void handleClearCloudflareTunnel()}
+															className="text-red-400 hover:text-red-300"
+														>
+															<Trash2 className="h-3.5 w-3.5" />
+															<span>{t('cf.clear')}</span>
+														</Button>
+													) : (
+														<div />
+													)}
+													<Button size="sm" loading={cfBusy} onClick={() => void handleSaveCloudflareTunnel(true)}>
+														<Cloud className="h-3.5 w-3.5" />
+														<span>{cfStatus.running ? t('cf.save') : t('cf.saveStart')}</span>
+													</Button>
+												</div>
+											</div>
+										)}
 									</div>
 								</div>
 							)}
