@@ -398,12 +398,19 @@ function ServerStatusHeroRow({
 	);
 }
 
+export interface PanelSidebarServer {
+	id: string;
+	name: string;
+	online: boolean;
+}
+
 export interface ServersViewProps {
 	cloudServers: PanelServer[];
 	serverDevices?: Device[];
 	pulseAuthToken?: string | null;
 	selectedServerId: string | null;
 	onSelectServer: (id: string | null, serverName?: string) => void;
+	onServersChange?: (servers: PanelSidebarServer[]) => void;
 	loading?: boolean;
 	activePanelTab?: PanelNavTab;
 	refreshSignal?: number;
@@ -421,6 +428,7 @@ export function ServersView({
 	pulseAuthToken,
 	selectedServerId,
 	onSelectServer,
+	onServersChange,
 	loading = false,
 	activePanelTab = 'overview',
 	refreshSignal = 0,
@@ -441,6 +449,9 @@ export function ServersView({
 	onPanelStateChangeRef.current = onPanelStateChange;
 	const onSyncServerSharesRef = useRef(onSyncServerShares);
 	onSyncServerSharesRef.current = onSyncServerShares;
+	const onServersChangeRef = useRef(onServersChange);
+	onServersChangeRef.current = onServersChange;
+	const lastNotifiedServersKeyRef = useRef<string>('');
 
 	const [showAdd, setShowAdd] = useState(false);
 	const [newName, setNewName] = useState('');
@@ -588,6 +599,18 @@ export function ServersView({
 		return items;
 	}, [cloudServers, serverDevices, verifiedDeviceIds, localServers]);
 
+	useEffect(() => {
+		const summary: PanelSidebarServer[] = combined.map((c) => ({
+			id: c.id,
+			name: c.name,
+			online: c.online,
+		}));
+		const key = JSON.stringify(summary);
+		if (key === lastNotifiedServersKeyRef.current) return;
+		lastNotifiedServersKeyRef.current = key;
+		onServersChangeRef.current?.(summary);
+	}, [combined]);
+
 	const active = selectedServerId ? (combined.find((c) => c.id === selectedServerId) ?? null) : null;
 
 	const sendPulseSsoToIframe = useCallback(() => {
@@ -633,6 +656,7 @@ export function ServersView({
 		}
 		const onMsg = (event: MessageEvent) => {
 			if (event.origin !== expectedOrigin) return;
+			if (iframeRef.current?.contentWindow && event.source !== iframeRef.current.contentWindow) return;
 			const data = event.data as {
 				type?: string;
 				tab?: PanelNavTab;
@@ -718,6 +742,9 @@ export function ServersView({
 		const next = localServers.filter((s) => s.id !== id);
 		setLocalServers(next);
 		saveLocalPanelServers(next);
+		if (selectedServerId === `local:${id}`) {
+			onSelectServer(null, '');
+		}
 	};
 
 	const openExternal = (url: string) => {
@@ -758,6 +785,7 @@ export function ServersView({
 							src={buildEmbedUrl(active.directUrl)}
 							title={`Xernerx Panel — ${active.name}`}
 							className="h-full w-full border-0 bg-transparent"
+							referrerPolicy="origin"
 							allow="clipboard-read; clipboard-write"
 							onLoad={sendPulseSsoToIframe}
 						/>

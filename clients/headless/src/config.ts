@@ -42,8 +42,8 @@ export function buildDefaultConfig(): HeadlessConfig {
 	const defaultPolicy = getDefaultPowerPolicy(deviceType);
 
 	return {
-		apiBaseUrl: process.env.PULSE_CLOUD_API_URL || DEFAULT_CLOUD_API_URL,
-		relayWsUrl: process.env.PULSE_RELAY_WS_URL || DEFAULT_RELAY_WS_URL,
+		apiBaseUrl: process.env.PULSE_API_URL || process.env.PULSE_CLOUD_API_URL || DEFAULT_CLOUD_API_URL,
+		relayWsUrl: process.env.PULSE_RELAY_URL || process.env.PULSE_RELAY_WS_URL || DEFAULT_RELAY_WS_URL,
 		userId: process.env.PULSE_USER_ID || undefined,
 		deviceId: process.env.PULSE_DEVICE_ID || undefined,
 		siteId: process.env.PULSE_SITE_ID || undefined,
@@ -79,8 +79,8 @@ export function loadHeadlessConfig(): HeadlessConfig {
 		return {
 			...base,
 			...raw,
-			apiBaseUrl: process.env.PULSE_CLOUD_API_URL || raw.apiBaseUrl || base.apiBaseUrl,
-			relayWsUrl: process.env.PULSE_RELAY_WS_URL || raw.relayWsUrl || base.relayWsUrl,
+			apiBaseUrl: process.env.PULSE_API_URL || process.env.PULSE_CLOUD_API_URL || raw.apiBaseUrl || base.apiBaseUrl,
+			relayWsUrl: process.env.PULSE_RELAY_URL || process.env.PULSE_RELAY_WS_URL || raw.relayWsUrl || base.relayWsUrl,
 			userId: process.env.PULSE_USER_ID || raw.userId || base.userId,
 			deviceId: process.env.PULSE_DEVICE_ID || raw.deviceId || base.deviceId,
 			siteId: process.env.PULSE_SITE_ID || raw.siteId || base.siteId,

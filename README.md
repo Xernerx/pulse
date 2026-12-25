@@ -88,14 +88,11 @@ pnpm commit
 
 ---
 
-## 🐳 Deployment & Headless Setup
+## 🐳 Local Node Agents & Cloud Architecture
 
-- **Cloud & Relay (Production):** Deploy `apps/cloud` to Vercel (or `apps/cloud/Dockerfile` on port `4000`) and `services/relay/Dockerfile` on port `5000` behind a TLS reverse proxy / Cloudflare Tunnel (`wss://relay.pulse.xernerx.com`).
-- **Docker Compose:**
-    ```bash
-    docker compose up -d --build
-    ```
-- **Headless Bridge (`clients/headless`):** Run as a lightweight Node.js service (`systemd` / Scheduled Task) and open `http://<host-ip>:4050` for one-step enrollment, power policy controls, and live telemetry.
+- **Pulse Cloud & Pulse Relay (Xernerx-Hosted):** Official [`pulse.xernerx.com`](https://pulse.xernerx.com) and `wss://relay.pulse.xernerx.com` are operated exclusively by **Xernerx Studios** under the Xernerx Studios Proprietary & SaaS License v1.3 (end-user self-hosting of Cloud & Relay is not permitted).
+- **Headless Bridge (`clients/headless` `:4050`):** Self-hostable local node agent for your own LAN. Run as a lightweight Node.js service (`systemd` / Scheduled Task / Docker) and open `http://<host-ip>:4050` for one-step enrollment with Pulse Cloud, power policy controls, and live telemetry.
+- **Desktop & Mobile Clients:** Work 100% locally on your LAN with zero account required, or optionally link to official Pulse Cloud for remote wake and cross-device sync.
 
 ---
 
@@ -120,7 +117,7 @@ pnpm commit
 
 ## 📄 License & Legal Policies
 
-All software, code, branding, and materials contained within this repository are the exclusive property of **Xernerx Studios** or its licensors, governed by the **[Xernerx Studios Proprietary & SaaS License v1.2](https://xernerx.com/license)**. Unauthorized reproduction, distribution, or commercial exploitation is strictly prohibited. See [`LICENSE`](./LICENSE) for full terms.
+All software, code, branding, and materials contained within this repository are the exclusive property of **Xernerx Studios** or its licensors, governed by the **[Xernerx Studios Proprietary & SaaS License v1.3](https://xernerx.com/license)**. Unauthorized reproduction, distribution, or commercial exploitation is strictly prohibited. See [`LICENSE`](./LICENSE) for full terms.
 
 - **Terms of Service:** [https://xernerx.com/terms](https://xernerx.com/terms)
 - **Privacy Policy:** [https://xernerx.com/privacy](https://xernerx.com/privacy)

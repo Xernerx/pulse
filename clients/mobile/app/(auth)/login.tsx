@@ -13,14 +13,12 @@ export default function CloudSyncLoginScreen() {
 	const router = useRouter();
 	const { palette } = useXernerxTheme();
 	const { t } = usePulseI18n();
-	const { apiBaseUrl, relayWsUrl, login } = usePulseSession();
+	const { login } = usePulseSession();
 
 	const [mode, setMode] = useState<'login' | 'register'>('login');
-	const [showSelfHost, setShowSelfHost] = useState(false);
-	const [apiInput, setApiInput] = useState(apiBaseUrl || DEFAULT_CLOUD_API_URL);
-	const [relayInput, setRelayInput] = useState(relayWsUrl || DEFAULT_CLOUD_RELAY_URL);
 	const [username, setUsername] = useState('');
 	const [password, setPassword] = useState('');
+	const [acceptedTerms, setAcceptedTerms] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 
@@ -34,11 +32,15 @@ export default function CloudSyncLoginScreen() {
 			setError(t('modal.passwordTooShort'));
 			return;
 		}
+		if (mode === 'register' && !acceptedTerms) {
+			setError(t('legal.mustAgreeTerms'));
+			return;
+		}
 		setBusy(true);
 		try {
 			await login({
-				apiBaseUrl: showSelfHost ? apiInput.trim() : DEFAULT_CLOUD_API_URL,
-				relayWsUrl: showSelfHost ? relayInput.trim() : DEFAULT_CLOUD_RELAY_URL,
+				apiBaseUrl: DEFAULT_CLOUD_API_URL,
+				relayWsUrl: DEFAULT_CLOUD_RELAY_URL,
 				username: username.trim(),
 				password,
 				mode,
@@ -119,31 +121,40 @@ export default function CloudSyncLoginScreen() {
 							);
 						})()}
 
-					<Pressable onPress={() => setShowSelfHost((v) => !v)} style={styles.advancedToggle}>
-						<Text style={[styles.advancedText, { color: palette.textMuted }]}>
-							{showSelfHost ? '▾' : '▸'} {t('modal.advancedSelfHost')}
-						</Text>
-					</Pressable>
-
-					{showSelfHost && (
-						<View style={[styles.selfHostBox, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}>
-							<Text style={[styles.label, { color: palette.textMuted }]}>{t('modal.cloudApiUrl')}</Text>
-							<TextInput
-								value={apiInput}
-								onChangeText={setApiInput}
-								autoCapitalize="none"
-								autoCorrect={false}
-								style={[styles.input, { backgroundColor: palette.cardSurface, borderColor: palette.borderSubtle, color: palette.text, fontFamily: FONTS.mono }]}
-							/>
-							<Text style={[styles.label, { color: palette.textMuted }]}>{t('modal.relayWsUrl')}</Text>
-							<TextInput
-								value={relayInput}
-								onChangeText={setRelayInput}
-								autoCapitalize="none"
-								autoCorrect={false}
-								style={[styles.input, { backgroundColor: palette.cardSurface, borderColor: palette.borderSubtle, color: palette.text, fontFamily: FONTS.mono }]}
-							/>
-						</View>
+					{mode === 'register' && (
+						<Pressable
+							onPress={() => setAcceptedTerms((v) => !v)}
+							style={[
+								styles.consentRow,
+								{
+									backgroundColor: palette.wellSurface,
+									borderColor: acceptedTerms ? palette.accent : palette.borderSubtle,
+								},
+							]}
+						>
+							<View
+								style={[
+									styles.checkbox,
+									{
+										borderColor: acceptedTerms ? palette.accent : palette.textMuted,
+										backgroundColor: acceptedTerms ? palette.accent : 'transparent',
+									},
+								]}
+							>
+								{acceptedTerms && <Text style={{ color: palette.accentContrast, fontSize: 11, fontWeight: '800' }}>✓</Text>}
+							</View>
+							<Text style={[styles.consentText, { color: palette.textMuted }]}>
+								{t('legal.registerConsent')}{' '}
+								<Text onPress={() => void Linking.openURL('https://xernerx.com/terms')} style={[styles.legalLink, { color: palette.text }]}>
+									{t('legal.terms')}
+								</Text>{' '}
+								{t('legal.and')}{' '}
+								<Text onPress={() => void Linking.openURL('https://xernerx.com/privacy')} style={[styles.legalLink, { color: palette.text }]}>
+									{t('legal.privacy')}
+								</Text>
+								.
+							</Text>
+						</Pressable>
 					)}
 
 					{error && <Text style={[styles.errorText, { color: palette.accentRed }]}>{error}</Text>}
@@ -162,11 +173,23 @@ export default function CloudSyncLoginScreen() {
 
 					<View style={styles.legalRow}>
 						<Pressable onPress={() => void Linking.openURL('https://xernerx.com/terms')}>
-							<Text style={[styles.legalLink, { color: palette.textMuted }]}>{t('legal.terms')}</Text>
+							<Text style={[styles.legalLink, { color: palette.textMuted }]}>{t('legal.termsShort')}</Text>
 						</Pressable>
 						<Text style={[styles.legalDot, { color: palette.textMuted }]}>·</Text>
 						<Pressable onPress={() => void Linking.openURL('https://xernerx.com/privacy')}>
-							<Text style={[styles.legalLink, { color: palette.textMuted }]}>{t('legal.privacy')}</Text>
+							<Text style={[styles.legalLink, { color: palette.textMuted }]}>{t('legal.privacyShort')}</Text>
+						</Pressable>
+						<Text style={[styles.legalDot, { color: palette.textMuted }]}>·</Text>
+						<Pressable onPress={() => void Linking.openURL('https://xernerx.com/cookies')}>
+							<Text style={[styles.legalLink, { color: palette.textMuted }]}>{t('legal.cookiesShort')}</Text>
+						</Pressable>
+						<Text style={[styles.legalDot, { color: palette.textMuted }]}>·</Text>
+						<Pressable onPress={() => void Linking.openURL('https://xernerx.com/security')}>
+							<Text style={[styles.legalLink, { color: palette.textMuted }]}>{t('legal.securityShort')}</Text>
+						</Pressable>
+						<Text style={[styles.legalDot, { color: palette.textMuted }]}>·</Text>
+						<Pressable onPress={() => void Linking.openURL('https://xernerx.com/license')}>
+							<Text style={[styles.legalLink, { color: palette.textMuted }]}>{t('legal.licenseShort')}</Text>
 						</Pressable>
 					</View>
 				</View>
@@ -198,15 +221,31 @@ const styles = StyleSheet.create({
 		paddingVertical: 10,
 		fontSize: 14,
 	},
-	advancedToggle: { marginTop: 14 },
-	advancedText: { fontSize: 12, fontWeight: '600' },
-	selfHostBox: { marginTop: 8, padding: 12, borderRadius: RADII.control, borderWidth: 1 },
+	consentRow: {
+		marginTop: 14,
+		flexDirection: 'row',
+		alignItems: 'flex-start',
+		gap: 10,
+		padding: 12,
+		borderRadius: RADII.control,
+		borderWidth: 1,
+	},
+	checkbox: {
+		width: 18,
+		height: 18,
+		borderRadius: 5,
+		borderWidth: 1.5,
+		alignItems: 'center',
+		justifyContent: 'center',
+		marginTop: 1,
+	},
+	consentText: { flex: 1, fontSize: 12, lineHeight: 17 },
 	errorText: { fontSize: 12, marginTop: 12, fontWeight: '600' },
 	primaryBtn: { borderRadius: RADII.control, paddingVertical: 14, alignItems: 'center', marginTop: 18 },
 	primaryBtnText: { fontSize: 15, fontWeight: '800' },
 	skipBtn: { marginTop: 14, alignItems: 'center', paddingVertical: 8 },
 	skipBtnText: { fontSize: 12, fontWeight: '600' },
-	legalRow: { marginTop: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+	legalRow: { marginTop: 10, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 6 },
 	legalLink: { fontSize: 11, fontWeight: '600', textDecorationLine: 'underline' },
 	legalDot: { fontSize: 11 },
 });

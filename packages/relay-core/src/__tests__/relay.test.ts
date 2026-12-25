@@ -5,6 +5,8 @@ import { createRelayServer } from '../server.js';
 
 const JWT_SECRET = 'test-pulse-jwt-secret-key-1234567890';
 const INTERNAL_SECRET = 'test-pulse-internal-secret';
+const VALID_DEVICE_TOKEN = 'xp_dev_valid_device_token_123456';
+const VALID_PANEL_TOKEN = 'xp_dev_valid_panel_token_654321';
 
 async function connectMockDevice(
 	wsBaseUrl: string,
@@ -17,6 +19,7 @@ async function connectMockDevice(
 		os: 'windows' | 'linux';
 		macAddress: string;
 		appVersion?: string;
+		deviceToken?: string;
 		capabilities: {
 			wolBridge: boolean;
 			lanScanner: boolean;
@@ -40,6 +43,7 @@ async function connectMockDevice(
 			ws.send(
 				JSON.stringify({
 					type: 'device:hello',
+					deviceToken: VALID_DEVICE_TOKEN,
 					...hello,
 				})
 			);
@@ -66,6 +70,8 @@ describe('Relay Core multi-site bridge dispatch & policy enforcement', () => {
 		relay = await createRelayServer({
 			jwtSecret: JWT_SECRET,
 			internalSecret: INTERNAL_SECRET,
+			verifyDeviceToken: async ({ token }) => token === VALID_DEVICE_TOKEN,
+			verifyPanelToken: async ({ token }) => token === VALID_PANEL_TOKEN,
 			commandTimeoutMs: 1500,
 		});
 		const addr = await relay.start(0, '127.0.0.1');
@@ -314,6 +320,8 @@ describe('Relay Core multi-site bridge dispatch & policy enforcement', () => {
 		const fastRelay = await createRelayServer({
 			jwtSecret: JWT_SECRET,
 			internalSecret: INTERNAL_SECRET,
+			verifyDeviceToken: async ({ token }) => token === VALID_DEVICE_TOKEN,
+			verifyPanelToken: async ({ token }) => token === VALID_PANEL_TOKEN,
 			heartbeatIntervalMs: 80,
 			deviceStaleTimeoutMs: 220,
 		});
@@ -402,6 +410,7 @@ describe('Relay Core multi-site bridge dispatch & policy enforcement', () => {
 						panelPort: 4060,
 						os: 'linux',
 						appVersion: 'panel-0.1.0',
+						serverToken: VALID_PANEL_TOKEN,
 					})
 				);
 			});
@@ -498,5 +507,105 @@ describe('Relay Core multi-site bridge dispatch & policy enforcement', () => {
 		expect(receivedChunk).toBe('hello from linode container');
 		clientWs.close();
 		panelWs.close();
+	});
+
+	it('rejects unauthenticated / wrong-token /ws/device and /ws/panel connections with 4001 without evicting existing sockets', async () => {
+		let legitDeviceClosed = false;
+		const legitDevice = await connectMockDevice(
+			wsBaseUrl,
+			{
+				userId: 'user-dummi',
+				deviceId: 'dev-protected-1',
+				siteId: 'site-home',
+				name: 'Protected PC',
+				deviceType: 'workstation',
+				os: 'windows',
+				macAddress: 'AA:BB:CC:DD:EE:77',
+				capabilities: { wolBridge: true, lanScanner: true, remotePower: true, autostart: true, wolConfigured: true },
+				powerPolicy: { allowSleep: true, allowRestart: true, allowShutdown: true },
+			},
+			() => {}
+		);
+		legitDevice.on('close', () => {
+			legitDeviceClosed = true;
+		});
+
+		// Attacker tries to hijack dev-protected-1 with an invalid deviceToken
+		const deviceCloseCode = await new Promise<number>((resolve, reject) => {
+			const evilWs = new WebSocket(`${wsBaseUrl}/ws/device`);
+			evilWs.once('error', reject);
+			evilWs.once('open', () => {
+				evilWs.send(
+					JSON.stringify({
+						type: 'device:hello',
+						userId: 'user-dummi',
+						deviceId: 'dev-protected-1',
+						siteId: 'site-home',
+						name: 'Hijacker',
+						deviceType: 'workstation',
+						os: 'windows',
+						macAddress: 'AA:BB:CC:DD:EE:77',
+						capabilities: { wolBridge: true, lanScanner: true, remotePower: true, autostart: true, wolConfigured: true },
+						powerPolicy: { allowSleep: true, allowRestart: true, allowShutdown: true },
+						deviceToken: 'xp_dev_wrong_token',
+					})
+				);
+			});
+			evilWs.once('close', (code) => resolve(code));
+		});
+		expect(deviceCloseCode).toBe(4001);
+		expect(legitDeviceClosed).toBe(false);
+		expect(relay.getConnectedDevices('user-dummi').some((d) => d.deviceId === 'dev-protected-1')).toBe(true);
+
+		// Legit panel server connects with valid serverToken
+		let legitPanelClosed = false;
+		const legitPanel = new WebSocket(`${wsBaseUrl}/ws/panel`);
+		await new Promise<void>((resolve, reject) => {
+			legitPanel.once('error', reject);
+			legitPanel.once('open', () => {
+				legitPanel.send(
+					JSON.stringify({
+						type: 'panel:hello',
+						userId: 'user-panel',
+						serverId: 'srv-protected-1',
+						name: 'Protected Panel',
+						panelPort: 4060,
+						os: 'linux',
+						serverToken: VALID_PANEL_TOKEN,
+					})
+				);
+			});
+			legitPanel.on('message', (data) => {
+				const msg = JSON.parse(data.toString('utf8')) as { type?: string };
+				if (msg.type === 'server:welcome') resolve();
+			});
+		});
+		legitPanel.on('close', () => {
+			legitPanelClosed = true;
+		});
+
+		// Attacker tries to hijack srv-protected-1 with missing serverToken
+		const panelCloseCode = await new Promise<number>((resolve, reject) => {
+			const evilPanel = new WebSocket(`${wsBaseUrl}/ws/panel`);
+			evilPanel.once('error', reject);
+			evilPanel.once('open', () => {
+				evilPanel.send(
+					JSON.stringify({
+						type: 'panel:hello',
+						userId: 'user-panel',
+						serverId: 'srv-protected-1',
+						name: 'Hijack Panel',
+						panelPort: 4060,
+						os: 'linux',
+					})
+				);
+			});
+			evilPanel.once('close', (code) => resolve(code));
+		});
+		expect(panelCloseCode).toBe(4001);
+		expect(legitPanelClosed).toBe(false);
+
+		legitDevice.close();
+		legitPanel.close();
 	});
 });

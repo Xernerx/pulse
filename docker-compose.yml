@@ -12,6 +12,7 @@ services:
             HOST: 0.0.0.0
             JWT_SECRET: ${JWT_SECRET:-change-me-to-a-long-random-secret-at-least-32-chars}
             RELAY_INTERNAL_SECRET: ${RELAY_INTERNAL_SECRET:-change-me-shared-internal-relay-secret}
+            PULSE_CLOUD_INTERNAL_URL: http://cloud:4000
             COMMAND_TIMEOUT_MS: ${COMMAND_TIMEOUT_MS:-8000}
 
     cloud:

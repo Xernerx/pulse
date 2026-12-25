@@ -88,6 +88,7 @@ import {
 	XernerxLogo,
 	type PanelEmbedState,
 	type PanelNavTab,
+	type PanelSidebarServer,
 } from '@xernerx/pulse-ui';
 import { PermissionWizard, type WizardCompletionPayload } from '@/components/PermissionWizard';
 import type { AgentStatusSnapshot, CloudflareTunnelStatusSnapshot, DesktopPersistedState, SystemInfoSnapshot } from '@/types';
@@ -305,6 +306,7 @@ export default function DesktopAppPage() {
 	const [panelRefreshSignal, setPanelRefreshSignal] = useState(0);
 	const [selectedPanelServerId, setSelectedPanelServerId] = useState<string | null>(null);
 	const [selectedPanelServerName, setSelectedPanelServerName] = useState<string>('');
+	const [sidebarPanelServers, setSidebarPanelServers] = useState<PanelSidebarServer[]>([]);
 	const [panelEmbedState, setPanelEmbedState] = useState<PanelEmbedState>({
 		tab: 'overview',
 		authenticated: false,
@@ -361,11 +363,9 @@ export default function DesktopAppPage() {
 
 	const [showSyncModal, setShowSyncModal] = useState(false);
 	const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
-	const [showSelfHost, setShowSelfHost] = useState(false);
-	const [apiUrlInput, setApiUrlInput] = useState(DEFAULT_CLOUD_API);
-	const [relayUrlInput, setRelayUrlInput] = useState(DEFAULT_CLOUD_RELAY);
 	const [username, setUsername] = useState('');
 	const [password, setPassword] = useState('');
+	const [acceptedTerms, setAcceptedTerms] = useState(false);
 	const [authError, setAuthError] = useState<string | null>(null);
 	const [authLoading, setAuthLoading] = useState(false);
 
@@ -1047,8 +1047,6 @@ export default function DesktopAppPage() {
 					setLocalePref(loaded.locale);
 					persistLocalLocalePref(loaded.locale);
 				}
-				setApiUrlInput(loaded.apiBaseUrl || DEFAULT_CLOUD_API);
-				setRelayUrlInput(loaded.relayWsUrl || DEFAULT_CLOUD_RELAY);
 				setSystemInfo(sysInfo);
 				setAgentStatus(status);
 				setLocalServer(srvStatus);
@@ -1357,10 +1355,14 @@ export default function DesktopAppPage() {
 			setAuthError(t('modal.passwordTooShort'));
 			return;
 		}
+		if (authMode === 'register' && !acceptedTerms) {
+			setAuthError(t('legal.mustAgreeTerms'));
+			return;
+		}
 		setAuthLoading(true);
 		try {
-			const targetApi = showSelfHost ? apiUrlInput.trim() : DEFAULT_CLOUD_API;
-			const targetRelay = showSelfHost ? relayUrlInput.trim() : DEFAULT_CLOUD_RELAY;
+			const targetApi = DEFAULT_CLOUD_API;
+			const targetRelay = DEFAULT_CLOUD_RELAY;
 
 			clientRef.current.setBaseUrls({ apiBaseUrl: targetApi, relayWsUrl: targetRelay });
 
@@ -2542,37 +2544,69 @@ export default function DesktopAppPage() {
 												{!sidebarCollapsed && <span className="min-w-0 flex-1 truncate">{item.label}</span>}
 											</button>
 
-											{item.id === 'servers' && active && selectedPanelServerId && !sidebarCollapsed && (
-												<div className="ml-4 mt-0.5 mb-1 flex flex-col gap-0.5 border-l border-(--border)/18 pl-2.5">
-													{selectedPanelServerName && (
-														<div className="px-2.5 py-1 text-[10.5px] font-bold tracking-wide uppercase text-(--accent) truncate">{selectedPanelServerName}</div>
-													)}
-													{PANEL_SIDEBAR_ITEMS.filter(
-														(sub) =>
-															!sub.requires ||
-															(sub.requires === 'users' && panelEmbedState.canManageUsers) ||
-															(sub.requires === 'settings' && panelEmbedState.canManageSettings)
-													).map((sub) => {
-														const SubIcon = sub.icon;
-														const subActive = panelSubTab === sub.id;
-														return (
-															<button
-																key={sub.id}
-																type="button"
-																onClick={() => setPanelSubTab(sub.id)}
-																className={`flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
-																	subActive
-																		? 'bg-(--accent)/18 font-semibold text-(--accent)'
-																		: 'font-medium text-(--text-muted) hover:bg-(--foreground)/35 hover:text-(--text)'
-																}`}
-															>
-																<SubIcon className="h-3.5 w-3.5 shrink-0" />
-																<span className="truncate">{sub.label}</span>
-															</button>
-														);
-													})}
-												</div>
-											)}
+											{item.id === 'servers' &&
+												active &&
+												!sidebarCollapsed &&
+												(() => {
+													const list =
+														sidebarPanelServers.length > 0
+															? sidebarPanelServers
+															: selectedPanelServerId && selectedPanelServerName
+																? [{ id: selectedPanelServerId, name: selectedPanelServerName, online: true }]
+																: [];
+													if (list.length === 0) return null;
+													return (
+														<div className="ml-4 mt-0.5 mb-1 flex flex-col gap-0.5 border-l border-(--border)/18 pl-2.5">
+															{list.map((srv) => {
+																const isSelected = selectedPanelServerId === srv.id;
+																return (
+																	<React.Fragment key={srv.id}>
+																		<button
+																			type="button"
+																			title={srv.name}
+																			onClick={() => {
+																				setSelectedPanelServerId(srv.id);
+																				setSelectedPanelServerName(srv.name);
+																				setPanelSubTab('overview');
+																			}}
+																			className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[10.5px] font-bold tracking-wide uppercase transition ${
+																				isSelected ? 'bg-(--accent)/12 text-(--accent)' : 'text-(--text-muted) hover:bg-(--foreground)/35 hover:text-(--text)'
+																			}`}
+																		>
+																			<span className={`h-1.5 w-1.5 shrink-0 rounded-full ${srv.online ? 'bg-[var(--accent-green)]' : 'bg-(--text-muted)/40'}`} />
+																			<span className="truncate">{srv.name}</span>
+																		</button>
+																		{isSelected &&
+																			PANEL_SIDEBAR_ITEMS.filter(
+																				(sub) =>
+																					!sub.requires ||
+																					(sub.requires === 'users' && panelEmbedState.canManageUsers) ||
+																					(sub.requires === 'settings' && panelEmbedState.canManageSettings)
+																			).map((sub) => {
+																				const SubIcon = sub.icon;
+																				const subActive = panelSubTab === sub.id;
+																				return (
+																					<button
+																						key={sub.id}
+																						type="button"
+																						onClick={() => setPanelSubTab(sub.id)}
+																						className={`flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
+																							subActive
+																								? 'bg-(--accent)/18 font-semibold text-(--accent)'
+																								: 'font-medium text-(--text-muted) hover:bg-(--foreground)/35 hover:text-(--text)'
+																						}`}
+																					>
+																						<SubIcon className="h-3.5 w-3.5 shrink-0" />
+																						<span className="truncate">{sub.label}</span>
+																					</button>
+																				);
+																			})}
+																	</React.Fragment>
+																);
+															})}
+														</div>
+													);
+												})()}
 										</React.Fragment>
 									);
 								})}
@@ -2646,30 +2680,27 @@ export default function DesktopAppPage() {
 							</button>
 						)}
 						{!sidebarCollapsed && (
-							<div className="mt-2.5 flex items-center justify-center gap-2 text-[10.5px] text-(--text-muted)">
-								<button
-									type="button"
-									onClick={() =>
-										window.pulseDesktop
-											? void window.pulseDesktop.openExternalUrl('https://xernerx.com/terms')
-											: window.open('https://xernerx.com/terms', '_blank', 'noopener,noreferrer')
-									}
-									className="cursor-pointer transition hover:text-(--text)"
-								>
-									{t('legal.termsShort')}
-								</button>
-								<span aria-hidden="true">·</span>
-								<button
-									type="button"
-									onClick={() =>
-										window.pulseDesktop
-											? void window.pulseDesktop.openExternalUrl('https://xernerx.com/privacy')
-											: window.open('https://xernerx.com/privacy', '_blank', 'noopener,noreferrer')
-									}
-									className="cursor-pointer transition hover:text-(--text)"
-								>
-									{t('legal.privacyShort')}
-								</button>
+							<div className="mt-2.5 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 text-[10px] text-(--text-muted)">
+								{(
+									[
+										['https://xernerx.com/terms', t('legal.termsShort')],
+										['https://xernerx.com/privacy', t('legal.privacyShort')],
+										['https://xernerx.com/cookies', t('legal.cookiesShort')],
+										['https://xernerx.com/security', t('legal.securityShort')],
+										['https://xernerx.com/license', t('legal.licenseShort')],
+									] as const
+								).map(([href, label], idx) => (
+									<React.Fragment key={href}>
+										{idx > 0 && <span aria-hidden="true">·</span>}
+										<button
+											type="button"
+											onClick={() => (window.pulseDesktop ? void window.pulseDesktop.openExternalUrl(href) : window.open(href, '_blank', 'noopener,noreferrer'))}
+											className="cursor-pointer transition hover:text-(--text)"
+										>
+											{label}
+										</button>
+									</React.Fragment>
+								))}
 							</div>
 						)}
 					</div>
@@ -2701,6 +2732,7 @@ export default function DesktopAppPage() {
 										setSelectedPanelServerName(name || '');
 										setPanelSubTab('overview');
 									}}
+									onServersChange={setSidebarPanelServers}
 									activePanelTab={panelSubTab}
 									refreshSignal={panelRefreshSignal}
 									onPanelStateChange={(st) => {
@@ -3855,28 +3887,38 @@ export default function DesktopAppPage() {
 							})()}
 					</div>
 
-					<div>
-						<button
-							type="button"
-							onClick={() => setShowSelfHost((v) => !v)}
-							className="flex cursor-pointer items-center gap-1 text-xs font-semibold text-(--text-muted) hover:text-(--text)"
-						>
-							{showSelfHost ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-							<span>{t('modal.advancedSelfHost')}</span>
-						</button>
-						{showSelfHost && (
-							<div className="mt-2 space-y-2.5 rounded-2xl border border-(--border)/10 bg-(--background)/55 p-3.5">
-								<div>
-									<label className="mb-1 block text-[11px] font-semibold text-(--text-muted)">{t('modal.cloudApiUrl')}</label>
-									<Input value={apiUrlInput} onChange={(e) => setApiUrlInput(e.target.value)} className="font-mono text-xs" />
-								</div>
-								<div>
-									<label className="mb-1 block text-[11px] font-semibold text-(--text-muted)">{t('modal.relayWsUrl')}</label>
-									<Input value={relayUrlInput} onChange={(e) => setRelayUrlInput(e.target.value)} className="font-mono text-xs" />
-								</div>
-							</div>
-						)}
-					</div>
+					{authMode === 'register' && (
+						<label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-(--border)/12 bg-(--background)/45 px-3 py-2.5 text-xs text-(--text-muted)">
+							<input type="checkbox" checked={acceptedTerms} onChange={(e) => setAcceptedTerms(e.target.checked)} className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-(--accent)" />
+							<span className="leading-relaxed">
+								{t('legal.registerConsent')}{' '}
+								<button
+									type="button"
+									onClick={() =>
+										window.pulseDesktop
+											? void window.pulseDesktop.openExternalUrl('https://xernerx.com/terms')
+											: window.open('https://xernerx.com/terms', '_blank', 'noopener,noreferrer')
+									}
+									className="cursor-pointer font-semibold text-(--text) underline decoration-(--border)/40 underline-offset-2 transition hover:text-(--accent)"
+								>
+									{t('legal.terms')}
+								</button>{' '}
+								{t('legal.and')}{' '}
+								<button
+									type="button"
+									onClick={() =>
+										window.pulseDesktop
+											? void window.pulseDesktop.openExternalUrl('https://xernerx.com/privacy')
+											: window.open('https://xernerx.com/privacy', '_blank', 'noopener,noreferrer')
+									}
+									className="cursor-pointer font-semibold text-(--text) underline decoration-(--border)/40 underline-offset-2 transition hover:text-(--accent)"
+								>
+									{t('legal.privacy')}
+								</button>
+								.
+							</span>
+						</label>
+					)}
 
 					{authError && <div className="rounded-2xl border border-[var(--accent-red)]/35 bg-[var(--accent-red)]/12 px-4 py-2.5 text-xs text-[var(--accent-red)]">{authError}</div>}
 

@@ -24,9 +24,15 @@ import {
 	type RelayServerToPanelMessage,
 } from '@xernerx/pulse-shared';
 
+export type RelayTokenVerifier = (params: { id: string; userId: string; token: string }) => Promise<boolean> | boolean;
+
 export interface RelayServerConfig {
 	jwtSecret: string;
 	internalSecret: string;
+	cloudApiUrl?: string;
+	verifyDeviceToken?: RelayTokenVerifier;
+	verifyPanelToken?: RelayTokenVerifier;
+	tokenCacheTtlMs?: number;
 	commandTimeoutMs?: number;
 	heartbeatIntervalMs?: number;
 	deviceStaleTimeoutMs?: number;
@@ -103,7 +109,69 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 	const commandTimeoutMs = config.commandTimeoutMs ?? 8000;
 	const heartbeatIntervalMs = config.heartbeatIntervalMs ?? 15_000;
 	const deviceStaleTimeoutMs = config.deviceStaleTimeoutMs ?? 35_000;
+	const tokenCacheTtlMs = config.tokenCacheTtlMs ?? 60_000;
 	const jwtKey = new TextEncoder().encode(config.jwtSecret);
+	const cloudApiBase = config.cloudApiUrl?.replace(/\/+$/, '');
+	const verifiedTokenCache = new Map<string, number>();
+
+	const verifyWithCloud = async (kind: 'device' | 'panel', id: string, userId: string, token: string): Promise<boolean> => {
+		if (!cloudApiBase) return false;
+		const tokenDigest = crypto.createHash('sha256').update(token).digest('hex');
+		const cacheKey = `${kind}:${id}:${userId}:${tokenDigest}`;
+		const cachedExpiry = verifiedTokenCache.get(cacheKey);
+		if (cachedExpiry && cachedExpiry > Date.now()) {
+			return true;
+		}
+		if (cachedExpiry) {
+			verifiedTokenCache.delete(cacheKey);
+		}
+		try {
+			const res = await fetch(`${cloudApiBase}/api/internal/verify-token`, {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/json',
+					'x-relay-secret': config.internalSecret,
+				},
+				body: JSON.stringify({ kind, id, userId, token }),
+				signal: AbortSignal.timeout(5_000),
+			});
+			if (!res.ok) return false;
+			const data = (await res.json().catch(() => ({}))) as { valid?: boolean };
+			if (data.valid === true) {
+				verifiedTokenCache.set(cacheKey, Date.now() + tokenCacheTtlMs);
+				if (verifiedTokenCache.size > 2000) {
+					const now = Date.now();
+					for (const [k, exp] of verifiedTokenCache.entries()) {
+						if (exp <= now) verifiedTokenCache.delete(k);
+					}
+				}
+				return true;
+			}
+			return false;
+		} catch {
+			return false;
+		}
+	};
+
+	const verifyDeviceAuth = async (params: { id: string; userId: string; token?: string }): Promise<boolean> => {
+		if (!params.token || typeof params.token !== 'string' || params.token.trim().length === 0) {
+			return false;
+		}
+		if (config.verifyDeviceToken) {
+			return Boolean(await config.verifyDeviceToken({ id: params.id, userId: params.userId, token: params.token }));
+		}
+		return verifyWithCloud('device', params.id, params.userId, params.token);
+	};
+
+	const verifyPanelAuth = async (params: { id: string; userId: string; token?: string }): Promise<boolean> => {
+		if (!params.token || typeof params.token !== 'string' || params.token.trim().length === 0) {
+			return false;
+		}
+		if (config.verifyPanelToken) {
+			return Boolean(await config.verifyPanelToken({ id: params.id, userId: params.userId, token: params.token }));
+		}
+		return verifyWithCloud('panel', params.id, params.userId, params.token);
+	};
 
 	const devices = new Map<string, ConnectedDevice>();
 	const panelServers = new Map<string, ConnectedPanelServer>();
@@ -317,7 +385,10 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 
 	const verifyInternalSecret = (headerValue: unknown): boolean => {
 		if (typeof headerValue !== 'string') return false;
-		return headerValue === config.internalSecret;
+		const a = Buffer.from(headerValue, 'utf8');
+		const b = Buffer.from(config.internalSecret, 'utf8');
+		if (a.length !== b.length) return false;
+		return crypto.timingSafeEqual(a, b);
 	};
 
 	app.get('/health', async () => {
@@ -335,6 +406,7 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 
 	app.get('/ws/device', { websocket: true }, (socket) => {
 		let registeredDeviceId: string | null = null;
+		let authenticating = false;
 
 		socket.on('pong', () => {
 			if (!registeredDeviceId) return;
@@ -346,7 +418,7 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 			}
 		});
 
-		socket.on('message', (rawData) => {
+		socket.on('message', async (rawData) => {
 			let json: unknown;
 			try {
 				json = JSON.parse(rawData.toString('utf8'));
@@ -359,50 +431,71 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 			const msg = parsed.data;
 
 			if (msg.type === 'device:hello') {
-				const now = new Date().toISOString();
-				const existing = devices.get(msg.deviceId);
-				if (existing && existing.socket !== socket) {
-					try {
-						existing.socket.close(4009, 'Superseded by another connection');
-					} catch {
-						// ignore
+				if (authenticating) return;
+				authenticating = true;
+				try {
+					const valid = await verifyDeviceAuth({
+						id: msg.deviceId,
+						userId: msg.userId,
+						token: msg.deviceToken,
+					});
+					if (!valid) {
+						try {
+							socket.close(4001, 'Invalid or missing device token');
+						} catch {
+							// ignore
+						}
+						return;
 					}
+					if (socket.readyState !== 1) return;
+
+					const now = new Date().toISOString();
+					const existing = devices.get(msg.deviceId);
+					if (existing && existing.socket !== socket) {
+						try {
+							existing.socket.close(4009, 'Superseded by another connection');
+						} catch {
+							// ignore
+						}
+					}
+
+					const connected: ConnectedDevice = {
+						userId: msg.userId,
+						deviceId: msg.deviceId,
+						siteId: msg.siteId,
+						name: msg.name,
+						deviceType: msg.deviceType,
+						os: msg.os,
+						osVersion: msg.osVersion,
+						macAddress: msg.macAddress,
+						capabilities: msg.capabilities,
+						powerPolicy: msg.powerPolicy,
+						roaming: Boolean(msg.roaming),
+						appVersion: msg.appVersion,
+						socket,
+						lastSeenAt: now,
+						lastActivityAtMs: Date.now(),
+						awaitingPong: false,
+						telemetry: existing?.telemetry,
+					};
+
+					devices.set(msg.deviceId, connected);
+					registeredDeviceId = msg.deviceId;
+
+					socket.send(
+						JSON.stringify({
+							type: 'server:welcome',
+							connectedAt: now,
+						} satisfies RelayServerToDeviceMessage)
+					);
+
+					sendToUserClients(msg.userId, {
+						type: 'presence:update',
+						device: toPresence(connected, true),
+					});
+				} finally {
+					authenticating = false;
 				}
-
-				const connected: ConnectedDevice = {
-					userId: msg.userId,
-					deviceId: msg.deviceId,
-					siteId: msg.siteId,
-					name: msg.name,
-					deviceType: msg.deviceType,
-					os: msg.os,
-					osVersion: msg.osVersion,
-					macAddress: msg.macAddress,
-					capabilities: msg.capabilities,
-					powerPolicy: msg.powerPolicy,
-					roaming: Boolean(msg.roaming),
-					appVersion: msg.appVersion,
-					socket,
-					lastSeenAt: now,
-					lastActivityAtMs: Date.now(),
-					awaitingPong: false,
-					telemetry: existing?.telemetry,
-				};
-
-				devices.set(msg.deviceId, connected);
-				registeredDeviceId = msg.deviceId;
-
-				socket.send(
-					JSON.stringify({
-						type: 'server:welcome',
-						connectedAt: now,
-					} satisfies RelayServerToDeviceMessage)
-				);
-
-				sendToUserClients(msg.userId, {
-					type: 'presence:update',
-					device: toPresence(connected, true),
-				});
 				return;
 			}
 
@@ -454,6 +547,7 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 
 	app.get('/ws/panel', { websocket: true }, (socket) => {
 		let registeredServerId: string | null = null;
+		let authenticating = false;
 
 		socket.on('pong', () => {
 			if (!registeredServerId) return;
@@ -463,7 +557,7 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 			}
 		});
 
-		socket.on('message', (rawData) => {
+		socket.on('message', async (rawData) => {
 			let json: unknown;
 			try {
 				json = JSON.parse(rawData.toString('utf8'));
@@ -476,48 +570,69 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 			const msg = parsed.data;
 
 			if (msg.type === 'panel:hello') {
-				const now = new Date().toISOString();
-				const existing = panelServers.get(msg.serverId);
-				if (existing && existing.socket !== socket) {
-					try {
-						existing.socket.close(4009, 'Superseded by another panel connection');
-					} catch {
-						// ignore
+				if (authenticating) return;
+				authenticating = true;
+				try {
+					const valid = await verifyPanelAuth({
+						id: msg.serverId,
+						userId: msg.userId,
+						token: msg.serverToken,
+					});
+					if (!valid) {
+						try {
+							socket.close(4001, 'Invalid or missing server token');
+						} catch {
+							// ignore
+						}
+						return;
 					}
+					if (socket.readyState !== 1) return;
+
+					const now = new Date().toISOString();
+					const existing = panelServers.get(msg.serverId);
+					if (existing && existing.socket !== socket) {
+						try {
+							existing.socket.close(4009, 'Superseded by another panel connection');
+						} catch {
+							// ignore
+						}
+					}
+
+					const connected: ConnectedPanelServer = {
+						userId: msg.userId,
+						serverId: msg.serverId,
+						siteId: msg.siteId ?? null,
+						name: msg.name,
+						hostname: msg.hostname,
+						hostIp: msg.hostIp,
+						lanIp: msg.lanIp,
+						panelPort: msg.panelPort || 4060,
+						panelPublicUrl: msg.panelPublicUrl,
+						appVersion: msg.appVersion,
+						socket,
+						lastSeenAt: now,
+						lastActivityAtMs: Date.now(),
+						awaitingPong: false,
+						telemetry: existing?.telemetry,
+					};
+
+					panelServers.set(msg.serverId, connected);
+					registeredServerId = msg.serverId;
+
+					socket.send(
+						JSON.stringify({
+							type: 'server:welcome',
+							connectedAt: now,
+						} satisfies RelayServerToPanelMessage)
+					);
+
+					sendToUserClients(msg.userId, {
+						type: 'server:presence:update',
+						server: toServerPresence(connected, true),
+					});
+				} finally {
+					authenticating = false;
 				}
-
-				const connected: ConnectedPanelServer = {
-					userId: msg.userId,
-					serverId: msg.serverId,
-					siteId: msg.siteId ?? null,
-					name: msg.name,
-					hostname: msg.hostname,
-					hostIp: msg.hostIp,
-					lanIp: msg.lanIp,
-					panelPort: msg.panelPort || 4060,
-					panelPublicUrl: msg.panelPublicUrl,
-					appVersion: msg.appVersion,
-					socket,
-					lastSeenAt: now,
-					lastActivityAtMs: Date.now(),
-					awaitingPong: false,
-					telemetry: existing?.telemetry,
-				};
-
-				panelServers.set(msg.serverId, connected);
-				registeredServerId = msg.serverId;
-
-				socket.send(
-					JSON.stringify({
-						type: 'server:welcome',
-						connectedAt: now,
-					} satisfies RelayServerToPanelMessage)
-				);
-
-				sendToUserClients(msg.userId, {
-					type: 'server:presence:update',
-					server: toServerPresence(connected, true),
-				});
 				return;
 			}
 

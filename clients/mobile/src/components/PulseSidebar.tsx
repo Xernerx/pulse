@@ -3,6 +3,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, Linking, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Constants from 'expo-constants';
+import mobilePkg from '../../package.json';
 import * as Haptics from 'expo-haptics';
 import { usePathname, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -337,7 +338,7 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 		[close, pathname, router]
 	);
 
-	const currentAppVersion = Constants.expoConfig?.version || '0.1.8';
+	const currentAppVersion = mobilePkg.version || Constants.expoConfig?.version || '0.1.11';
 	const [mobileUpdate, setMobileUpdate] = useState<{ latestVersion?: string; downloadUrl?: string; available: boolean }>({ available: false });
 
 	const isNewerVersion = useCallback((latest?: string | null, current?: string | null): boolean => {

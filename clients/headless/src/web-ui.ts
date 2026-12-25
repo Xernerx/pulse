@@ -483,17 +483,6 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 				<span>Password</span>
 				<input id="loginPass" type="password" autocomplete="current-password" required placeholder="••••••••" />
 			</label>
-			<button type="button" id="toggleAdv" class="muted-link">▸ Advanced: custom Cloud / Relay URL</button>
-			<div id="advBox" class="hidden">
-				<label class="field">
-					<span>Cloud API URL</span>
-					<input id="advApi" type="url" value="${DEFAULT_CLOUD_API_URL}" />
-				</label>
-				<label class="field">
-					<span>Relay WebSocket URL</span>
-					<input id="advRelay" type="url" value="${DEFAULT_RELAY_WS_URL}" />
-				</label>
-			</div>
 			<div class="row" style="justify-content:flex-end;margin-top:8px;">
 				<button id="loginBtn" type="submit" class="primary">Sign in &amp; Continue</button>
 			</div>
@@ -669,8 +658,6 @@ function updateStatusView() {
 			$('cardLogin').classList.remove('hidden');
 			$('cardEnroll').classList.add('hidden');
 		}
-		$('advApi').value = state.config.apiBaseUrl || '${DEFAULT_CLOUD_API_URL}';
-		$('advRelay').value = state.config.relayWsUrl || '${DEFAULT_RELAY_WS_URL}';
 		if (!$('enrollName').value) $('enrollName').value = state.config.name || state.system.hostname || 'pulse-node';
 		$('enrollType').value = state.config.deviceType || 'server';
 	} else {
@@ -701,10 +688,6 @@ async function loadStatus() {
 		showToast('err', err.message);
 	}
 }
-
-$('toggleAdv').addEventListener('click', () => {
-	$('advBox').classList.toggle('hidden');
-});
 
 $('capPower').addEventListener('change', () => {
 	$('enrollPowerPolicy').classList.toggle('hidden', !$('capPower').checked);
@@ -743,8 +726,6 @@ $('loginForm').addEventListener('submit', async (e) => {
 			body: JSON.stringify({
 				username: $('loginUser').value.trim(),
 				password: $('loginPass').value,
-				apiBaseUrl: $('advApi').value.trim(),
-				relayWsUrl: $('advRelay').value.trim(),
 			}),
 		});
 		setupUser = res.user;
@@ -1001,13 +982,13 @@ export function startHeadlessWebUi(controller: HeadlessWebController, options: {
 			}
 
 			if (req.method === 'POST' && url.pathname === '/api/setup/login') {
-				const body = await readJsonBody<{ username?: string; password?: string; apiBaseUrl?: string; relayWsUrl?: string }>(req);
+				const body = await readJsonBody<{ username?: string; password?: string }>(req);
 				if (!body.username || !body.password) {
 					sendJson(res, 400, { error: 'Username and password are required' });
 					return;
 				}
-				const apiBaseUrl = (body.apiBaseUrl || controller.getConfig().apiBaseUrl || DEFAULT_CLOUD_API_URL).replace(/\/+$/, '');
-				const relayWsUrl = (body.relayWsUrl || controller.getConfig().relayWsUrl || DEFAULT_RELAY_WS_URL).trim();
+				const apiBaseUrl = (controller.getConfig().apiBaseUrl || DEFAULT_CLOUD_API_URL).replace(/\/+$/, '');
+				const relayWsUrl = (controller.getConfig().relayWsUrl || DEFAULT_RELAY_WS_URL).trim();
 
 				const client = createWolClient({ apiBaseUrl, relayWsUrl });
 				const auth = await client.login({ username: body.username.trim(), password: body.password });

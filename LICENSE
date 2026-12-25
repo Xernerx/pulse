@@ -1,5 +1,5 @@
 XERNERX STUDIOS PROPRIETARY & SAAS LICENSE
-Version 1.2 — December 2026
+Version 1.3 — December 2026
 
 Copyright (c) 2022-2026 Xernerx Studios. All rights reserved.
 
@@ -7,42 +7,64 @@ This software, source code, documentation, visual design system, brand kit, and
 associated services (collectively, the "Software"), including the Xernerx Suite
 (all 15 *.xernerx.com web applications—Xernerx Home, Xernerx App, Account Hub,
 Developer Portal, Store, Docs, Info & Support Hub, Xernerx Blog, Xernerx Haste,
-Xernerx CDN, Xernerx Translate, Admin, Xernerx Hosting, Xernerx Panel, and
-Xernerx API—plus shared internal packages, backend daemons, and the Xernerx
-Desktop and Mobile Clients), Xernerx Pulse (Pulse Cloud at pulse.xernerx.com,
-Pulse Relay at relay.pulse.xernerx.com, Pulse Desktop, Pulse Mobile, Pulse
-Headless Bridge Daemon, internal @xernerx/pulse-* packages, and brand assets),
-the Xernerx Hosting Node Daemon (Wings), official Discord bots and services
+Xernerx CDN, Xernerx Translate, Admin, Xernerx Hosting, Xernerx Panel control
+plane, and Xernerx API—plus shared internal packages, backend daemons, and the
+Xernerx Desktop and Mobile Clients), Xernerx Pulse (Pulse Cloud at
+pulse.xernerx.com, Pulse Relay at relay.pulse.xernerx.com, Pulse Desktop, Pulse
+Mobile, Pulse Headless Bridge Daemon, internal @xernerx/pulse-* packages, and
+brand assets), standalone Xernerx Panel (Xernerx/panel — @xernerx/panel-daemon,
+@xernerx/panel-web, @xernerx/panel-shared, local-first Docker Manager, Git
+Deployment Engine, and Pulse Slave Node), official Discord bots and services
 (Virtue, YourApps, Metamorphosis, Zodiac, Zodiac Stats, To-Do List Bot, Xernerx
 App, and Xernerx Bot), Xernerx Docs, Xernerx Examples, and Xernerx Organization
 Governance & Brand Assets (.github), are the proprietary property of Xernerx
 Studios ("Licensor").
 
-1. GRANT OF LIMITED SAAS & CLIENT ACCESS
-   Subject to your continuous compliance with this License and the Xernerx
-   Studios Terms of Service (https://xernerx.com/terms), Licensor grants you a
-   limited, non-exclusive, non-transferable, non-sublicensable, revocable
-   license to access and use the Software solely through the official hosted
-   web applications (*.xernerx.com and pulse.xernerx.com), official relay
-   services (relay.pulse.xernerx.com), official Discord bot instances, public
-   REST/WebSocket APIs, and official Desktop, Mobile, and Headless Client
-   binaries distributed by Xernerx Studios.
-
-   Authorized Xernerx Studios staff members, moderators, and translators are
-   granted limited permission to clone, inspect, and execute proprietary
-   repositories solely for internal development, testing, and localization on
-   behalf of Xernerx Studios, subject to the Internal Developer Policy
-   (https://xernerx.com/developer-policy).
+1. GRANT OF LIMITED SAAS, CLIENT & LOCAL NODE AGENT ACCESS
+   (a) Hosted Platforms & Official Client Binaries (Xernerx-Hosted Only):
+       Subject to your continuous compliance with this License and the Xernerx
+       Studios Terms of Service (https://xernerx.com/terms), Licensor grants
+       you a limited, non-exclusive, non-transferable, non-sublicensable,
+       revocable license to access and use the Software through the official
+       hosted web applications (*.xernerx.com and pulse.xernerx.com), official
+       relay services (relay.pulse.xernerx.com), official Discord bot
+       instances, public REST/WebSocket APIs, and official Desktop and Mobile
+       Client binaries distributed by Xernerx Studios.
+   (b) Personal & Internal Self-Hosting of Official Local Node Agents Only:
+       For local node agents expressly distributed by Xernerx Studios for
+       installation on user-owned hardware—specifically and exclusively
+       standalone Xernerx Panel (Xernerx/panel, :4060) and the Xernerx Pulse
+       Headless Bridge Daemon (clients/headless, :4050)—Licensor grants you a
+       limited, non-exclusive, non-transferable, revocable license to install,
+       build, and operate unmodified instances strictly on servers or hardware
+       that you own or are explicitly authorized to administer, solely for your
+       own personal or internal infrastructure management. Multi-server
+       Master/Slave orchestration connects exclusively to the official
+       Xernerx-hosted Pulse Cloud (pulse.xernerx.com) and Pulse Relay
+       (relay.pulse.xernerx.com). This grant does NOT authorize self-hosting
+       Pulse Cloud, Pulse Relay, Xernerx Suite, or any Discord bot, nor does it
+       authorize reselling, white-labeling, redistributing, or operating a
+       public, multi-tenant, or commercial hosting/SaaS service based on the
+       Software.
+   (c) Authorized Team Access: Authorized Xernerx Studios staff members,
+       moderators, and translators are granted limited permission to clone,
+       inspect, and execute proprietary repositories solely for internal
+       development, testing, and localization on behalf of Xernerx Studios,
+       subject to the Internal Developer Policy
+       (https://xernerx.com/developer-policy).
 
 2. STRICT PROHIBITIONS & RESTRICTIONS
-   Except as expressly permitted in writing by Xernerx Studios, you may NOT:
+   Except as expressly permitted in Section 1 or in writing by Xernerx Studios,
+   you may NOT:
    (a) Copy, reproduce, publish, distribute, sublicense, sell, lease, or
        transfer any part of the source code, compiled binaries, database
        schemas, or UI components of the Software to any third party.
-   (b) Host, deploy, or operate a public, private, or commercial instance,
-       clone, fork, or derivative service based on the Software (including
-       competing Discord bots, dashboards, pastebins, translation gateways,
-       hosting panels, Wake-on-LAN / remote-power relay services, or API
+   (b) Host, deploy, or operate any instance of Pulse Cloud, Pulse Relay,
+       Xernerx Suite, or official Discord bots, or operate any public,
+       multi-tenant, commercial, or competing instance, clone, fork, or
+       derivative service based on the Software (including competing Discord
+       bots, dashboards, pastebins, translation gateways, commercial
+       hosting/Docker panels, Wake-on-LAN / remote-power relay brokers, or API
        gateways) without prior written authorization from Xernerx Studios.
    (c) Reverse-engineer, decompile, disassemble, scrape, or attempt to extract
        the source code, underlying algorithms, or private API endpoints of the
@@ -58,9 +80,9 @@ Studios ("Licensor").
    "Xernerx Pulse", "Pulse Cloud", "Pulse Relay", "Xernerx Translate",
    "Xernerx Panel", "Xernerx Hosting", "Xernerx Haste", "Xernerx CDN",
    "Virtue", "YourApps", "Metamorphosis", "Zodiac", "To-Do List Bot", and all
-   static media in `packages/public`, `.github/brand`, and `apps/pulse/brand`.
-   All goodwill generated from the use of Xernerx Studios marks inures
-   exclusively to Xernerx Studios.
+   static media in `packages/public`, `.github/brand`, `apps/pulse/brand`,
+   and `apps/panel/apps/web/public/brand`. All goodwill generated from the
+   use of Xernerx Studios marks inures exclusively to Xernerx Studios.
 
 4. CONTRIBUTOR LICENSE GRANT (CLA)
    By submitting any pull request, code, localization dictionary translation,
@@ -77,9 +99,10 @@ Studios ("Licensor").
    `@xernerx/terminal`, `@xernerx/extension-builder`, and `xernerx`—are
    licensed separately under the Apache License, Version 2.0, and are not
    governed by the proprietary restrictions of this License. Third-party
-   open-source components integrated into hosted services (such as
-   LibreTranslate and Meta NLLB-200) remain subject to their respective
-   upstream open-source licenses.
+   open-source components and container images used alongside the Software
+   (such as LibreTranslate, Meta NLLB-200, Docker Engine, cloudflared, and
+   third-party Docker Hub images) remain subject to their respective upstream
+   licenses.
 
 6. TERMINATION
    This License is effective until terminated. Your rights under this License

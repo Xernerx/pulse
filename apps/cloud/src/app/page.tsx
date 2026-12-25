@@ -66,6 +66,7 @@ import {
 	XernerxLogo,
 	type PanelEmbedState,
 	type PanelNavTab,
+	type PanelSidebarServer,
 } from '@xernerx/pulse-ui';
 import { ServersTab } from '@/components/ServersTab';
 
@@ -144,6 +145,7 @@ export default function PulseCloudDashboard() {
 	const [username, setUsername] = useState('');
 	const [password, setPassword] = useState('');
 	const [displayName, setDisplayName] = useState('');
+	const [acceptedTerms, setAcceptedTerms] = useState(false);
 	const [authError, setAuthError] = useState<string | null>(null);
 	const [authLoading, setAuthLoading] = useState(false);
 
@@ -163,6 +165,7 @@ export default function PulseCloudDashboard() {
 	const [panelRefreshSignal, setPanelRefreshSignal] = useState(0);
 	const [selectedPanelServerId, setSelectedPanelServerId] = useState<string | null>(null);
 	const [selectedPanelServerName, setSelectedPanelServerName] = useState<string>('');
+	const [sidebarPanelServers, setSidebarPanelServers] = useState<PanelSidebarServer[]>([]);
 	const [panelEmbedState, setPanelEmbedState] = useState<PanelEmbedState>({
 		tab: 'overview',
 		authenticated: false,
@@ -614,6 +617,10 @@ export default function PulseCloudDashboard() {
 			setAuthError(t('modal.passwordTooShort'));
 			return;
 		}
+		if (authMode === 'register' && !acceptedTerms) {
+			setAuthError(t('legal.mustAgreeTerms'));
+			return;
+		}
 		setAuthLoading(true);
 		try {
 			const res =
@@ -1033,6 +1040,33 @@ export default function PulseCloudDashboard() {
 								})()}
 						</div>
 
+						{authMode === 'register' && (
+							<label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-(--border)/12 bg-(--background)/45 px-3 py-2.5 text-xs text-(--text-muted)">
+								<input type="checkbox" checked={acceptedTerms} onChange={(e) => setAcceptedTerms(e.target.checked)} className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-(--accent)" />
+								<span className="leading-relaxed">
+									{t('legal.registerConsent')}{' '}
+									<a
+										href="https://xernerx.com/terms"
+										target="_blank"
+										rel="noopener noreferrer"
+										className="font-semibold text-(--text) underline decoration-(--border)/40 underline-offset-2 transition hover:text-(--accent)"
+									>
+										{t('legal.terms')}
+									</a>{' '}
+									{t('legal.and')}{' '}
+									<a
+										href="https://xernerx.com/privacy"
+										target="_blank"
+										rel="noopener noreferrer"
+										className="font-semibold text-(--text) underline decoration-(--border)/40 underline-offset-2 transition hover:text-(--accent)"
+									>
+										{t('legal.privacy')}
+									</a>
+									.
+								</span>
+							</label>
+						)}
+
 						{authError && (
 							<div className="rounded-2xl border border-[var(--accent-red)]/35 bg-[var(--accent-red)]/12 px-4 py-2.5 text-xs font-medium text-[var(--accent-red)]">{authError}</div>
 						)}
@@ -1051,27 +1085,27 @@ export default function PulseCloudDashboard() {
 							<Download className="h-3.5 w-3.5 text-(--accent)" />
 							<span>{t('header.downloadApps')}</span>
 						</button>
-						<p className="text-[11px] leading-relaxed text-(--text-muted)">
-							{t('legal.agreePrefix')}{' '}
-							<a
-								href="https://xernerx.com/terms"
-								target="_blank"
-								rel="noopener noreferrer"
-								className="font-semibold text-(--text) underline decoration-(--border)/40 underline-offset-2 transition hover:text-(--accent)"
-							>
-								{t('legal.terms')}
-							</a>{' '}
-							{t('legal.and')}{' '}
-							<a
-								href="https://xernerx.com/privacy"
-								target="_blank"
-								rel="noopener noreferrer"
-								className="font-semibold text-(--text) underline decoration-(--border)/40 underline-offset-2 transition hover:text-(--accent)"
-							>
-								{t('legal.privacy')}
+						<div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[10.5px] text-(--text-muted)">
+							<a href="https://xernerx.com/terms" target="_blank" rel="noopener noreferrer" className="transition hover:text-(--text)">
+								{t('legal.termsShort')}
 							</a>
-							.
-						</p>
+							<span aria-hidden="true">·</span>
+							<a href="https://xernerx.com/privacy" target="_blank" rel="noopener noreferrer" className="transition hover:text-(--text)">
+								{t('legal.privacyShort')}
+							</a>
+							<span aria-hidden="true">·</span>
+							<a href="https://xernerx.com/cookies" target="_blank" rel="noopener noreferrer" className="transition hover:text-(--text)">
+								{t('legal.cookiesShort')}
+							</a>
+							<span aria-hidden="true">·</span>
+							<a href="https://xernerx.com/security" target="_blank" rel="noopener noreferrer" className="transition hover:text-(--text)">
+								{t('legal.securityShort')}
+							</a>
+							<span aria-hidden="true">·</span>
+							<a href="https://xernerx.com/license" target="_blank" rel="noopener noreferrer" className="transition hover:text-(--text)">
+								{t('legal.licenseShort')}
+							</a>
+						</div>
 					</div>
 				</div>
 
@@ -1209,35 +1243,69 @@ export default function PulseCloudDashboard() {
 										{!sidebarCollapsed && <span className="min-w-0 flex-1 truncate">{item.label}</span>}
 									</button>
 
-									{item.id === 'servers' && active && selectedPanelServerId && !sidebarCollapsed && (
-										<div className="ml-4 mt-0.5 mb-1 flex flex-col gap-0.5 border-l border-(--border)/18 pl-2.5">
-											{selectedPanelServerName && (
-												<div className="px-2.5 py-1 text-[10.5px] font-bold tracking-wide uppercase text-(--accent) truncate">{selectedPanelServerName}</div>
-											)}
-											{PANEL_SIDEBAR_ITEMS.filter(
-												(sub) =>
-													!sub.requires || (sub.requires === 'users' && panelEmbedState.canManageUsers) || (sub.requires === 'settings' && panelEmbedState.canManageSettings)
-											).map((sub) => {
-												const SubIcon = sub.icon;
-												const subActive = panelSubTab === sub.id;
-												return (
-													<button
-														key={sub.id}
-														type="button"
-														onClick={() => setPanelSubTab(sub.id)}
-														className={`flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
-															subActive
-																? 'bg-(--accent)/18 font-semibold text-(--accent)'
-																: 'font-medium text-(--text-muted) hover:bg-(--foreground)/35 hover:text-(--text)'
-														}`}
-													>
-														<SubIcon className="h-3.5 w-3.5 shrink-0" />
-														<span className="truncate">{sub.label}</span>
-													</button>
-												);
-											})}
-										</div>
-									)}
+									{item.id === 'servers' &&
+										active &&
+										!sidebarCollapsed &&
+										(() => {
+											const list =
+												sidebarPanelServers.length > 0
+													? sidebarPanelServers
+													: selectedPanelServerId && selectedPanelServerName
+														? [{ id: selectedPanelServerId, name: selectedPanelServerName, online: true }]
+														: [];
+											if (list.length === 0) return null;
+											return (
+												<div className="ml-4 mt-0.5 mb-1 flex flex-col gap-0.5 border-l border-(--border)/18 pl-2.5">
+													{list.map((srv) => {
+														const isSelected = selectedPanelServerId === srv.id;
+														return (
+															<React.Fragment key={srv.id}>
+																<button
+																	type="button"
+																	title={srv.name}
+																	onClick={() => {
+																		setSelectedPanelServerId(srv.id);
+																		setSelectedPanelServerName(srv.name);
+																		setPanelSubTab('overview');
+																	}}
+																	className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[10.5px] font-bold tracking-wide uppercase transition ${
+																		isSelected ? 'bg-(--accent)/12 text-(--accent)' : 'text-(--text-muted) hover:bg-(--foreground)/35 hover:text-(--text)'
+																	}`}
+																>
+																	<span className={`h-1.5 w-1.5 shrink-0 rounded-full ${srv.online ? 'bg-[var(--accent-green)]' : 'bg-(--text-muted)/40'}`} />
+																	<span className="truncate">{srv.name}</span>
+																</button>
+																{isSelected &&
+																	PANEL_SIDEBAR_ITEMS.filter(
+																		(sub) =>
+																			!sub.requires ||
+																			(sub.requires === 'users' && panelEmbedState.canManageUsers) ||
+																			(sub.requires === 'settings' && panelEmbedState.canManageSettings)
+																	).map((sub) => {
+																		const SubIcon = sub.icon;
+																		const subActive = panelSubTab === sub.id;
+																		return (
+																			<button
+																				key={sub.id}
+																				type="button"
+																				onClick={() => setPanelSubTab(sub.id)}
+																				className={`flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
+																					subActive
+																						? 'bg-(--accent)/18 font-semibold text-(--accent)'
+																						: 'font-medium text-(--text-muted) hover:bg-(--foreground)/35 hover:text-(--text)'
+																				}`}
+																			>
+																				<SubIcon className="h-3.5 w-3.5 shrink-0" />
+																				<span className="truncate">{sub.label}</span>
+																			</button>
+																		);
+																	})}
+															</React.Fragment>
+														);
+													})}
+												</div>
+											);
+										})()}
 								</React.Fragment>
 							);
 						})}
@@ -1286,13 +1354,25 @@ export default function PulseCloudDashboard() {
 							</div>
 						)}
 						{!sidebarCollapsed && (
-							<div className="mt-2.5 flex items-center justify-center gap-2 text-[10.5px] text-(--text-muted)">
+							<div className="mt-2.5 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 text-[10px] text-(--text-muted)">
 								<a href="https://xernerx.com/terms" target="_blank" rel="noopener noreferrer" className="transition hover:text-(--text)">
 									{t('legal.termsShort')}
 								</a>
 								<span aria-hidden="true">·</span>
 								<a href="https://xernerx.com/privacy" target="_blank" rel="noopener noreferrer" className="transition hover:text-(--text)">
 									{t('legal.privacyShort')}
+								</a>
+								<span aria-hidden="true">·</span>
+								<a href="https://xernerx.com/cookies" target="_blank" rel="noopener noreferrer" className="transition hover:text-(--text)">
+									{t('legal.cookiesShort')}
+								</a>
+								<span aria-hidden="true">·</span>
+								<a href="https://xernerx.com/security" target="_blank" rel="noopener noreferrer" className="transition hover:text-(--text)">
+									{t('legal.securityShort')}
+								</a>
+								<span aria-hidden="true">·</span>
+								<a href="https://xernerx.com/license" target="_blank" rel="noopener noreferrer" className="transition hover:text-(--text)">
+									{t('legal.licenseShort')}
 								</a>
 							</div>
 						)}
@@ -1325,6 +1405,7 @@ export default function PulseCloudDashboard() {
 										setSelectedPanelServerName(name || '');
 										setPanelSubTab('overview');
 									}}
+									onServersChange={setSidebarPanelServers}
 									activePanelTab={panelSubTab}
 									refreshSignal={panelRefreshSignal}
 									onPanelStateChange={(st) => {

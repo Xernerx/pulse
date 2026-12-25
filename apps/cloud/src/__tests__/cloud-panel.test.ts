@@ -7,6 +7,8 @@ import { GET as meGet } from '@/app/api/auth/me/route';
 import { GET as sitesGet, POST as sitesPost } from '@/app/api/sites/route';
 import { GET as devicesGet, POST as devicesPost } from '@/app/api/devices/route';
 import { POST as enrollPost } from '@/app/api/devices/enroll/route';
+import { POST as serverEnrollPost } from '@/app/api/servers/enroll/route';
+import { POST as verifyTokenPost } from '@/app/api/internal/verify-token/route';
 import { POST as powerPost } from '@/app/api/devices/[id]/power/route';
 import { resetDatabaseCache } from '@/lib/db';
 
@@ -40,7 +42,7 @@ describe('Cloud Panel Mongoose CRUD, Auth & Policy Enforcement', () => {
 			})
 		);
 		expect(regRes.status).toBe(201);
-		const regBody = (await regRes.json()) as { token: string; user: { username: string } };
+		const regBody = (await regRes.json()) as { token: string; user: { id: string; username: string } };
 		expect(regBody.user.username).toBe('Dummi');
 		const token1 = regBody.token;
 
@@ -222,5 +224,64 @@ describe('Cloud Panel Mongoose CRUD, Auth & Policy Enforcement', () => {
 			{ params: Promise.resolve({ id: workSrv.id }) }
 		);
 		expect(serverShutdownRes.status).toBe(403);
+
+		// 8. Verify internal Relay token verification endpoint for both deviceToken and serverToken
+		const internalSecret = process.env.RELAY_INTERNAL_SECRET || 'xernerx-pulse-dev-internal-secret';
+		const unauthVerify = await verifyTokenPost(
+			new Request('http://localhost/api/internal/verify-token', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', 'x-relay-secret': 'wrong-secret' },
+				body: JSON.stringify({ kind: 'device', id: miniBody.device.id, userId: regBody.user.id, token: miniBody.deviceToken }),
+			})
+		);
+		expect(unauthVerify.status).toBe(401);
+
+		const okDeviceVerify = await verifyTokenPost(
+			new Request('http://localhost/api/internal/verify-token', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', 'x-relay-secret': internalSecret },
+				body: JSON.stringify({ kind: 'device', id: miniBody.device.id, userId: regBody.user.id, token: miniBody.deviceToken }),
+			})
+		);
+		expect(okDeviceVerify.status).toBe(200);
+		expect(((await okDeviceVerify.json()) as { valid: boolean }).valid).toBe(true);
+
+		const badDeviceVerify = await verifyTokenPost(
+			new Request('http://localhost/api/internal/verify-token', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', 'x-relay-secret': internalSecret },
+				body: JSON.stringify({ kind: 'device', id: miniBody.device.id, userId: regBody.user.id, token: 'xp_dev_fake' }),
+			})
+		);
+		expect(badDeviceVerify.status).toBe(403);
+
+		const srvEnrollRes = await serverEnrollPost(
+			new Request('http://localhost/api/servers/enroll', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token1}` },
+				body: JSON.stringify({ name: 'panel-node-1', hostname: 'panel-node-1', panelPort: 4060, os: 'linux' }),
+			})
+		);
+		expect(srvEnrollRes.status).toBe(200);
+		const srvEnroll = (await srvEnrollRes.json()) as { server: { id: string }; serverToken: string };
+
+		const okPanelVerify = await verifyTokenPost(
+			new Request('http://localhost/api/internal/verify-token', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', 'x-relay-secret': internalSecret },
+				body: JSON.stringify({ kind: 'panel', id: srvEnroll.server.id, userId: regBody.user.id, token: srvEnroll.serverToken }),
+			})
+		);
+		expect(okPanelVerify.status).toBe(200);
+		expect(((await okPanelVerify.json()) as { valid: boolean }).valid).toBe(true);
+
+		const badPanelVerify = await verifyTokenPost(
+			new Request('http://localhost/api/internal/verify-token', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', 'x-relay-secret': internalSecret },
+				body: JSON.stringify({ kind: 'panel', id: srvEnroll.server.id, userId: regBody.user.id, token: 'xp_dev_wrong_server_token' }),
+			})
+		);
+		expect(badPanelVerify.status).toBe(403);
 	});
 });
