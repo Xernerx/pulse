@@ -81,6 +81,22 @@ let agentStatus: DeviceAgentStatus = {
 	relayWsUrl: DEFAULT_STATE.relayWsUrl,
 };
 let localRelayServer: Awaited<ReturnType<typeof createRelayServer>> | null = null;
+let cachedWolStatus: Awaited<ReturnType<typeof getWindowsWolStatus>> | null = null;
+let wolStatusPromise: Promise<Awaited<ReturnType<typeof getWindowsWolStatus>>> | null = null;
+
+function refreshWolStatusInBackground(): Promise<Awaited<ReturnType<typeof getWindowsWolStatus>>> {
+	if (!wolStatusPromise) {
+		wolStatusPromise = getWindowsWolStatus()
+			.then((status) => {
+				cachedWolStatus = status;
+				return status;
+			})
+			.finally(() => {
+				wolStatusPromise = null;
+			});
+	}
+	return wolStatusPromise;
+}
 
 function getStateFilePath(): string {
 	return path.join(app.getPath('userData'), 'xernerx-pulse-state.json');
@@ -296,9 +312,12 @@ async function applyAutostartConfig(enabled: boolean, startHidden: boolean): Pro
 }
 
 function showMainWindow() {
-	if (!mainWindow) return;
 	if (process.platform === 'darwin') {
 		app.dock?.show();
+	}
+	if (!mainWindow || mainWindow.isDestroyed()) {
+		createMainWindow(false);
+		return;
 	}
 	if (mainWindow.isMinimized()) {
 		mainWindow.restore();
@@ -307,8 +326,7 @@ function showMainWindow() {
 	mainWindow.focus();
 }
 
-function createMainWindow() {
-	const startHidden = process.argv.includes('--hidden') || Boolean(app.getLoginItemSettings().wasOpenedAsHidden);
+function createMainWindow(startHidden = false) {
 	if (startHidden && process.platform === 'darwin') {
 		app.dock?.hide();
 	}
@@ -428,10 +446,34 @@ function registerIpcHandlers() {
 		});
 	});
 
-	ipcMain.handle('pulse:getSystemInfo', async () => {
+	ipcMain.handle('pulse:getSystemInfo', async (_event, opts?: { includeWol?: boolean }) => {
 		const osInfo = detectOsInfo();
 		const netInfo = getPrimaryNetworkInfo();
-		const [wolStatus, autostartConfig] = await Promise.all([getWindowsWolStatus(), getAutostartConfig()]);
+		const autostartConfig = await getAutostartConfig();
+
+		let wolStatus = cachedWolStatus;
+		if (opts?.includeWol) {
+			wolStatus = await refreshWolStatusInBackground();
+		} else {
+			if (!wolStatus) {
+				void refreshWolStatusInBackground();
+				wolStatus = {
+					supported: process.platform === 'win32',
+					adapterName: netInfo?.interfaceName,
+					macAddress: netInfo?.macAddress,
+					lanIp: netInfo?.lanIp,
+					broadcastIp: netInfo?.broadcastIp,
+					wakeOnMagicPacketEnabled: null,
+					fastStartupDisabled: null,
+					biosChecklist: [
+						'Open UEFI/BIOS during boot (Del / F2)',
+						'Enable "Wake on PCI-E" / "Power On By PCI-E" / "Wake on LAN"',
+						'Disable "ErP Ready" (S4+S5) so the Ethernet NIC stays powered while off',
+					],
+				};
+			}
+		}
+
 		return {
 			osInfo,
 			netInfo,
@@ -443,7 +485,9 @@ function registerIpcHandlers() {
 	});
 
 	ipcMain.handle('pulse:configureWindowsWol', async () => {
-		return configureWindowsWol();
+		const res = await configureWindowsWol();
+		cachedWolStatus = res.status;
+		return res;
 	});
 
 	ipcMain.handle('pulse:setAutostart', async (_event, enabled: boolean, startHidden?: boolean) => {
@@ -548,12 +592,20 @@ if (!gotSingleInstanceLock) {
 			registerStaticExportProtocol();
 		}
 		registerIpcHandlers();
-		createMainWindow();
 		createTray();
 
 		const initial = loadState();
 		if (initial.deviceId && initial.siteId && initial.userId) {
 			startAgentFromState(initial);
+		}
+
+		const startedHidden = process.argv.includes('--hidden') || Boolean(app.getLoginItemSettings().wasOpenedAsHidden);
+		if (startedHidden) {
+			if (process.platform === 'darwin') {
+				app.dock?.hide();
+			}
+		} else {
+			createMainWindow(false);
 		}
 	});
 }

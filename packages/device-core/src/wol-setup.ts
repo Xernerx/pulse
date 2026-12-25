@@ -148,7 +148,7 @@ export async function configureWindowsWol(): Promise<{
 	}
 }
 
-const DEFAULT_RUN_KEY = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+const DEFAULT_RUN_KEY_REG = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 const DEFAULT_APP_NAME = 'XernerxPulse';
 
 export interface WindowsAutostartConfig {
@@ -159,16 +159,18 @@ export interface WindowsAutostartConfig {
 export async function getWindowsAutostartConfig(appName = DEFAULT_APP_NAME): Promise<WindowsAutostartConfig> {
 	if (os.platform() !== 'win32') return { enabled: false, startHidden: true };
 	try {
-		const { stdout } = await execFileAsync(
-			'powershell.exe',
-			['-NoProfile', '-NonInteractive', '-Command', `(Get-ItemProperty -Path '${DEFAULT_RUN_KEY}' -Name '${appName}' -ErrorAction SilentlyContinue).'${appName}'`],
-			{ timeout: 5000 }
-		);
-		const val = stdout.trim();
-		if (!val) return { enabled: false, startHidden: true };
+		const { stdout } = await execFileAsync('reg.exe', ['query', DEFAULT_RUN_KEY_REG, '/v', appName], {
+			timeout: 3000,
+			windowsHide: true,
+		});
+		const line = stdout
+			.split(/\r?\n/)
+			.map((l) => l.trim())
+			.find((l) => l.toLowerCase().startsWith(appName.toLowerCase()));
+		if (!line) return { enabled: false, startHidden: true };
 		return {
 			enabled: true,
-			startHidden: val.includes('--hidden'),
+			startHidden: line.includes('--hidden'),
 		};
 	} catch {
 		return { enabled: false, startHidden: true };
@@ -192,18 +194,25 @@ export async function setWindowsAutostart(
 		return { ok: false, enabled: false, startHidden, error: 'Autostart registry helper is Windows-only' };
 	}
 
-	const escapedPath = executablePath.replace(/'/g, "''");
-	const launchValue = startHidden ? `"${escapedPath}" --hidden` : `"${escapedPath}"`;
-	const cmd = enabled
-		? `Set-ItemProperty -Path '${DEFAULT_RUN_KEY}' -Name '${appName}' -Value '${launchValue}'`
-		: `Remove-ItemProperty -Path '${DEFAULT_RUN_KEY}' -Name '${appName}' -ErrorAction SilentlyContinue`;
+	const launchValue = startHidden ? `"${executablePath}" --hidden` : `"${executablePath}"`;
 
 	try {
-		await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd], {
-			timeout: 5000,
-		});
-		const active = await getWindowsAutostartConfig(appName);
-		return { ok: true, enabled: active.enabled, startHidden: enabled ? active.startHidden : startHidden };
+		if (enabled) {
+			await execFileAsync('reg.exe', ['add', DEFAULT_RUN_KEY_REG, '/v', appName, '/t', 'REG_SZ', '/d', launchValue, '/f'], {
+				timeout: 3000,
+				windowsHide: true,
+			});
+			return { ok: true, enabled: true, startHidden };
+		}
+		try {
+			await execFileAsync('reg.exe', ['delete', DEFAULT_RUN_KEY_REG, '/v', appName, '/f'], {
+				timeout: 3000,
+				windowsHide: true,
+			});
+		} catch {
+			// Key already absent
+		}
+		return { ok: true, enabled: false, startHidden };
 	} catch (err) {
 		return {
 			ok: false,

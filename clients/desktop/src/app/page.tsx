@@ -549,14 +549,26 @@ export default function DesktopAppPage() {
 					relayWsUrl: loaded.relayWsUrl || DEFAULT_CLOUD_RELAY,
 				});
 
+				// Show cached UI immediately without waiting for network or PowerShell WOL checks
+				setBooting(false);
+
+				// Warm detailed Windows WOL NIC status in the background
+				void window.pulseDesktop
+					.getSystemInfo({ includeWol: true })
+					.then((fullSys) => setSystemInfo(fullSys))
+					.catch(() => {});
+
 				if (loaded.authToken) {
 					clientRef.current.setToken(loaded.authToken);
-					try {
-						const me = await clientRef.current.me();
-						setUser(me.user);
-						await refreshCloudData();
-					} catch {}
+					void clientRef.current
+						.me()
+						.then(async (me) => {
+							setUser(me.user);
+							await refreshCloudData();
+						})
+						.catch(() => {});
 				}
+				return;
 			}
 			setBooting(false);
 		}
@@ -1006,9 +1018,6 @@ export default function DesktopAppPage() {
 
 	const handleTogglePermission = async (field: 'wolBridge' | 'remotePower' | 'autostart', nextVal: boolean) => {
 		const startHiddenPref = state.startHidden ?? systemInfo?.startHidden ?? true;
-		if (field === 'autostart' && window.pulseDesktop) {
-			await window.pulseDesktop.setAutostart(nextVal, startHiddenPref);
-		}
 		const nextCaps = {
 			wolBridge: state.capabilities?.wolBridge ?? false,
 			lanScanner: state.capabilities?.lanScanner ?? false,
@@ -1018,15 +1027,23 @@ export default function DesktopAppPage() {
 			[field]: nextVal,
 			...(field === 'wolBridge' ? { lanScanner: nextVal } : {}),
 		};
+		// Optimistic UI update so toggles feel instant
+		setState((prev) => ({ ...prev, capabilities: nextCaps }));
+		if (field === 'autostart') {
+			setSystemInfo((prev) => (prev ? { ...prev, autostartEnabled: nextVal } : prev));
+		}
 		try {
+			const tasks: Array<Promise<unknown>> = [];
+			if (field === 'autostart' && window.pulseDesktop) {
+				tasks.push(window.pulseDesktop.setAutostart(nextVal, startHiddenPref));
+			}
 			if (user && state.deviceId) {
-				await clientRef.current.updateDevice(state.deviceId, { capabilities: nextCaps });
+				tasks.push(clientRef.current.updateDevice(state.deviceId, { capabilities: nextCaps }));
 			}
-			const saved = window.pulseDesktop ? await window.pulseDesktop.saveState({ capabilities: nextCaps }) : { ...state, capabilities: nextCaps };
-			setState(saved);
-			if (field === 'autostart') {
-				setSystemInfo((prev) => (prev ? { ...prev, autostartEnabled: nextVal } : prev));
+			if (window.pulseDesktop) {
+				tasks.push(window.pulseDesktop.saveState({ capabilities: nextCaps }).then((saved) => setState(saved)));
 			}
+			await Promise.all(tasks);
 			showToast('ok', t('toast.settingSaved'));
 		} catch (err) {
 			showToast('err', err instanceof Error ? err.message : 'Update failed');
@@ -1037,35 +1054,43 @@ export default function DesktopAppPage() {
 		const autostartActive = Boolean(state.capabilities?.autostart ?? systemInfo?.autostartEnabled);
 		const enableAutostartToo = nextHidden && !autostartActive;
 		const finalAutostart = autostartActive || enableAutostartToo;
+		const nextCaps = enableAutostartToo
+			? {
+					wolBridge: state.capabilities?.wolBridge ?? false,
+					lanScanner: state.capabilities?.lanScanner ?? false,
+					remotePower: state.capabilities?.remotePower ?? false,
+					autostart: true,
+					wolConfigured: state.capabilities?.wolConfigured ?? false,
+				}
+			: state.capabilities;
+
+		// Optimistic UI update so toggle responds immediately
+		setState((prev) => ({
+			...prev,
+			startHidden: nextHidden,
+			...(nextCaps ? { capabilities: nextCaps } : {}),
+		}));
+		setSystemInfo((prev) => (prev ? { ...prev, startHidden: nextHidden, autostartEnabled: finalAutostart } : prev));
+
 		try {
 			if (window.pulseDesktop) {
+				const tasks: Array<Promise<unknown>> = [];
 				if (finalAutostart) {
-					await window.pulseDesktop.setAutostart(true, nextHidden);
+					tasks.push(window.pulseDesktop.setAutostart(true, nextHidden));
 				}
-				const nextCaps = enableAutostartToo
-					? {
-							wolBridge: state.capabilities?.wolBridge ?? false,
-							lanScanner: state.capabilities?.lanScanner ?? false,
-							remotePower: state.capabilities?.remotePower ?? false,
-							autostart: true,
-							wolConfigured: state.capabilities?.wolConfigured ?? false,
-						}
-					: state.capabilities;
 				if (enableAutostartToo && user && state.deviceId && nextCaps) {
-					await clientRef.current.updateDevice(state.deviceId, { capabilities: nextCaps });
+					tasks.push(clientRef.current.updateDevice(state.deviceId, { capabilities: nextCaps }));
 				}
-				const saved = await window.pulseDesktop.saveState({
-					startHidden: nextHidden,
-					...(nextCaps ? { capabilities: nextCaps } : {}),
-				});
-				setState(saved);
-			} else {
-				setState((prev) => ({
-					...prev,
-					startHidden: nextHidden,
-				}));
+				tasks.push(
+					window.pulseDesktop
+						.saveState({
+							startHidden: nextHidden,
+							...(nextCaps ? { capabilities: nextCaps } : {}),
+						})
+						.then((saved) => setState(saved))
+				);
+				await Promise.all(tasks);
 			}
-			setSystemInfo((prev) => (prev ? { ...prev, startHidden: nextHidden, autostartEnabled: finalAutostart } : prev));
 			showToast('ok', t('toast.settingSaved'));
 		} catch (err) {
 			showToast('err', err instanceof Error ? err.message : 'Update failed');
