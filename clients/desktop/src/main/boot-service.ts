@@ -155,6 +155,14 @@ function buildBootConfigPayload(state: DesktopPersistedState, options?: { cloudf
 	if (!state.userId || !state.deviceId || !state.siteId || !state.relayWsUrl) {
 		return { disabled: true };
 	}
+	let appVersion: string | undefined;
+	try {
+		const pkgRaw = fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8');
+		const parsed = JSON.parse(pkgRaw) as { version?: string };
+		appVersion = parsed.version;
+	} catch {
+		// ignore
+	}
 	return {
 		disabled: false,
 		relayWsUrl: state.relayWsUrl,
@@ -164,6 +172,7 @@ function buildBootConfigPayload(state: DesktopPersistedState, options?: { cloudf
 		name: state.deviceName || os.hostname(),
 		deviceType: state.deviceType || 'desktop',
 		deviceToken: state.deviceToken,
+		appVersion,
 		roaming: Boolean(state.roaming),
 		capabilities: state.capabilities || {
 			wolBridge: true,

@@ -419,6 +419,7 @@ export function DeviceTile({
 								<div className="truncate font-mono text-xs text-white/90">{device.macAddress}</div>
 								<div className="truncate text-[10px] text-white/55">
 									{siteName} • {osFullLabel}
+									{device.appVersion ? ` • Pulse v${device.appVersion}` : ''}
 								</div>
 							</div>
 						</div>

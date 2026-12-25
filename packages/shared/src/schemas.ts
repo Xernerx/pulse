@@ -177,6 +177,7 @@ export const DeviceSchema = z.object({
 	roaming: z.boolean().default(false).optional(),
 	notifyOnStatusChange: z.boolean().default(false).optional(),
 	lastSeenAt: z.string().nullable().optional(),
+	appVersion: z.string().max(32).optional(),
 	telemetry: DeviceTelemetrySchema.nullable().optional(),
 	wallpaperDataUrl: z.string().max(160_000).optional(),
 	createdAt: z.string(),
@@ -537,6 +538,7 @@ export const RelayDeviceHelloSchema = z.object({
 	capabilities: DeviceCapabilitiesSchema,
 	powerPolicy: PowerPolicySchema,
 	roaming: z.boolean().optional(),
+	appVersion: z.string().max(32).optional(),
 	deviceToken: z.string().optional(),
 });
 export type RelayDeviceHello = z.infer<typeof RelayDeviceHelloSchema>;
@@ -630,6 +632,7 @@ export const RelayDevicePresenceSchema = z.object({
 	siteId: z.string(),
 	online: z.boolean(),
 	roaming: z.boolean().optional(),
+	appVersion: z.string().max(32).optional(),
 	lastSeenAt: z.string(),
 	capabilities: DeviceCapabilitiesSchema.optional(),
 	powerPolicy: PowerPolicySchema.optional(),

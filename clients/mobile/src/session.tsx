@@ -245,6 +245,7 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 							return {
 								...d,
 								online: p.online,
+								appVersion: p.appVersion ?? d.appVersion,
 								lastSeenAt: p.lastSeenAt,
 								telemetry: p.telemetry ?? d.telemetry,
 								lanIp: p.telemetry?.lanIp ?? d.lanIp,

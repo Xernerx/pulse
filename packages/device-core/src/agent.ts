@@ -12,7 +12,7 @@ import { pingTargets, scanLocalNetwork, startDiscoveryBeacon } from './discovery
 import { pollConsoles, sendPs3WebmanPower, wakePlayStation } from './playstation.js';
 import { executePowerAction, PowerPolicyDeniedError } from './power.js';
 import { collectTelemetry, detectOsInfo, getPrimaryNetworkInfo } from './telemetry.js';
-import { sendMagicPacket } from './wol-sender.js';
+import { resolveBridgeBroadcastIp, sendMagicPacket } from './wol-sender.js';
 
 export interface DeviceAgentConfig {
 	relayWsUrl: string;
@@ -22,6 +22,7 @@ export interface DeviceAgentConfig {
 	name: string;
 	deviceType: DeviceType;
 	deviceToken?: string;
+	appVersion?: string;
 	capabilities: DeviceCapabilities;
 	powerPolicy: PowerPolicy;
 	roaming?: boolean;
@@ -99,6 +100,7 @@ export function createDeviceAgent(initialConfig: DeviceAgentConfig) {
 			capabilities: effectiveCapabilities,
 			powerPolicy: config.powerPolicy,
 			roaming: isRoaming,
+			appVersion: config.appVersion,
 			deviceToken: config.deviceToken,
 		};
 		sendJson(hello);
@@ -152,11 +154,15 @@ export function createDeviceAgent(initialConfig: DeviceAgentConfig) {
 
 			try {
 				const netInfo = getPrimaryNetworkInfo();
+				const effectiveBroadcast = resolveBridgeBroadcastIp(msg.broadcastIp, netInfo);
 				const res = await sendMagicPacket(msg.macAddress, {
-					broadcastIp: msg.broadcastIp || netInfo?.broadcastIp || '255.255.255.255',
+					broadcastIp: effectiveBroadcast,
 					port: msg.port,
 				});
-				log(`Sent WOL Magic Packet to ${res.macAddress} via ${res.broadcastIp}:${res.port}`);
+				log(
+					`Sent WOL Magic Packet to ${res.macAddress} via ${res.broadcastIp}:${res.port}` +
+						(msg.broadcastIp && msg.broadcastIp !== effectiveBroadcast ? ` (overrode stale ${msg.broadcastIp})` : '')
+				);
 				sendCommandResult({
 					requestId: msg.requestId,
 					ok: true,

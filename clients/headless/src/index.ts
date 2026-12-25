@@ -1,6 +1,23 @@
 /** @format */
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createDeviceAgent, getPrimaryNetworkInfo, type DeviceAgent, type DeviceAgentStatus } from '@xernerx/pulse-device-core';
+
+function readHeadlessAppVersion(): string {
+	try {
+		const dir = path.dirname(fileURLToPath(import.meta.url));
+		const raw = fs.readFileSync(path.resolve(dir, '../package.json'), 'utf8');
+		const pkg = JSON.parse(raw) as { version?: string };
+		if (pkg.version) return `headless-${pkg.version}`;
+	} catch {
+		// ignore
+	}
+	return process.env.npm_package_version ? `headless-${process.env.npm_package_version}` : 'headless';
+}
+
+const HEADLESS_APP_VERSION = readHeadlessAppVersion();
 import { buildDefaultConfig, deleteHeadlessConfig, getConfigFilePath, isEnrolledConfig, loadHeadlessConfig, saveHeadlessConfig, type HeadlessConfig } from './config.js';
 import { triggerHeadlessSelfUpdate } from './updater.js';
 import { startHeadlessWebUi } from './web-ui.js';
@@ -31,6 +48,7 @@ function startAgent(config: HeadlessConfig): void {
 		name: config.name,
 		deviceType: config.deviceType,
 		deviceToken: config.deviceToken,
+		appVersion: HEADLESS_APP_VERSION,
 		capabilities: {
 			...config.capabilities,
 			remoteUpdate: config.capabilities.remoteUpdate ?? process.env.PULSE_REMOTE_UPDATE !== 'false',

@@ -902,6 +902,7 @@ export function NetworkMesh({
 												</Badge>
 											) : null}
 											{activeSelectedDevice.isThisPc && <Badge variant="muted">{t('networks.thisPc')}</Badge>}
+											{d.appVersion && <Badge variant="muted">v{d.appVersion}</Badge>}
 										</div>
 										<p className="mt-0.5 text-xs text-(--text-muted)">
 											{activeSelectedDevice.isRoaming ? 'Roaming' : activeSelectedSite?.site.name || '-'} • {d.deviceType} • {d.osVersion || d.os}

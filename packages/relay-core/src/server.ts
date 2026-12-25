@@ -40,6 +40,7 @@ interface ConnectedDevice {
 	capabilities: DeviceCapabilities;
 	powerPolicy: PowerPolicy;
 	roaming: boolean;
+	appVersion?: string;
 	socket: WebSocket;
 	lastSeenAt: string;
 	lastActivityAtMs: number;
@@ -84,6 +85,7 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 		siteId: dev.siteId,
 		online,
 		roaming: dev.roaming,
+		appVersion: dev.appVersion,
 		lastSeenAt: dev.lastSeenAt,
 		capabilities: dev.capabilities,
 		powerPolicy: dev.powerPolicy,
@@ -262,6 +264,7 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 					capabilities: msg.capabilities,
 					powerPolicy: msg.powerPolicy,
 					roaming: Boolean(msg.roaming),
+					appVersion: msg.appVersion,
 					socket,
 					lastSeenAt: now,
 					lastActivityAtMs: Date.now(),

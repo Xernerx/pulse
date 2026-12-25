@@ -16,6 +16,7 @@ async function connectMockDevice(
 		deviceType: 'workstation' | 'server';
 		os: 'windows' | 'linux';
 		macAddress: string;
+		appVersion?: string;
 		capabilities: {
 			wolBridge: boolean;
 			lanScanner: boolean;
@@ -185,6 +186,7 @@ describe('Relay Core multi-site bridge dispatch & policy enforcement', () => {
 				deviceType: 'server',
 				os: 'windows',
 				macAddress: 'DE:AD:BE:EF:00:01',
+				appVersion: '0.1.35',
 				capabilities: {
 					wolBridge: true,
 					lanScanner: true,
@@ -290,7 +292,7 @@ describe('Relay Core multi-site bridge dispatch & policy enforcement', () => {
 			.setExpirationTime('1h')
 			.sign(new TextEncoder().encode(JWT_SECRET));
 
-		const snapshot = await new Promise<{ type: string; devices: Array<{ deviceId: string }> }>((resolve, reject) => {
+		const snapshot = await new Promise<{ type: string; devices: Array<{ deviceId: string; appVersion?: string }> }>((resolve, reject) => {
 			const clientWs = new WebSocket(`${wsBaseUrl}/ws/client?token=${encodeURIComponent(token)}`);
 			clientWs.once('error', reject);
 			clientWs.once('message', (data) => {
@@ -301,7 +303,9 @@ describe('Relay Core multi-site bridge dispatch & policy enforcement', () => {
 		});
 
 		expect(snapshot.type).toBe('presence:snapshot');
-		expect(snapshot.devices.some((d) => d.deviceId === 'dev-work-server')).toBe(true);
+		const workServerPresence = snapshot.devices.find((d) => d.deviceId === 'dev-work-server');
+		expect(workServerPresence).toBeDefined();
+		expect(workServerPresence?.appVersion).toBe('0.1.35');
 
 		workServer.close();
 	});

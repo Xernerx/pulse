@@ -15,6 +15,7 @@ interface BootAgentConfigFile {
 	name?: string;
 	deviceType?: DeviceType;
 	deviceToken?: string;
+	appVersion?: string;
 	roaming?: boolean;
 	capabilities?: DeviceCapabilities;
 	powerPolicy?: PowerPolicy;
@@ -195,6 +196,7 @@ function syncFromConfigFile() {
 		name: cfg.name || osInfo.hostname,
 		deviceType: cfg.deviceType || osInfo.suggestedDeviceType,
 		deviceToken: cfg.deviceToken,
+		appVersion: cfg.appVersion,
 		roaming: Boolean(cfg.roaming),
 		capabilities: nextCapabilities,
 		powerPolicy: nextPowerPolicy,

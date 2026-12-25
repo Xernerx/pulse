@@ -1278,6 +1278,7 @@ export default function DesktopAppPage() {
 								siteId: p.siteId || d.siteId,
 								online: p.online,
 								roaming: Boolean(p.roaming ?? p.telemetry?.roaming),
+								appVersion: p.appVersion ?? d.appVersion,
 								lastSeenAt: p.lastSeenAt,
 								telemetry: p.telemetry ?? d.telemetry,
 								lanIp: p.telemetry?.lanIp ?? d.lanIp,

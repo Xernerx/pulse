@@ -17,6 +17,7 @@ import {
 	getWindowsWolStatus,
 	pingTargets,
 	pollConsoles,
+	resolveBridgeBroadcastIp,
 	scanLocalNetwork,
 	sendMagicPacket,
 	sendPs3WebmanPower,
@@ -409,6 +410,7 @@ function startAgentFromState(state: DesktopPersistedState) {
 		name: state.deviceName || osInfo.hostname,
 		deviceType: state.deviceType || osInfo.suggestedDeviceType,
 		deviceToken: state.deviceToken,
+		appVersion: app.getVersion(),
 		roaming: Boolean(state.roaming),
 		capabilities: state.capabilities || {
 			wolBridge: true,
@@ -821,7 +823,7 @@ function registerIpcHandlers() {
 	ipcMain.handle('pulse:sendLocalWol', async (_event, macAddress: string, broadcastIp?: string) => {
 		const netInfo = getPrimaryNetworkInfo();
 		return sendMagicPacket(macAddress, {
-			broadcastIp: broadcastIp || netInfo?.broadcastIp || '255.255.255.255',
+			broadcastIp: resolveBridgeBroadcastIp(broadcastIp, netInfo),
 		});
 	});
 
