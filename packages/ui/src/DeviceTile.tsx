@@ -3,9 +3,8 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Activity, Code2, Cpu, HardDrive, Info, Laptop, Lock, Monitor, Moon, Power, RotateCw, Server, Shield, Terminal, Trash2, X, Zap } from 'lucide-react';
+import { Activity, Code2, Cpu, Globe, HardDrive, Info, Laptop, Lock, Monitor, Moon, Power, RotateCw, Server, Shield, Terminal, Trash2, X, Zap } from 'lucide-react';
 import type { Device, PowerAction, PulseTranslator } from '@xernerx/pulse-shared';
-import { Button } from './primitives';
 
 export interface DeviceTileProps {
 	device: Device;
@@ -52,6 +51,41 @@ function DeviceTypeIcon({ type, className = 'h-4 w-4' }: { type: Device['deviceT
 	return <Monitor className={className} />;
 }
 
+function OsIcon({ os, className = 'h-3.5 w-3.5' }: { os: Device['os']; className?: string }) {
+	if (os === 'windows') {
+		return (
+			<svg viewBox="0 0 16 16" fill="currentColor" className={className} aria-hidden="true">
+				<path d="M1 2.5L7.3 1.6V7.5H1V2.5ZM8.3 1.45L15 0.5V7.5H8.3V1.45ZM1 8.5H7.3V14.4L1 13.5V8.5ZM8.3 8.5H15V15.5L8.3 14.55V8.5Z" />
+			</svg>
+		);
+	}
+	if (os === 'macos') {
+		return (
+			<svg viewBox="0 0 16 16" fill="currentColor" className={className} aria-hidden="true">
+				<path d="M11.6 8.4c0-1.6 1.3-2.4 1.4-2.4-.8-1.1-2-1.3-2.4-1.3-1-.1-2 .6-2.5.6-.5 0-1.3-.6-2.2-.6-1.1 0-2.2.7-2.8 1.7-1.2 2-.3 5 .8 6.6.6.8 1.2 1.7 2.1 1.6.8 0 1.2-.5 2.2-.5s1.3.5 2.2.5c.9 0 1.5-.8 2-1.6.7-.9.9-1.8.9-1.9 0 0-1.7-.7-1.7-2.7zM9.9 3.6c.5-.6.8-1.4.7-2.2-.7 0-1.6.5-2.1 1.1-.4.5-.8 1.3-.7 2.1.8.1 1.6-.4 2.1-1z" />
+			</svg>
+		);
+	}
+	if (os === 'linux') {
+		return <Terminal className={className} />;
+	}
+	return <Cpu className={className} />;
+}
+
+function HoverIconChip({ label, children }: { label: string; children: React.ReactNode }) {
+	return (
+		<span
+			title={label}
+			className="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded-full border border-white/15 bg-black/50 text-white/85 backdrop-blur-md transition hover:border-white/35 hover:text-white"
+		>
+			{children}
+			<span className="pointer-events-none absolute bottom-full left-1/2 z-30 mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-lg border border-white/15 bg-zinc-950/95 px-2 py-1 text-[10px] font-semibold text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover/tip:opacity-100">
+				{label}
+			</span>
+		</span>
+	);
+}
+
 export function DeviceTile({
 	device,
 	siteName,
@@ -76,9 +110,10 @@ export function DeviceTile({
 	const [infoOpen, setInfoOpen] = useState(false);
 	const host = device.tailscaleIp || device.lanIp;
 	const hasWallpaper = Boolean(device.wallpaperDataUrl);
+	const osFullLabel = device.osVersion || osLabel;
 
 	const enabledShortcuts: Array<{ key: string; label: string; icon: React.ReactNode; onClick: () => void }> = [];
-	if (host) {
+	if (host && device.online) {
 		if (showSsh && onSsh) {
 			enabledShortcuts.push({
 				key: 'ssh',
@@ -90,7 +125,7 @@ export function DeviceTile({
 		if (showVscode && onVscode) {
 			enabledShortcuts.push({
 				key: 'vscode',
-				label: 'VS Code',
+				label: 'Code',
 				icon: <Code2 className="h-3.5 w-3.5" />,
 				onClick: () => onVscode(host),
 			});
@@ -107,6 +142,7 @@ export function DeviceTile({
 
 	const ramUsedGb = device.telemetry ? (device.telemetry.ramUsedMb / 1024).toFixed(1) : null;
 	const ramTotalGb = device.telemetry ? (device.telemetry.ramTotalMb / 1024).toFixed(0) : null;
+	const canShowPower = device.online && showPowerControls && Boolean(onPower);
 
 	return (
 		<div
@@ -115,7 +151,7 @@ export function DeviceTile({
 			}`}
 		>
 			{/* Hero Wallpaper Banner + Frosted Info Overlay */}
-			<div className="relative h-44 w-full overflow-hidden bg-zinc-950">
+			<div className="relative h-40 w-full overflow-hidden bg-zinc-950">
 				{hasWallpaper ? (
 					<img src={device.wallpaperDataUrl} alt={device.name} className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.03]" loading="lazy" />
 				) : (
@@ -135,16 +171,15 @@ export function DeviceTile({
 						<span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/55 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-md">
 							<span className={`h-2 w-2 rounded-full ${device.online ? 'bg-[var(--accent-green)] shadow-[0_0_8px_var(--accent-green)]' : 'bg-zinc-500'}`} />
 							<span>{device.online ? t('common.online') : t('common.offline')}</span>
-							{typeof pingMs === 'number' && <span className="font-mono text-[10px] text-emerald-300">{pingMs} ms</span>}
+							{typeof pingMs === 'number' && device.online && <span className="font-mono text-[10px] text-emerald-300">{pingMs} ms</span>}
 						</span>
 
 						{device.capabilities.wolBridge && (
 							<span
 								title={t('devices.bridge')}
-								className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/20 px-2 py-1 text-[10px] font-bold text-emerald-200 backdrop-blur-md"
+								className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-emerald-400/30 bg-emerald-500/20 text-emerald-200 backdrop-blur-md"
 							>
 								<Shield className="h-3 w-3" />
-								<span className="hidden sm:inline">{t('devices.bridge')}</span>
 							</span>
 						)}
 					</div>
@@ -177,38 +212,36 @@ export function DeviceTile({
 					</div>
 				</div>
 
-				{/* Bottom Identity Overlay (Visible when Info Drawer is closed) */}
+				{/* Bottom Identity Overlay (Name + Globe & OS Hover Icon Chips) */}
 				{!infoOpen && (
-					<div className="absolute inset-x-3.5 bottom-3 z-10 flex items-end justify-between gap-2">
-						<div className="flex min-w-0 items-center gap-2.5">
+					<div className="absolute inset-x-3 bottom-2.5 z-10 flex items-center justify-between gap-2">
+						<div className="flex min-w-0 items-center gap-2">
 							<div
-								className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl border backdrop-blur-md ${
+								title={deviceTypeLabel}
+								className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border backdrop-blur-md ${
 									device.online ? 'border-white/20 bg-white/12 text-white' : 'border-white/12 bg-black/50 text-white/75'
 								}`}
 							>
 								<DeviceTypeIcon type={device.deviceType} className="h-4 w-4" />
 							</div>
-							<div className="min-w-0">
-								<h3 className="truncate text-sm font-bold text-white drop-shadow-sm">{device.name}</h3>
-								<p className="truncate text-[11px] text-white/75">
-									{siteName} • {device.osVersion || osLabel}
-								</p>
-							</div>
+							<h3 className="truncate text-sm font-bold text-white drop-shadow-sm">{device.name}</h3>
 						</div>
 
-						{device.telemetry && (
-							<div className="hidden shrink-0 items-center gap-1.5 rounded-full border border-white/12 bg-black/55 px-2.5 py-1 font-mono text-[10px] font-semibold text-white/90 backdrop-blur-md sm:inline-flex">
-								<Cpu className="h-3 w-3 text-(--accent)" />
-								<span>{device.telemetry.cpuPercent}%</span>
-							</div>
-						)}
+						<div className="flex shrink-0 items-center gap-1.5">
+							<HoverIconChip label={siteName}>
+								<Globe className="h-3.5 w-3.5" />
+							</HoverIconChip>
+							<HoverIconChip label={osFullLabel}>
+								<OsIcon os={device.os} className="h-3 w-3" />
+							</HoverIconChip>
+						</div>
 					</div>
 				)}
 
 				{/* Frosted Glass Info Overlay (`i` button): IP, MAC, Ping, CPU, RAM */}
 				{infoOpen && (
-					<div className="absolute inset-0 z-10 flex flex-col justify-between bg-black/82 px-3.5 pt-12 pb-3 text-white backdrop-blur-xl">
-						<div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
+					<div className="absolute inset-0 z-10 flex flex-col justify-between bg-black/84 px-3.5 pt-11 pb-2.5 text-white backdrop-blur-xl">
+						<div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
 							<div className="min-w-0">
 								<div className="text-[9px] font-bold tracking-wider uppercase text-white/50">{t('devices.infoIp')}</div>
 								<div className="truncate font-mono text-xs font-semibold text-white">{device.lanIp || '-'}</div>
@@ -219,7 +252,7 @@ export function DeviceTile({
 								<div className="text-[9px] font-bold tracking-wider uppercase text-white/50">{t('devices.infoMac')}</div>
 								<div className="truncate font-mono text-xs text-white/90">{device.macAddress}</div>
 								<div className="truncate text-[10px] text-white/55">
-									{deviceTypeLabel} • {device.kind === 'managed' ? t('devices.appDevice') : t('devices.generic')}
+									{siteName} • {osFullLabel}
 								</div>
 							</div>
 						</div>
@@ -260,7 +293,7 @@ export function DeviceTile({
 							)}
 
 							{onPing && host && (
-								<div className="flex items-center justify-between border-t border-white/10 pt-1.5 text-[11px]">
+								<div className="flex items-center justify-between border-t border-white/10 pt-1 text-[11px]">
 									<span className="text-white/60">
 										{t('devices.infoPing')}:{' '}
 										<strong className="font-mono text-white">{typeof pingMs === 'number' ? `${pingMs} ms` : device.online ? t('common.online') : '--'}</strong>
@@ -281,44 +314,85 @@ export function DeviceTile({
 				)}
 			</div>
 
-			{/* Compact Action Strip: Wake + Quick Actions (SSH / VS Code / RDP) + Remote Power */}
-			<div className="flex flex-col gap-2 p-3">
-				<Button className="w-full" size="sm" onClick={onWake}>
-					<Zap className="h-3.5 w-3.5" />
-					<span>{wakeLabel}</span>
-				</Button>
+			{/* Single Compact Context-Aware Action Row */}
+			<div className="flex items-center justify-between gap-2 px-3 py-2.5">
+				{!device.online ? (
+					/* OFFLINE: Only Wake-on-LAN is applicable */
+					<button
+						type="button"
+						onClick={onWake}
+						className="flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-(--accent) px-3 text-xs font-semibold text-(--accent-contrast) shadow-xs transition hover:bg-(--hover-accent)"
+					>
+						<Zap className="h-3.5 w-3.5" />
+						<span>{wakeLabel}</span>
+					</button>
+				) : (
+					/* ONLINE: Quick Actions (left) + Compact Power Icon Controls (right), NO Wake */
+					<>
+						<div className="flex min-w-0 flex-1 items-center gap-1.5">
+							{enabledShortcuts.length > 0 ? (
+								enabledShortcuts.map((shortcut) => (
+									<button
+										key={shortcut.key}
+										type="button"
+										onClick={shortcut.onClick}
+										className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-(--border)/14 bg-(--background)/55 px-2.5 text-[11px] font-semibold text-(--text-muted) transition hover:border-(--accent)/45 hover:bg-(--accent)/15 hover:text-(--text)"
+									>
+										{shortcut.icon}
+										<span>{shortcut.label}</span>
+									</button>
+								))
+							) : (
+								<span className="truncate font-mono text-[11px] text-(--text-muted)">{device.lanIp || device.macAddress}</span>
+							)}
+						</div>
 
-				{enabledShortcuts.length > 0 && (
-					<div className="flex items-center gap-1.5">
-						{enabledShortcuts.map((shortcut) => (
+						{canShowPower && onPower ? (
+							<div className="flex shrink-0 items-center gap-1">
+								<button
+									type="button"
+									disabled={!device.powerPolicy.allowSleep}
+									title={device.powerPolicy.allowSleep ? t('devices.sleep') : `${t('devices.sleep')} (locked)`}
+									aria-label={t('devices.sleep')}
+									onClick={() => onPower('sleep')}
+									className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-(--border)/14 bg-(--background)/55 text-(--text-muted) transition hover:border-(--accent)/45 hover:bg-(--accent)/15 hover:text-(--text) disabled:cursor-not-allowed disabled:opacity-35"
+								>
+									{device.powerPolicy.allowSleep ? <Moon className="h-3.5 w-3.5" /> : <Lock className="h-3 w-3" />}
+								</button>
+								<button
+									type="button"
+									disabled={!device.powerPolicy.allowRestart}
+									title={device.powerPolicy.allowRestart ? t('devices.restart') : `${t('devices.restart')} (locked)`}
+									aria-label={t('devices.restart')}
+									onClick={() => onPower('restart')}
+									className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-(--border)/14 bg-(--background)/55 text-(--text-muted) transition hover:border-(--accent)/45 hover:bg-(--accent)/15 hover:text-(--text) disabled:cursor-not-allowed disabled:opacity-35"
+								>
+									{device.powerPolicy.allowRestart ? <RotateCw className="h-3.5 w-3.5" /> : <Lock className="h-3 w-3" />}
+								</button>
+								<button
+									type="button"
+									disabled={!device.powerPolicy.allowShutdown}
+									title={device.powerPolicy.allowShutdown ? t('devices.shutdown') : `${t('devices.shutdown')} (locked)`}
+									aria-label={t('devices.shutdown')}
+									onClick={() => onPower('shutdown')}
+									className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-[var(--accent-red)]/30 bg-[var(--accent-red)]/12 text-[var(--accent-red)] transition hover:bg-[var(--accent-red)]/25 disabled:cursor-not-allowed disabled:opacity-35"
+								>
+									{device.powerPolicy.allowShutdown ? <Power className="h-3.5 w-3.5" /> : <Lock className="h-3 w-3" />}
+								</button>
+							</div>
+						) : onPing && host ? (
 							<button
-								key={shortcut.key}
 								type="button"
-								onClick={shortcut.onClick}
-								className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-(--border)/12 bg-(--background)/55 px-2.5 py-1.5 text-[11px] font-semibold text-(--text-muted) transition hover:border-(--accent)/40 hover:bg-(--accent)/15 hover:text-(--text)"
+								disabled={isPinging}
+								title={t('devices.ping')}
+								onClick={onPing}
+								className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-(--border)/14 bg-(--background)/55 px-2.5 text-[11px] font-semibold text-(--text-muted) transition hover:border-(--accent)/45 hover:bg-(--accent)/15 hover:text-(--text) disabled:opacity-50"
 							>
-								{shortcut.icon}
-								<span>{shortcut.label}</span>
+								<Activity className={`h-3.5 w-3.5 ${isPinging ? 'animate-spin text-(--accent)' : ''}`} />
+								<span>{t('devices.ping')}</span>
 							</button>
-						))}
-					</div>
-				)}
-
-				{showPowerControls && onPower && (
-					<div className="grid grid-cols-3 gap-1.5">
-						<Button size="sm" variant="secondary" disabled={!device.online || !device.powerPolicy.allowSleep} onClick={() => onPower('sleep')}>
-							{device.powerPolicy.allowSleep ? <Moon className="h-3.5 w-3.5" /> : <Lock className="h-3 w-3" />}
-							<span>{t('devices.sleep')}</span>
-						</Button>
-						<Button size="sm" variant="secondary" disabled={!device.online || !device.powerPolicy.allowRestart} onClick={() => onPower('restart')}>
-							{device.powerPolicy.allowRestart ? <RotateCw className="h-3.5 w-3.5" /> : <Lock className="h-3 w-3" />}
-							<span>{t('devices.restart')}</span>
-						</Button>
-						<Button size="sm" variant="danger" disabled={!device.online || !device.powerPolicy.allowShutdown} onClick={() => onPower('shutdown')}>
-							{device.powerPolicy.allowShutdown ? <Power className="h-3.5 w-3.5" /> : <Lock className="h-3 w-3" />}
-							<span>{t('devices.shutdown')}</span>
-						</Button>
-					</div>
+						) : null}
+					</>
 				)}
 			</div>
 		</div>

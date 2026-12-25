@@ -5,7 +5,7 @@ import { ActivityIndicator, Image, Linking, Pressable, RefreshControl, ScrollVie
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import type { Device, PowerAction } from '@xernerx/pulse-shared';
-import { CloseIcon, MonitorIcon } from '../src/components/PulseIcons';
+import { CloseIcon, GlobeIcon, MonitorIcon, OsIcon } from '../src/components/PulseIcons';
 import { usePulseSidebar } from '../src/components/PulseSidebar';
 import { PulseConfirmModal } from '../src/components/PulseUi';
 import { usePulseI18n } from '../src/i18n';
@@ -207,6 +207,8 @@ export default function MobileDashboardScreen() {
 					const isPinging = Boolean(pingingMap[device.id]);
 					const isOnline = device.online || typeof pingMs === 'number';
 					const fallback = getFallbackBg(device);
+					const siteName = siteById.get(device.siteId)?.name || t('common.local');
+					const osFullLabel = device.osVersion || device.os.toUpperCase();
 					const ramUsedGb = device.telemetry ? (device.telemetry.ramUsedMb / 1024).toFixed(1) : null;
 					const ramTotalGb = device.telemetry ? (device.telemetry.ramTotalMb / 1024).toFixed(0) : null;
 
@@ -284,27 +286,25 @@ export default function MobileDashboardScreen() {
 									</View>
 								</View>
 
-								{/* Bottom Identity Overlay (when Info is closed) */}
+								{/* Bottom Identity Overlay: Name + Globe & OS Icon Chips */}
 								{!infoOpen ? (
 									<View style={styles.heroBottomBar}>
 										<View style={styles.heroIdentity}>
 											<View style={styles.heroDeviceIcon}>
-												<MonitorIcon size={16} color="#ffffff" />
+												<MonitorIcon size={15} color="#ffffff" />
 											</View>
-											<View style={{ flex: 1 }}>
-												<Text numberOfLines={1} style={styles.deviceName}>
-													{device.name}
-												</Text>
-												<Text numberOfLines={1} style={styles.deviceSub}>
-													{siteById.get(device.siteId)?.name || t('common.local')} • {device.osVersion || device.os.toUpperCase()}
-												</Text>
-											</View>
+											<Text numberOfLines={1} style={[styles.deviceName, { flex: 1 }]}>
+												{device.name}
+											</Text>
 										</View>
-										{device.telemetry && (
-											<View style={styles.cpuChip}>
-												<Text style={styles.cpuChipText}>CPU {device.telemetry.cpuPercent}%</Text>
-											</View>
-										)}
+										<View style={styles.heroMetaIcons}>
+											<Pressable onPress={() => showToast('ok', siteName)} hitSlop={6} style={styles.metaIconChip}>
+												<GlobeIcon size={12} color="#ffffff" />
+											</Pressable>
+											<Pressable onPress={() => showToast('ok', osFullLabel)} hitSlop={6} style={styles.metaIconChip}>
+												<OsIcon os={device.os} size={11} color="#ffffff" />
+											</Pressable>
+										</View>
 									</View>
 								) : (
 									/* Info Overlay (`i` button): IP, MAC, Ping, CPU & RAM */
@@ -391,80 +391,90 @@ export default function MobileDashboardScreen() {
 								)}
 							</View>
 
-							{/* Compact Action Strip: Wake + Quick Actions (SSH / VS Code / RDP) + Power */}
-							<View style={styles.cardBody}>
-								<Pressable onPress={() => handleWake(device)} style={[styles.primaryBtn, { backgroundColor: palette.accent }]}>
-									<Text style={[styles.primaryBtnText, { color: palette.accentContrast }]}>⚡ {t('devices.wakeAction')}</Text>
-								</Pressable>
+							{/* Single Compact Context-Aware Action Row */}
+							<View style={styles.actionRow}>
+								{!isOnline ? (
+									<Pressable onPress={() => handleWake(device)} style={[styles.wakePillBtn, { backgroundColor: palette.accent }]}>
+										<Text style={[styles.wakePillText, { color: palette.accentContrast }]}>⚡ {t('devices.wakeAction')}</Text>
+									</Pressable>
+								) : (
+									<>
+										<View style={styles.quickActionGroup}>
+											{host ? (
+												<>
+													<Pressable
+														onPress={() =>
+															Linking.openURL(`ssh://${device.sshUser ? `${device.sshUser}@` : ''}${host}:${device.sshPort}`).catch(() =>
+																showToast('ok', `SSH: ssh ${host}`)
+															)
+														}
+														style={[styles.compactPill, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
+													>
+														<Text style={[styles.compactPillText, { color: palette.text }]}>SSH</Text>
+													</Pressable>
+													<Pressable
+														onPress={() =>
+															Linking.openURL(`vscode://vscode-remote/ssh-remote+${device.sshUser ? `${device.sshUser}@` : ''}${host}/`).catch(() =>
+																showToast('ok', `VS Code: ${host}`)
+															)
+														}
+														style={[styles.compactPill, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
+													>
+														<Text style={[styles.compactPillText, { color: palette.text }]}>Code</Text>
+													</Pressable>
+													<Pressable
+														onPress={() => Linking.openURL(`rdp://${host}:${device.rdpPort}`).catch(() => showToast('ok', `RDP: ${host}:${device.rdpPort}`))}
+														style={[styles.compactPill, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
+													>
+														<Text style={[styles.compactPillText, { color: palette.text }]}>RDP</Text>
+													</Pressable>
+												</>
+											) : (
+												<Text numberOfLines={1} style={[styles.fallbackIpText, { color: palette.textMuted }]}>
+													{device.macAddress}
+												</Text>
+											)}
+										</View>
 
-								{host && (
-									<View style={styles.shortcutRow}>
-										<Pressable
-											onPress={() =>
-												Linking.openURL(`ssh://${device.sshUser ? `${device.sshUser}@` : ''}${host}:${device.sshPort}`).catch(() => showToast('ok', `SSH: ssh ${host}`))
-											}
-											style={[styles.shortcutBtn, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
-										>
-											<Text style={[styles.shortcutText, { color: palette.text }]}>SSH</Text>
-										</Pressable>
-										<Pressable
-											onPress={() =>
-												Linking.openURL(`vscode://vscode-remote/ssh-remote+${device.sshUser ? `${device.sshUser}@` : ''}${host}/`).catch(() =>
-													showToast('ok', `VS Code Remote: ${host}`)
-												)
-											}
-											style={[styles.shortcutBtn, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
-										>
-											<Text style={[styles.shortcutText, { color: palette.text }]}>VS Code</Text>
-										</Pressable>
-										<Pressable
-											onPress={() => Linking.openURL(`rdp://${host}:${device.rdpPort}`).catch(() => showToast('ok', `RDP: ${host}:${device.rdpPort}`))}
-											style={[styles.shortcutBtn, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
-										>
-											<Text style={[styles.shortcutText, { color: palette.text }]}>RDP</Text>
-										</Pressable>
-									</View>
+										{isManaged && user ? (
+											<View style={styles.powerIconGroup}>
+												<Pressable
+													disabled={!device.powerPolicy.allowSleep}
+													onPress={() => requestPower(device, 'sleep')}
+													style={[
+														styles.powerIconBtn,
+														{ backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle },
+														!device.powerPolicy.allowSleep && styles.disabledBtn,
+													]}
+												>
+													<Text style={[styles.powerIconText, { color: palette.text }]}>{device.powerPolicy.allowSleep ? '☾' : '🔒'}</Text>
+												</Pressable>
+												<Pressable
+													disabled={!device.powerPolicy.allowRestart}
+													onPress={() => requestPower(device, 'restart')}
+													style={[
+														styles.powerIconBtn,
+														{ backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle },
+														!device.powerPolicy.allowRestart && styles.disabledBtn,
+													]}
+												>
+													<Text style={[styles.powerIconText, { color: palette.text }]}>{device.powerPolicy.allowRestart ? '↻' : '🔒'}</Text>
+												</Pressable>
+												<Pressable
+													disabled={!device.powerPolicy.allowShutdown}
+													onPress={() => requestPower(device, 'shutdown')}
+													style={[
+														styles.powerIconBtn,
+														{ backgroundColor: palette.accentRedSoft, borderColor: palette.accentRed },
+														!device.powerPolicy.allowShutdown && styles.disabledBtn,
+													]}
+												>
+													<Text style={[styles.powerIconText, { color: palette.accentRed }]}>{device.powerPolicy.allowShutdown ? '⏻' : '🔒'}</Text>
+												</Pressable>
+											</View>
+										) : null}
+									</>
 								)}
-
-								{isManaged && user ? (
-									<View style={styles.powerRow}>
-										<Pressable
-											disabled={!device.online || !device.powerPolicy.allowSleep}
-											onPress={() => requestPower(device, 'sleep')}
-											style={[
-												styles.powerBtn,
-												{ backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle },
-												(!device.online || !device.powerPolicy.allowSleep) && styles.disabledBtn,
-											]}
-										>
-											<Text style={[styles.powerBtnText, { color: palette.text }]}>{device.powerPolicy.allowSleep ? t('devices.sleep') : `🔒 ${t('devices.sleep')}`}</Text>
-										</Pressable>
-										<Pressable
-											disabled={!device.online || !device.powerPolicy.allowRestart}
-											onPress={() => requestPower(device, 'restart')}
-											style={[
-												styles.powerBtn,
-												{ backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle },
-												(!device.online || !device.powerPolicy.allowRestart) && styles.disabledBtn,
-											]}
-										>
-											<Text style={[styles.powerBtnText, { color: palette.text }]}>{device.powerPolicy.allowRestart ? t('devices.restart') : `🔒 ${t('devices.restart')}`}</Text>
-										</Pressable>
-										<Pressable
-											disabled={!device.online || !device.powerPolicy.allowShutdown}
-											onPress={() => requestPower(device, 'shutdown')}
-											style={[
-												styles.powerBtn,
-												{ backgroundColor: palette.accentRedSoft, borderColor: palette.accentRed },
-												(!device.online || !device.powerPolicy.allowShutdown) && styles.disabledBtn,
-											]}
-										>
-											<Text style={[styles.powerBtnText, { color: palette.accentRed }]}>
-												{device.powerPolicy.allowShutdown ? t('devices.shutdown') : `🔒 ${t('devices.shutdown')}`}
-											</Text>
-										</Pressable>
-									</View>
-								) : null}
 							</View>
 						</View>
 					);
@@ -637,22 +647,22 @@ const styles = StyleSheet.create({
 	heroBottomBar: {
 		zIndex: 10,
 		flexDirection: 'row',
-		alignItems: 'flex-end',
+		alignItems: 'center',
 		justifyContent: 'space-between',
 		paddingHorizontal: 12,
-		paddingBottom: 12,
+		paddingBottom: 10,
 		gap: 8,
 	},
 	heroIdentity: {
 		flex: 1,
 		flexDirection: 'row',
 		alignItems: 'center',
-		gap: 10,
+		gap: 8,
 	},
 	heroDeviceIcon: {
-		width: 34,
-		height: 34,
-		borderRadius: 12,
+		width: 30,
+		height: 30,
+		borderRadius: 10,
 		borderWidth: 1,
 		borderColor: 'rgba(255,255,255,0.2)',
 		backgroundColor: 'rgba(255,255,255,0.12)',
@@ -660,16 +670,21 @@ const styles = StyleSheet.create({
 		justifyContent: 'center',
 	},
 	deviceName: { color: '#ffffff', fontSize: 15, fontWeight: '800' },
-	deviceSub: { color: 'rgba(255,255,255,0.75)', fontSize: 11, marginTop: 1 },
-	cpuChip: {
-		borderRadius: RADII.pill,
-		borderWidth: 1,
-		borderColor: 'rgba(255,255,255,0.16)',
-		backgroundColor: 'rgba(0,0,0,0.62)',
-		paddingHorizontal: 9,
-		paddingVertical: 4,
+	heroMetaIcons: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		gap: 6,
 	},
-	cpuChipText: { color: '#ffffff', fontSize: 10, fontFamily: FONTS.mono, fontWeight: '700' },
+	metaIconChip: {
+		width: 24,
+		height: 24,
+		borderRadius: 12,
+		borderWidth: 1,
+		borderColor: 'rgba(255,255,255,0.18)',
+		backgroundColor: 'rgba(0,0,0,0.58)',
+		alignItems: 'center',
+		justifyContent: 'center',
+	},
 	infoOverlay: {
 		position: 'absolute',
 		top: 0,
@@ -772,33 +787,51 @@ const styles = StyleSheet.create({
 		fontSize: 10,
 		fontWeight: '700',
 	},
-	cardBody: {
-		padding: 12,
+	actionRow: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		justifyContent: 'space-between',
+		paddingHorizontal: 10,
+		paddingVertical: 9,
 		gap: 8,
 	},
-	primaryBtn: {
-		borderRadius: RADII.control,
-		paddingVertical: 11,
-		alignItems: 'center',
-	},
-	primaryBtnText: { fontSize: 13, fontWeight: '800' },
-	shortcutRow: { flexDirection: 'row', gap: 8 },
-	shortcutBtn: {
+	wakePillBtn: {
 		flex: 1,
+		height: 34,
+		borderRadius: RADII.pill,
+		alignItems: 'center',
+		justifyContent: 'center',
+	},
+	wakePillText: { fontSize: 12, fontWeight: '800' },
+	quickActionGroup: {
+		flex: 1,
+		flexDirection: 'row',
+		alignItems: 'center',
+		gap: 6,
+	},
+	compactPill: {
+		height: 32,
 		borderRadius: RADII.pill,
 		borderWidth: 1,
-		paddingVertical: 8,
+		paddingHorizontal: 11,
 		alignItems: 'center',
+		justifyContent: 'center',
 	},
-	shortcutText: { fontSize: 11, fontWeight: '700' },
-	powerRow: { flexDirection: 'row', gap: 8 },
-	powerBtn: {
-		flex: 1,
-		borderRadius: RADII.control,
+	compactPillText: { fontSize: 11, fontWeight: '700' },
+	fallbackIpText: { fontSize: 11, fontFamily: FONTS.mono },
+	powerIconGroup: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		gap: 5,
+	},
+	powerIconBtn: {
+		width: 32,
+		height: 32,
+		borderRadius: 16,
 		borderWidth: 1,
-		paddingVertical: 9,
 		alignItems: 'center',
+		justifyContent: 'center',
 	},
-	disabledBtn: { opacity: 0.4 },
-	powerBtnText: { fontSize: 11, fontWeight: '700' },
+	powerIconText: { fontSize: 13, fontWeight: '800' },
+	disabledBtn: { opacity: 0.35 },
 });

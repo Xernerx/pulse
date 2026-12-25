@@ -245,6 +245,92 @@ export function NetworkIcon({ size = 15, color }: IconProps) {
 	);
 }
 
+export function GlobeIcon({ size = 14, color }: IconProps) {
+	const stroke = Math.max(1.2, size * 0.09);
+	const meridianW = Math.max(4, Math.round(size * 0.44));
+
+	return (
+		<View style={[styles.box, { width: size, height: size }]}>
+			<View
+				style={{
+					width: size,
+					height: size,
+					borderRadius: size / 2,
+					borderWidth: stroke,
+					borderColor: color,
+					alignItems: 'center',
+					justifyContent: 'center',
+				}}
+			>
+				<View
+					style={{
+						position: 'absolute',
+						width: meridianW,
+						height: size - stroke * 1.4,
+						borderRadius: meridianW / 2,
+						borderWidth: stroke,
+						borderColor: color,
+					}}
+				/>
+				<View
+					style={{
+						position: 'absolute',
+						width: size - stroke * 1.4,
+						height: stroke,
+						backgroundColor: color,
+					}}
+				/>
+			</View>
+		</View>
+	);
+}
+
+export function WindowsIcon({ size = 12, color }: IconProps) {
+	const gap = Math.max(1.5, Math.round(size * 0.14));
+	const pane = (size - gap) / 2;
+
+	return (
+		<View style={{ width: size, height: size, flexDirection: 'row', flexWrap: 'wrap', gap }}>
+			<View style={{ width: pane, height: pane, backgroundColor: color, borderRadius: 1 }} />
+			<View style={{ width: pane, height: pane, backgroundColor: color, borderRadius: 1 }} />
+			<View style={{ width: pane, height: pane, backgroundColor: color, borderRadius: 1 }} />
+			<View style={{ width: pane, height: pane, backgroundColor: color, borderRadius: 1 }} />
+		</View>
+	);
+}
+
+export function OsIcon({ os, size = 12, color }: IconProps & { os: string }) {
+	if (os === 'windows') return <WindowsIcon size={size} color={color} />;
+	if (os === 'macos') {
+		return (
+			<View style={[styles.box, { width: size, height: size }]}>
+				<View
+					style={{
+						width: size * 0.72,
+						height: size * 0.74,
+						borderRadius: size * 0.36,
+						backgroundColor: color,
+						marginTop: size * 0.16,
+					}}
+				/>
+				<View
+					style={{
+						position: 'absolute',
+						top: 0,
+						right: size * 0.24,
+						width: size * 0.24,
+						height: size * 0.28,
+						borderRadius: size * 0.14,
+						backgroundColor: color,
+						transform: [{ rotate: '25deg' }],
+					}}
+				/>
+			</View>
+		);
+	}
+	return <MonitorIcon size={size} color={color} />;
+}
+
 const styles = StyleSheet.create({
 	box: {
 		alignItems: 'center',
