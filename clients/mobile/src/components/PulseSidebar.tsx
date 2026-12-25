@@ -1,7 +1,7 @@
 /** @format */
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Easing, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, Linking, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { usePathname, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -225,7 +225,7 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 	const { width: windowWidth } = useWindowDimensions();
 	const { palette } = useXernerxTheme();
 	const { t } = usePulseI18n();
-	const { user, relayConnected, devices, sites, client, addDevice, addSite, logout } = usePulseSession();
+	const { user, apiBaseUrl, relayConnected, devices, sites, client, addDevice, addSite, logout } = usePulseSession();
 
 	const drawerWidth = useMemo(() => Math.min(Math.round(windowWidth * 0.82), 320), [windowWidth]);
 
@@ -322,7 +322,7 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 	);
 
 	const navigateTo = useCallback(
-		(href: '/' | '/scan' | '/(auth)/login', push = false) => {
+		(href: '/' | '/networks' | '/scan' | '/(auth)/login', push = false) => {
 			void Haptics.selectionAsync().catch(() => {});
 			close();
 			if (push) {
@@ -335,6 +335,27 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 		},
 		[close, pathname, router]
 	);
+
+	const handleDownloadLatestApk = useCallback(async () => {
+		const fallbackUrl = 'https://github.com/Xernerx/pulse/releases';
+		showToast('pending', t('download.loading'));
+		try {
+			const base = (apiBaseUrl || 'https://pulse.xernerx.com').replace(/\/+$/, '');
+			const res = await fetch(`${base}/api/releases/latest`);
+			if (res.ok) {
+				const data = (await res.json()) as {
+					mobile?: { version?: string; htmlUrl?: string; assets?: { android?: { url?: string } | null } } | null;
+					releasesUrl?: string;
+				};
+				const targetUrl = data.mobile?.assets?.android?.url || data.mobile?.htmlUrl || data.releasesUrl || fallbackUrl;
+				showToast('ok', data.mobile?.version ? `Android v${data.mobile.version}` : t('download.downloadApk'));
+				await Linking.openURL(targetUrl);
+				return;
+			}
+		} catch {}
+		showToast('ok', t('download.unavailable'));
+		await Linking.openURL(fallbackUrl).catch(() => {});
+	}, [apiBaseUrl, showToast, t]);
 
 	const handleLogout = useCallback(async () => {
 		void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
@@ -415,6 +436,16 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 				},
 			},
 			{
+				id: 'nav-networks',
+				section: t('nav.section.navigation'),
+				label: t('nav.networks'),
+				subtitle: `${sites.length} ${sites.length === 1 ? 'netwerk' : 'netwerken'}`,
+				iconText: '◈',
+				onSelect: () => {
+					if (pathname !== '/networks') router.replace('/networks');
+				},
+			},
+			{
 				id: 'nav-scanner',
 				section: t('nav.section.navigation'),
 				label: t('nav.scanner'),
@@ -471,12 +502,18 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 	});
 
 	const navItems: Array<{
-		href: '/' | '/scan';
+		href: '/' | '/networks' | '/scan';
 		label: string;
 		subtitle: string;
 		icon: string;
 	}> = [
 		{ href: '/', label: t('nav.devices'), subtitle: t('nav.devicesSub'), icon: '⚡' },
+		{
+			href: '/networks',
+			label: t('nav.networks'),
+			subtitle: `${sites.length} ${sites.length === 1 ? 'netwerk' : 'netwerken'} • Bridges`,
+			icon: '◈',
+		},
 		{ href: '/scan', label: t('nav.scanner'), subtitle: t('nav.scannerSub'), icon: '◎' },
 	];
 
@@ -606,9 +643,19 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 								{
 									borderTopColor: palette.borderSubtle,
 									paddingBottom: Math.max(insets.bottom, 14) + 8,
+									gap: 8,
 								},
 							]}
 						>
+							<Pressable
+								onPress={() => {
+									close();
+									void handleDownloadLatestApk();
+								}}
+								style={[styles.footerBtn, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
+							>
+								<Text style={[styles.footerBtnText, { color: palette.text }]}>↓ {t('download.downloadApk')}</Text>
+							</Pressable>
 							{user ? (
 								<Pressable onPress={handleLogout} style={[styles.footerBtn, { backgroundColor: palette.accentRedSoft, borderColor: palette.accentRed }]}>
 									<Text style={[styles.footerBtnText, { color: palette.accentRed }]}>{t('common.logout')}</Text>

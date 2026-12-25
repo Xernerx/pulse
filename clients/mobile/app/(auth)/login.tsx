@@ -19,7 +19,7 @@ export default function CloudSyncLoginScreen() {
 	const [showSelfHost, setShowSelfHost] = useState(false);
 	const [apiInput, setApiInput] = useState(apiBaseUrl || DEFAULT_CLOUD_API_URL);
 	const [relayInput, setRelayInput] = useState(relayWsUrl || DEFAULT_CLOUD_RELAY_URL);
-	const [username, setUsername] = useState('Dummi');
+	const [username, setUsername] = useState('');
 	const [password, setPassword] = useState('');
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -73,7 +73,7 @@ export default function CloudSyncLoginScreen() {
 						onChangeText={setUsername}
 						autoCapitalize="none"
 						style={[styles.input, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle, color: palette.text }]}
-						placeholder="Dummi"
+						placeholder="username"
 						placeholderTextColor={palette.textMuted}
 					/>
 

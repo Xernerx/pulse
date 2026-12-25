@@ -2,7 +2,7 @@
 	"expo": {
 		"name": "Xernerx Pulse",
 		"slug": "xernerx-pulse",
-		"version": "0.1.6",
+		"version": "0.1.7",
 		"scheme": "xernerx-pulse",
 		"orientation": "portrait",
 		"userInterfaceStyle": "automatic",

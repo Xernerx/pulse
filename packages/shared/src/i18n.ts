@@ -66,6 +66,7 @@ const en = {
 	'header.sidebarCollapse': 'Collapse sidebar',
 	'header.scanNetwork': 'Scan network',
 	'header.addDevice': 'Add device',
+	'header.downloadApps': 'Download PC & Mobile apps',
 	'header.refreshCloud': 'Refresh cloud data',
 	'header.refreshDevices': 'Refresh & ping devices',
 	'header.minimize': 'Minimize',
@@ -231,6 +232,11 @@ const en = {
 	'machine.permAutostartDesc': 'Launch Xernerx Pulse automatically when you sign in',
 	'machine.permSilentLaunchLabel': 'Silent launch (system tray)',
 	'machine.permSilentLaunchDesc': 'Start minimized in the system tray at login without opening the window',
+	'machine.permAutoNetworkLabel': 'Auto-detect Network (Roaming)',
+	'machine.permAutoNetworkDesc': 'Automatically switch between Home/Work sites by router MAC or Wi-Fi, or enter Roaming mode outside known networks',
+	'machine.detectedNetwork': 'Current Network',
+	'machine.linkNetworkBtn': 'Link to {site}',
+	'machine.roamingOutside': 'Roaming (outside known networks)',
 	'machine.shortcutsTitle': 'Device Card Shortcuts',
 	'machine.shortcutsSub': 'Choose which extra connection buttons appear on device cards (off by default).',
 	'machine.showSshLabel': 'Show SSH',
@@ -378,6 +384,19 @@ const en = {
 	'action.vscodeOpening': 'Opening VS Code for {name} ({host})...',
 	'action.rdpOpening': 'Opening Remote Desktop to {name} ({host})...',
 	'action.pingPending': 'Pinging {name}...',
+
+	// Downloads
+	'download.title': 'Download Xernerx Pulse',
+	'download.subtitle': 'Always downloads the latest release directly from GitHub',
+	'download.desktopTitle': 'Desktop App (PC)',
+	'download.desktopSub': 'Windows, macOS & Linux • Local WOL, LAN Scanner & Bridge',
+	'download.mobileTitle': 'Mobile App (Android)',
+	'download.mobileSub': 'Android APK • Wake & manage PCs from anywhere',
+	'download.downloadBtn': 'Download {target}',
+	'download.downloadApk': 'Download Android APK',
+	'download.allReleases': 'View all releases on GitHub',
+	'download.loading': 'Fetching latest releases...',
+	'download.unavailable': 'Open GitHub Releases',
 } as const;
 
 export type PulseTranslationKey = keyof typeof en;
@@ -425,6 +444,7 @@ const nl: Record<PulseTranslationKey, string> = {
 	'header.sidebarCollapse': 'Sidebar inklappen',
 	'header.scanNetwork': 'Netwerk scannen',
 	'header.addDevice': 'Apparaat toevoegen',
+	'header.downloadApps': 'Download PC & Mobile apps',
 	'header.refreshCloud': 'Cloud data verversen',
 	'header.refreshDevices': 'Apparaten verversen & pingen',
 	'header.minimize': 'Minimaliseren',
@@ -590,6 +610,11 @@ const nl: Record<PulseTranslationKey, string> = {
 	'machine.permAutostartDesc': 'Start Xernerx Pulse automatisch zodra je inlogt',
 	'machine.permSilentLaunchLabel': 'Stil opstarten (system tray)',
 	'machine.permSilentLaunchDesc': 'Start geminimaliseerd in de system tray zonder het venster te openen',
+	'machine.permAutoNetworkLabel': 'Automatisch netwerk (Roaming)',
+	'machine.permAutoNetworkDesc': 'Schakel automatisch tussen Thuis/Werk op basis van router-MAC of Wi-Fi, of ga naar Roaming-modus op onbekende netwerken',
+	'machine.detectedNetwork': 'Huidig Netwerk',
+	'machine.linkNetworkBtn': 'Koppel aan {site}',
+	'machine.roamingOutside': 'Roaming (buiten bekende netwerken)',
 	'machine.shortcutsTitle': 'Snelkoppelingen op apparaatkaarten',
 	'machine.shortcutsSub': 'Kies welke extra verbindingsknoppen je op apparaatkaarten wilt zien (standaard uit).',
 	'machine.showSshLabel': 'SSH tonen',
@@ -737,6 +762,19 @@ const nl: Record<PulseTranslationKey, string> = {
 	'action.vscodeOpening': 'VS Code openen voor {name} ({host})...',
 	'action.rdpOpening': 'Remote Desktop openen naar {name} ({host})...',
 	'action.pingPending': 'Pingen naar {name}...',
+
+	// Downloads
+	'download.title': 'Download Xernerx Pulse',
+	'download.subtitle': 'Downloadt altijd direct de laatste nieuwe release vanaf GitHub',
+	'download.desktopTitle': 'Desktop App (PC)',
+	'download.desktopSub': 'Windows, macOS & Linux • Lokale WOL, LAN Scanner & Bridge',
+	'download.mobileTitle': 'Mobile App (Android)',
+	'download.mobileSub': 'Android APK • Wek & beheer PC’s overal vandaan',
+	'download.downloadBtn': 'Download voor {target}',
+	'download.downloadApk': 'Download Android APK',
+	'download.allReleases': 'Bekijk alle releases op GitHub',
+	'download.loading': 'Laatste releases ophalen...',
+	'download.unavailable': 'Open GitHub Releases',
 };
 
 export const PULSE_DICTIONARIES: Record<PulseLocale, Record<PulseTranslationKey, string>> = {

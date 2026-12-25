@@ -12,6 +12,7 @@ import {
 	Code2,
 	Copy,
 	Cpu,
+	Download,
 	HardDrive,
 	Laptop,
 	Lock,
@@ -54,7 +55,7 @@ import {
 	type PulseLocalePreference,
 	type UserProfile,
 } from '@xernerx/pulse-shared';
-import { Badge, Button, ConfirmModal, DeviceTile, HeaderSearch, Input, Modal, NetworkMesh, Selector, ToastBanner, Toggle, XernerxLogo } from '@xernerx/pulse-ui';
+import { Badge, Button, ConfirmModal, DeviceTile, DownloadAppsModal, HeaderSearch, Input, Modal, NetworkMesh, Selector, ToastBanner, Toggle, XernerxLogo } from '@xernerx/pulse-ui';
 import { PermissionWizard, type WizardCompletionPayload } from '@/components/PermissionWizard';
 import type { AgentStatusSnapshot, DesktopPersistedState, SystemInfoSnapshot } from '@/types';
 
@@ -250,6 +251,7 @@ export default function DesktopAppPage() {
 	const [searchQuery, setSearchQuery] = useState('');
 	const [selectedSiteId, setSelectedSiteId] = useState<string>('all');
 	const [showWizard, setShowWizard] = useState(false);
+	const [showDownloads, setShowDownloads] = useState(false);
 	const [toast, setToast] = useState<{ type: 'ok' | 'err' | 'pending'; text: string } | null>(null);
 	const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const [pendingActions, setPendingActions] = useState<Record<string, { action: 'wake' | PowerAction; name: string; phase: 'starting' | 'rebooting'; startedAt: number }>>({});
@@ -277,7 +279,7 @@ export default function DesktopAppPage() {
 	const [showSelfHost, setShowSelfHost] = useState(false);
 	const [apiUrlInput, setApiUrlInput] = useState(DEFAULT_CLOUD_API);
 	const [relayUrlInput, setRelayUrlInput] = useState(DEFAULT_CLOUD_RELAY);
-	const [username, setUsername] = useState('Dummi');
+	const [username, setUsername] = useState('');
 	const [password, setPassword] = useState('');
 	const [authError, setAuthError] = useState<string | null>(null);
 	const [authLoading, setAuthLoading] = useState(false);
@@ -1495,6 +1497,9 @@ export default function DesktopAppPage() {
 						}}
 						t={t}
 					/>
+					<button type="button" title={t('header.downloadApps')} aria-label={t('header.downloadApps')} onClick={() => setShowDownloads(true)} className={headerIconBtn}>
+						<Download className="h-3.5 w-3.5" />
+					</button>
 					<button
 						type="button"
 						title={user ? t('header.refreshCloud') : t('header.refreshDevices')}
@@ -2373,7 +2378,7 @@ export default function DesktopAppPage() {
 					</div>
 					<div>
 						<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('modal.nameLabel')}</label>
-						<Input required value={newDevName} onChange={(e) => setNewDevName(e.target.value)} placeholder="POWERDUMMI" />
+						<Input required value={newDevName} onChange={(e) => setNewDevName(e.target.value)} placeholder="Workstation" />
 					</div>
 					<div className="grid grid-cols-2 gap-3">
 						<div>
@@ -2504,6 +2509,8 @@ export default function DesktopAppPage() {
 				}}
 				onCancel={() => setConfirmDialog(null)}
 			/>
+
+			<DownloadAppsModal open={showDownloads} onClose={() => setShowDownloads(false)} apiBaseUrl={state.apiBaseUrl || DEFAULT_CLOUD_API} t={t} />
 
 			{/* Setup Pop-up Wizard */}
 			{showWizard && systemInfo && (

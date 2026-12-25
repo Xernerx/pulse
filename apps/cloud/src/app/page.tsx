@@ -7,6 +7,7 @@ import {
 	Activity,
 	Cloud,
 	Cpu,
+	Download,
 	HardDrive,
 	Laptop,
 	Lock,
@@ -41,7 +42,7 @@ import {
 	type PulseLocale,
 	type UserProfile,
 } from '@xernerx/pulse-shared';
-import { Badge, Button, ConfirmModal, DeviceTile, HeaderSearch, Input, Modal, NetworkMesh, Selector, ToastBanner, XernerxLogo } from '@xernerx/pulse-ui';
+import { Badge, Button, ConfirmModal, DeviceTile, DownloadAppsModal, HeaderSearch, Input, Modal, NetworkMesh, Selector, ToastBanner, XernerxLogo } from '@xernerx/pulse-ui';
 
 const STORAGE_TOKEN_KEY = 'xernerx_pulse_token';
 
@@ -118,9 +119,9 @@ export default function PulseCloudDashboard() {
 
 	// Auth form
 	const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
-	const [username, setUsername] = useState('Dummi');
+	const [username, setUsername] = useState('');
 	const [password, setPassword] = useState('');
-	const [displayName, setDisplayName] = useState('Dummi');
+	const [displayName, setDisplayName] = useState('');
 	const [authError, setAuthError] = useState<string | null>(null);
 	const [authLoading, setAuthLoading] = useState(false);
 
@@ -150,6 +151,7 @@ export default function PulseCloudDashboard() {
 	} | null>(null);
 
 	// Modals
+	const [showDownloads, setShowDownloads] = useState(false);
 	const [showAddSite, setShowAddSite] = useState(false);
 	const [newSiteName, setNewSiteName] = useState('');
 	const [newSiteSubnet, setNewSiteSubnet] = useState('');
@@ -310,7 +312,9 @@ export default function PulseCloudDashboard() {
 							if (!p) return d.kind === 'managed' ? { ...d, online: false } : d;
 							return {
 								...d,
+								siteId: p.siteId || d.siteId,
 								online: p.online,
+								roaming: Boolean(p.roaming ?? p.telemetry?.roaming),
 								lastSeenAt: p.lastSeenAt,
 								telemetry: p.telemetry ?? d.telemetry,
 								lanIp: p.telemetry?.lanIp ?? d.lanIp,
@@ -326,7 +330,9 @@ export default function PulseCloudDashboard() {
 							d.id === p.deviceId
 								? {
 										...d,
+										siteId: p.siteId || d.siteId,
 										online: p.online,
+										roaming: Boolean(p.roaming ?? p.telemetry?.roaming),
 										lastSeenAt: p.lastSeenAt,
 										telemetry: p.telemetry ?? d.telemetry,
 										lanIp: p.telemetry?.lanIp ?? d.lanIp,
@@ -663,13 +669,13 @@ export default function PulseCloudDashboard() {
 					<form onSubmit={handleAuthSubmit} className="space-y-4">
 						<div>
 							<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('modal.usernameLabel')}</label>
-							<Input required value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Dummi" />
+							<Input required value={username} onChange={(e) => setUsername(e.target.value)} placeholder="username" />
 						</div>
 
 						{authMode === 'register' && (
 							<div>
 								<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('modal.displayNameLabel')}</label>
-								<Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Dummi" />
+								<Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Alex" />
 							</div>
 						)}
 
@@ -713,7 +719,20 @@ export default function PulseCloudDashboard() {
 							{authLoading ? t('modal.connectingSyncing') : authMode === 'login' ? t('modal.loginSubmit') : t('modal.registerSubmit')}
 						</Button>
 					</form>
+
+					<div className="mt-5 border-t border-(--border)/10 pt-4 text-center">
+						<button
+							type="button"
+							onClick={() => setShowDownloads(true)}
+							className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-(--border)/15 bg-(--background)/55 px-4 py-2 text-xs font-semibold text-(--text-muted) transition hover:border-(--accent)/45 hover:bg-(--accent)/15 hover:text-(--text)"
+						>
+							<Download className="h-3.5 w-3.5 text-(--accent)" />
+							<span>{t('header.downloadApps')}</span>
+						</button>
+					</div>
 				</div>
+
+				<DownloadAppsModal open={showDownloads} onClose={() => setShowDownloads(false)} t={t} />
 			</div>
 		);
 	}
@@ -794,6 +813,9 @@ export default function PulseCloudDashboard() {
 							onQuickWake={(d) => void handleWake(d)}
 							t={t}
 						/>
+						<button type="button" title={t('header.downloadApps')} aria-label={t('header.downloadApps')} onClick={() => setShowDownloads(true)} className={headerIconBtn}>
+							<Download className="h-3.5 w-3.5" />
+						</button>
 						<button type="button" title={t('header.refreshCloud')} aria-label={t('common.refresh')} onClick={() => void refreshData()} className={headerIconBtn}>
 							<RefreshCw className={`h-3.5 w-3.5 ${loadingData ? 'animate-spin text-(--accent)' : ''}`} />
 						</button>
@@ -978,6 +1000,11 @@ export default function PulseCloudDashboard() {
 															</button>
 														</div>
 
+														<Badge variant="accent">
+															<Cloud className="h-3 w-3" />
+															<span>Via Cloud</span>
+														</Badge>
+
 														<Badge variant={onlineBridgesCount > 0 ? 'green' : 'muted'}>
 															<Shield className="h-3 w-3" />
 															<span>{onlineBridgesCount === 1 ? t('networks.bridgeOnlineSingle') : t('networks.bridgeOnlinePlural', { count: onlineBridgesCount })}</span>
@@ -1007,6 +1034,7 @@ export default function PulseCloudDashboard() {
 														isCloudConnected
 														relayLive={relayConnected}
 														cloudUsername={user.displayName || user.username}
+														viewerMode="cloud"
 														onWakeDevice={(d) => void handleWake(d)}
 														onPowerDevice={(d, action) => requestPower(d, action)}
 														onSshDevice={(d, host) => {
@@ -1267,7 +1295,7 @@ export default function PulseCloudDashboard() {
 					</div>
 					<div>
 						<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('modal.nameLabel')}</label>
-						<Input required value={newDevName} onChange={(e) => setNewDevName(e.target.value)} placeholder="POWERDUMMI" />
+						<Input required value={newDevName} onChange={(e) => setNewDevName(e.target.value)} placeholder="Workstation" />
 					</div>
 					<div className="grid grid-cols-2 gap-3">
 						<div>
@@ -1297,6 +1325,8 @@ export default function PulseCloudDashboard() {
 					</div>
 				</form>
 			</Modal>
+
+			<DownloadAppsModal open={showDownloads} onClose={() => setShowDownloads(false)} t={t} />
 
 			{/* Confirm Modal */}
 			<ConfirmModal

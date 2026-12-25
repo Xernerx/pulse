@@ -10,6 +10,7 @@ const execFileAsync = promisify(execFile);
 import {
 	configureWindowsWol,
 	createDeviceAgent,
+	detectCurrentNetworkFingerprint,
 	detectOsInfo,
 	getPrimaryNetworkInfo,
 	getWindowsAutostartConfig,
@@ -53,6 +54,8 @@ export interface DesktopPersistedState {
 	wizardCompleted?: boolean;
 	localServerEnabled?: boolean;
 	startHidden?: boolean;
+	autoSiteSwitch?: boolean;
+	roaming?: boolean;
 	locale?: PulseLocalePreference;
 	actionButtons?: {
 		ssh: boolean;
@@ -264,6 +267,7 @@ function startAgentFromState(state: DesktopPersistedState) {
 		name: state.deviceName || osInfo.hostname,
 		deviceType: state.deviceType || osInfo.suggestedDeviceType,
 		deviceToken: state.deviceToken,
+		roaming: Boolean(state.roaming),
 		capabilities: state.capabilities || {
 			wolBridge: true,
 			lanScanner: true,
@@ -424,6 +428,13 @@ function createMainWindow(startHidden = false) {
 
 	mainWindow.setMenuBarVisibility(false);
 
+	mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+		if (/^https?:\/\//i.test(url)) {
+			void shell.openExternal(url);
+		}
+		return { action: 'deny' };
+	});
+
 	mainWindow.on('maximize', () => {
 		mainWindow?.webContents.send('pulse:windowMaximized', true);
 	});
@@ -563,6 +574,10 @@ function registerIpcHandlers() {
 
 	ipcMain.handle('pulse:getWallpaper', async () => {
 		return captureDesktopWallpaperDataUrl();
+	});
+
+	ipcMain.handle('pulse:getNetworkFingerprint', async (_event, forceRefresh?: boolean) => {
+		return detectCurrentNetworkFingerprint(Boolean(forceRefresh));
 	});
 
 	ipcMain.handle('pulse:setAutostart', async (_event, enabled: boolean, startHidden?: boolean) => {

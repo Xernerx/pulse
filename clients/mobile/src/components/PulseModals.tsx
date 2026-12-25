@@ -132,7 +132,7 @@ export function AddDeviceModal({
 						<TextInput
 							value={name}
 							onChangeText={setName}
-							placeholder="Bijv. POWERDUMMI"
+							placeholder="Workstation"
 							placeholderTextColor={palette.textMuted}
 							style={[styles.input, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle, color: palette.text }]}
 						/>
