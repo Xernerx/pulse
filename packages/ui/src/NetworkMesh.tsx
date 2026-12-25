@@ -140,15 +140,22 @@ export function NetworkMesh({
 		const hubPos: MeshPoint = singleSite ? { x: 220, y: 270 } : { x: 500, y: 270 };
 
 		const computedSites: MeshSiteNode[] = sites.map((site, idx) => {
-			let sx = 635;
+			let sx = 660;
 			let sy = 270;
 			let baseAngle = 0;
 
-			if (!singleSite) {
-				const angle = (idx / Math.max(sites.length, 1)) * Math.PI * 2 - Math.PI / 2;
+			if (sites.length === 2) {
+				// Place 2 networks cleanly left & right of the central Hub
+				baseAngle = idx === 0 ? Math.PI : 0;
+				sx = idx === 0 ? 215 : 785;
+				sy = 270;
+			} else if (!singleSite) {
+				// For 3+ networks, offset 4 sites into the 4 corners so none collide with the hub label
+				const startAngle = sites.length === 4 ? -Math.PI / 4 : -Math.PI / 2;
+				const angle = (idx / Math.max(sites.length, 1)) * Math.PI * 2 + startAngle;
 				baseAngle = angle;
-				const rx = sites.length === 2 ? 275 : 295;
-				const ry = sites.length === 2 ? 40 : 155;
+				const rx = 325;
+				const ry = 170;
 				sx = hubPos.x + Math.cos(angle) * rx;
 				sy = hubPos.y + Math.sin(angle) * ry;
 			}
@@ -171,22 +178,25 @@ export function NetworkMesh({
 			// Position bridges in a gateway arc facing the hub
 			const dirToHub = Math.atan2(hubPos.y - sy, hubPos.x - sx);
 			const bridgeNodes: MeshDeviceNode[] = bridgesRaw.map((d, bIdx) => {
-				const spread = bridgesRaw.length === 1 ? 0 : (bIdx - (bridgesRaw.length - 1) / 2) * (singleSite ? 0.8 : 0.6);
-				const r = singleSite ? 135 : 85;
+				const spreadStep = singleSite ? 0.85 : sites.length === 2 ? 0.78 : 0.65;
+				const spread = bridgesRaw.length === 1 ? 0 : (bIdx - (bridgesRaw.length - 1) / 2) * spreadStep;
+				const r = singleSite ? 135 : sites.length === 2 ? 96 : 78;
 				const a = dirToHub + spread;
-				return makeNode(d, sx + Math.cos(a) * r, sy + Math.sin(a) * r, true);
+				const bx = Math.max(55, Math.min(945, sx + Math.cos(a) * r));
+				const by = Math.max(55, Math.min(480, sy + Math.sin(a) * r));
+				return makeNode(d, bx, by, true);
 			});
 
 			// Position non-bridge devices fanning outward away from the hub
 			const outwardAngle = singleSite ? 0 : baseAngle;
 			const maxShown = Math.min(targetsRaw.length, 12);
 			const targetNodes: MeshDeviceNode[] = targetsRaw.slice(0, maxShown).map((d, tIdx) => {
-				const span = singleSite ? Math.PI * 1.15 : Math.PI * 0.85;
+				const span = singleSite ? Math.PI * 1.15 : Math.PI * 0.9;
 				const step = maxShown === 1 ? 0 : (tIdx / (maxShown - 1) - 0.5) * span;
 				const a = outwardAngle + step;
-				const r = singleSite ? 165 + (tIdx % 2) * 34 : 102 + (tIdx % 2) * 24;
+				const r = singleSite ? 165 + (tIdx % 2) * 34 : sites.length === 2 ? 112 + (tIdx % 2) * 24 : 96 + (tIdx % 2) * 22;
 				const nx = Math.max(55, Math.min(945, sx + Math.cos(a) * r));
-				const ny = Math.max(55, Math.min(485, sy + Math.sin(a) * r));
+				const ny = Math.max(55, Math.min(480, sy + Math.sin(a) * r));
 				return makeNode(d, nx, ny, false);
 			});
 
@@ -293,7 +303,7 @@ export function NetworkMesh({
 					{/* LAYER 1: Site Cluster Halos */}
 					{siteNodes.map((sn) => {
 						const isActiveSite = hoveredId === sn.site.id || activeSelectedSite?.site.id === sn.site.id;
-						const haloR = sites.length === 1 ? 205 : 126;
+						const haloR = sites.length === 1 ? 205 : sites.length === 2 ? 142 : 120;
 						return (
 							<circle
 								key={`halo-${sn.site.id}`}
