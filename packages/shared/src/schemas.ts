@@ -4,11 +4,17 @@ import { isValidMacAddress, normalizeMacAddress } from './wol.js';
 export const DeviceKindSchema = z.enum(['managed', 'generic']);
 export type DeviceKind = z.infer<typeof DeviceKindSchema>;
 
-export const DeviceTypeSchema = z.enum(['workstation', 'server', 'desktop', 'laptop', 'nas', 'other']);
+export const DeviceTypeSchema = z.enum(['workstation', 'server', 'desktop', 'laptop', 'nas', 'console', 'other']);
 export type DeviceType = z.infer<typeof DeviceTypeSchema>;
 
-export const DeviceOsSchema = z.enum(['windows', 'linux', 'macos', 'unknown']);
+export const DeviceOsSchema = z.enum(['windows', 'linux', 'macos', 'playstation', 'unknown']);
 export type DeviceOs = z.infer<typeof DeviceOsSchema>;
+
+export const ConsolePlatformSchema = z.enum(['ps3', 'ps4', 'ps5']);
+export type ConsolePlatform = z.infer<typeof ConsolePlatformSchema>;
+
+export const ConsoleStateSchema = z.enum(['awake', 'standby', 'off']);
+export type ConsoleState = z.infer<typeof ConsoleStateSchema>;
 
 export const PowerActionSchema = z.enum(['sleep', 'restart', 'shutdown']);
 export type PowerAction = z.infer<typeof PowerActionSchema>;
@@ -51,6 +57,7 @@ export const DeviceCapabilitiesSchema = z.object({
 	wolBridge: z.boolean().default(false),
 	lanScanner: z.boolean().default(false),
 	remotePower: z.boolean().default(false),
+	remoteUpdate: z.boolean().default(false).optional(),
 	autostart: z.boolean().default(false),
 	wolConfigured: z.boolean().default(false),
 });
@@ -83,6 +90,13 @@ export const DeviceTelemetrySchema = z.object({
 	roaming: z.boolean().optional(),
 	sshOpen: z.boolean().optional(),
 	rdpOpen: z.boolean().optional(),
+	consoleState: ConsoleStateSchema.optional(),
+	nowPlaying: z.string().max(160).optional(),
+	nowPlayingId: z.string().max(64).optional(),
+	cpuTempC: z.number().min(0).max(150).optional(),
+	gpuTempC: z.number().min(0).max(150).optional(),
+	fanPercent: z.number().min(0).max(100).optional(),
+	webmanActive: z.boolean().optional(),
 	os: DeviceOsSchema.default('unknown'),
 	osVersion: z.string().optional(),
 	timestamp: z.string(),
@@ -129,6 +143,8 @@ export const DeviceSchema = z.object({
 	sshUser: z.string().max(64).optional(),
 	sshPort: z.number().int().min(1).max(65535).default(22),
 	rdpPort: z.number().int().min(1).max(65535).default(3389),
+	consolePlatform: ConsolePlatformSchema.optional(),
+	psnCredential: z.string().max(128).optional(),
 	capabilities: DeviceCapabilitiesSchema.default({
 		wolBridge: false,
 		lanScanner: false,
@@ -296,6 +312,8 @@ export const CreateDeviceInputSchema = z.object({
 	sshUser: z.string().trim().max(64).optional(),
 	sshPort: z.number().int().min(1).max(65535).default(22),
 	rdpPort: z.number().int().min(1).max(65535).default(3389),
+	consolePlatform: ConsolePlatformSchema.optional(),
+	psnCredential: z.string().trim().max(128).optional(),
 	capabilities: DeviceCapabilitiesSchema.partial().optional(),
 	powerPolicy: PowerPolicySchema.partial().optional(),
 	notifyOnStatusChange: z.boolean().optional(),
@@ -317,6 +335,8 @@ export const UpdateDeviceInputSchema = z.object({
 	sshUser: z.string().trim().max(64).optional(),
 	sshPort: z.number().int().min(1).max(65535).optional(),
 	rdpPort: z.number().int().min(1).max(65535).optional(),
+	consolePlatform: ConsolePlatformSchema.optional(),
+	psnCredential: z.string().trim().max(128).optional(),
 	capabilities: DeviceCapabilitiesSchema.partial().optional(),
 	powerPolicy: PowerPolicySchema.partial().optional(),
 	autoSiteSwitch: z.boolean().optional(),
@@ -341,6 +361,8 @@ export const EnrollDeviceInputSchema = z.object({
 	sshUser: z.string().trim().max(64).optional(),
 	sshPort: z.number().int().min(1).max(65535).default(22),
 	rdpPort: z.number().int().min(1).max(65535).default(3389),
+	consolePlatform: ConsolePlatformSchema.optional(),
+	psnCredential: z.string().trim().max(128).optional(),
 	capabilities: DeviceCapabilitiesSchema.partial().optional(),
 	powerPolicy: PowerPolicySchema.partial().optional(),
 	autoSiteSwitch: z.boolean().optional(),
@@ -368,8 +390,10 @@ export const DiscoveredLanDeviceSchema = z.object({
 	deviceTypeHint: DeviceTypeSchema.optional(),
 	osHint: DeviceOsSchema.optional(),
 	osVersionHint: z.string().optional(),
+	consolePlatformHint: ConsolePlatformSchema.optional(),
+	nowPlayingHint: z.string().optional(),
 	latencyMs: z.number().nonnegative().optional(),
-	source: z.enum(['beacon', 'arp', 'ping']),
+	source: z.enum(['beacon', 'arp', 'ping', 'ps-ddp', 'webman']),
 	alreadySaved: z.boolean().optional(),
 });
 export type DiscoveredLanDevice = z.infer<typeof DiscoveredLanDeviceSchema>;
@@ -444,6 +468,36 @@ export const RelayServerToDeviceMessageSchema = z.discriminatedUnion('type', [
 			})
 		),
 	}),
+	z.object({
+		type: z.literal('command:console-wake'),
+		requestId: z.string(),
+		ip: z.string(),
+		consolePlatform: ConsolePlatformSchema,
+		psnCredential: z.string().optional(),
+	}),
+	z.object({
+		type: z.literal('command:console-power'),
+		requestId: z.string(),
+		ip: z.string(),
+		consolePlatform: ConsolePlatformSchema,
+		action: PowerActionSchema,
+		psnCredential: z.string().optional(),
+	}),
+	z.object({
+		type: z.literal('command:console-poll'),
+		requestId: z.string(),
+		targets: z.array(
+			z.object({
+				deviceId: z.string(),
+				ip: z.string(),
+				consolePlatform: ConsolePlatformSchema,
+			})
+		),
+	}),
+	z.object({
+		type: z.literal('command:update'),
+		requestId: z.string(),
+	}),
 ]);
 export type RelayServerToDeviceMessage = z.infer<typeof RelayServerToDeviceMessageSchema>;
 
@@ -505,6 +559,40 @@ export const RelayDispatchRequestSchema = z.discriminatedUnion('command', [
 				ports: z.array(z.number().int()).optional(),
 			})
 		),
+	}),
+	z.object({
+		command: z.literal('console-wake'),
+		userId: z.string(),
+		siteId: z.string(),
+		ip: z.string(),
+		consolePlatform: ConsolePlatformSchema,
+		psnCredential: z.string().optional(),
+	}),
+	z.object({
+		command: z.literal('console-power'),
+		userId: z.string(),
+		siteId: z.string(),
+		ip: z.string(),
+		consolePlatform: ConsolePlatformSchema,
+		action: PowerActionSchema,
+		psnCredential: z.string().optional(),
+	}),
+	z.object({
+		command: z.literal('console-poll'),
+		userId: z.string(),
+		siteId: z.string(),
+		targets: z.array(
+			z.object({
+				deviceId: z.string(),
+				ip: z.string(),
+				consolePlatform: ConsolePlatformSchema,
+			})
+		),
+	}),
+	z.object({
+		command: z.literal('update'),
+		userId: z.string(),
+		targetDeviceId: z.string(),
 	}),
 ]);
 export type RelayDispatchRequest = z.infer<typeof RelayDispatchRequestSchema>;

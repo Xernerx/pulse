@@ -48,6 +48,7 @@ import {
 	mergeNetworkFingerprint,
 	normalizeMacAddress,
 	resolveLocale,
+	type ConsolePlatform,
 	type Device,
 	type DeviceOs,
 	type DeviceType,
@@ -128,6 +129,7 @@ const DEVICE_TYPE_OPTIONS: Array<{ value: DeviceType; label: string }> = [
 	{ value: 'desktop', label: 'Desktop' },
 	{ value: 'laptop', label: 'Laptop' },
 	{ value: 'nas', label: 'NAS' },
+	{ value: 'console', label: 'Console' },
 	{ value: 'other', label: 'Overig' },
 ];
 
@@ -135,6 +137,7 @@ const OS_OPTIONS: Array<{ value: DeviceOs; label: string }> = [
 	{ value: 'windows', label: 'Windows' },
 	{ value: 'linux', label: 'Linux' },
 	{ value: 'macos', label: 'macOS' },
+	{ value: 'playstation', label: 'PlayStation' },
 	{ value: 'unknown', label: 'Onbekend' },
 ];
 
@@ -197,6 +200,7 @@ function persistLocalDevices(devices: Device[]) {
 
 export default function DesktopAppPage() {
 	const [booting, setBooting] = useState(true);
+	const [cloudHydrated, setCloudHydrated] = useState(false);
 	const [isMaximized, setIsMaximized] = useState(false);
 	const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 	const [state, setState] = useState<DesktopPersistedState>({
@@ -216,6 +220,7 @@ export default function DesktopAppPage() {
 			{ value: 'desktop', label: t('type.desktop') },
 			{ value: 'laptop', label: t('type.laptop') },
 			{ value: 'nas', label: t('type.nas') },
+			{ value: 'console', label: t('type.console') },
 			{ value: 'other', label: t('type.other') },
 		],
 		[t]
@@ -226,6 +231,7 @@ export default function DesktopAppPage() {
 			{ value: 'windows', label: t('os.windows') },
 			{ value: 'linux', label: t('os.linux') },
 			{ value: 'macos', label: t('os.macos') },
+			{ value: 'playstation', label: t('os.playstation') },
 			{ value: 'unknown', label: t('os.unknown') },
 		],
 		[t]
@@ -282,6 +288,8 @@ export default function DesktopAppPage() {
 	const [newDevIp, setNewDevIp] = useState('');
 	const [newDevType, setNewDevType] = useState<DeviceType>('workstation');
 	const [newDevOs, setNewDevOs] = useState<DeviceOs>('windows');
+	const [newDevConsolePlatform, setNewDevConsolePlatform] = useState<ConsolePlatform>('ps4');
+	const [newDevPsnCred, setNewDevPsnCred] = useState('');
 	const [newDevSiteId, setNewDevSiteId] = useState('');
 
 	const [showSyncModal, setShowSyncModal] = useState(false);
@@ -485,95 +493,213 @@ export default function DesktopAppPage() {
 		systemInfoRef.current = systemInfo;
 	}, [systemInfo]);
 
-	const runPingBatch = useCallback(async (targetList?: Device[]) => {
-		if (!window.pulseDesktop?.pingDevices) return;
-		const list = targetList ?? devicesRef.current;
-		const localMac = systemInfoRef.current?.netInfo?.macAddress?.toUpperCase();
-		const localIps = new Set([systemInfoRef.current?.netInfo?.lanIp].filter((x): x is string => Boolean(x)));
+	const runPingBatch = useCallback(
+		async (targetList?: Device[]) => {
+			if (!window.pulseDesktop?.pingDevices) return;
+			const list = targetList ?? devicesRef.current;
+			const localMac = systemInfoRef.current?.netInfo?.macAddress?.toUpperCase();
+			const localIps = new Set([systemInfoRef.current?.netInfo?.lanIp].filter((x): x is string => Boolean(x)));
 
-		const targets: Array<{ deviceId: string; ip?: string; macAddress?: string; ports?: number[] }> = [];
-		const selfIds = new Set<string>();
+			const targets: Array<{ deviceId: string; ip?: string; macAddress?: string; ports?: number[] }> = [];
+			const consoleLocalTargets: Array<{ deviceId: string; ip: string; consolePlatform: ConsolePlatform }> = [];
+			const consoleRemoteDevices: Device[] = [];
+			const selfIds = new Set<string>();
 
-		for (const d of list) {
-			const isSelf = Boolean(localMac && d.macAddress.toUpperCase() === localMac) || Boolean(d.lanIp && localIps.has(d.lanIp));
-			if (isSelf) {
-				selfIds.add(d.id);
-				continue;
-			}
-			const ip = d.lanIp || d.tailscaleIp;
-			if (!ip && !d.macAddress) continue;
-			const ports = [d.sshPort || 22, d.rdpPort || 3389, 80, 135, 443, 445, 5000, 8080];
-			targets.push({ deviceId: d.id, ip, macAddress: d.macAddress, ports });
-		}
-
-		if (targets.length === 0 && selfIds.size === 0) return;
-
-		setPingingAll(true);
-		try {
-			const results = targets.length > 0 ? await window.pulseDesktop.pingDevices(targets) : [];
-			const byId = new Map(results.map((r) => [r.deviceId, r]));
-			const now = new Date().toISOString();
-			const cloudIpSyncs: Array<{ id: string; lanIp: string }> = [];
-
-			setPingLatencies((prev) => {
-				const next = { ...prev };
-				for (const id of selfIds) next[id] = 1;
-				for (const r of results) next[r.deviceId] = r.online ? r.latencyMs : undefined;
-				return next;
-			});
-
-			setDevices((prev) => {
-				let changed = false;
-				const updated = prev.map((d) => {
-					if (selfIds.has(d.id)) {
-						const localIp = systemInfoRef.current?.netInfo?.lanIp;
-						const ipChanged = Boolean(localIp && localIp !== d.lanIp);
-						if (!d.online || ipChanged) changed = true;
-						if (ipChanged && localIp && !d.id.startsWith('local_')) {
-							cloudIpSyncs.push({ id: d.id, lanIp: localIp });
-						}
-						return { ...d, online: true, lanIp: localIp || d.lanIp, lastSeenAt: now };
-					}
-					const res = byId.get(d.id);
-					if (!res) return d;
-					const nextLanIp = res.resolvedIp && res.resolvedIp !== d.lanIp ? res.resolvedIp : d.lanIp;
-					if (nextLanIp !== d.lanIp && nextLanIp) {
-						changed = true;
-						if (!d.id.startsWith('local_')) {
-							cloudIpSyncs.push({ id: d.id, lanIp: nextLanIp });
-						}
-					}
-					// For managed devices with live cloud relay presence, keep online=true if relay says online
-					const nextOnline = d.kind === 'managed' && d.online && !res.online ? true : res.online;
-					if (d.online !== nextOnline) changed = true;
-					return {
-						...d,
-						lanIp: nextLanIp,
-						online: nextOnline,
-						lastSeenAt: nextOnline ? now : d.lastSeenAt,
-					};
-				});
-				if (changed) persistLocalDevices(updated);
-				return updated;
-			});
-
-			if (cloudIpSyncs.length > 0 && clientRef.current.getToken()) {
-				for (const upd of cloudIpSyncs) {
-					void clientRef.current.updateDevice(upd.id, { lanIp: upd.lanIp }).catch(() => {});
+			for (const d of list) {
+				const isSelf = Boolean(localMac && d.macAddress.toUpperCase() === localMac) || Boolean(d.lanIp && localIps.has(d.lanIp));
+				if (isSelf) {
+					selfIds.add(d.id);
+					continue;
 				}
+				if (d.consolePlatform && d.lanIp) {
+					const isSameSite = !clientRef.current.getToken() || !state.siteId || d.siteId === state.siteId;
+					if (isSameSite) {
+						consoleLocalTargets.push({ deviceId: d.id, ip: d.lanIp, consolePlatform: d.consolePlatform });
+					} else if (clientRef.current.getToken() && !d.id.startsWith('local_')) {
+						consoleRemoteDevices.push(d);
+					}
+					continue;
+				}
+				const ip = d.lanIp || d.tailscaleIp;
+				if (!ip && !d.macAddress) continue;
+				const ports = [d.sshPort || 22, d.rdpPort || 3389, 80, 135, 443, 445, 5000, 8080];
+				targets.push({ deviceId: d.id, ip, macAddress: d.macAddress, ports });
 			}
-		} catch {
-			// ignore transient ping errors
-		} finally {
-			setPingingAll(false);
-		}
-	}, []);
+
+			if (targets.length === 0 && selfIds.size === 0 && consoleLocalTargets.length === 0 && consoleRemoteDevices.length === 0) return;
+
+			setPingingAll(true);
+			try {
+				const [results, consoleLocalResults, consoleRemoteResults] = await Promise.all([
+					targets.length > 0 ? window.pulseDesktop.pingDevices(targets) : Promise.resolve([]),
+					consoleLocalTargets.length > 0 ? window.pulseDesktop.pollConsoles(consoleLocalTargets).catch(() => []) : Promise.resolve([]),
+					consoleRemoteDevices.length > 0
+						? Promise.all(
+								consoleRemoteDevices.map(async (cd) => {
+									try {
+										const r = await clientRef.current.pollConsole(cd.id);
+										return { deviceId: cd.id, online: r.online, consoleState: r.consoleState, telemetry: r.telemetry };
+									} catch {
+										return null;
+									}
+								})
+							)
+						: Promise.resolve([]),
+				]);
+				const byId = new Map(results.map((r) => [r.deviceId, r]));
+				const consoleById = new Map<string, { online: boolean; consoleState: 'awake' | 'standby' | 'off'; telemetry?: Partial<NonNullable<Device['telemetry']>> | null }>();
+				for (const cr of consoleLocalResults) {
+					consoleById.set(cr.deviceId, { online: cr.online, consoleState: cr.consoleState, telemetry: cr.telemetry });
+				}
+				for (const cr of consoleRemoteResults) {
+					if (cr) consoleById.set(cr.deviceId, { online: cr.online, consoleState: cr.consoleState, telemetry: cr.telemetry });
+				}
+				const now = new Date().toISOString();
+				const cloudIpSyncs: Array<{ id: string; lanIp: string }> = [];
+
+				setPingLatencies((prev) => {
+					const next = { ...prev };
+					for (const id of selfIds) next[id] = 1;
+					for (const r of results) next[r.deviceId] = r.online ? r.latencyMs : undefined;
+					return next;
+				});
+
+				setDevices((prev) => {
+					let changed = false;
+					const updated = prev.map((d) => {
+						if (selfIds.has(d.id)) {
+							const localIp = systemInfoRef.current?.netInfo?.lanIp;
+							const ipChanged = Boolean(localIp && localIp !== d.lanIp);
+							if (!d.online || ipChanged) changed = true;
+							if (ipChanged && localIp && !d.id.startsWith('local_')) {
+								cloudIpSyncs.push({ id: d.id, lanIp: localIp });
+							}
+							return { ...d, online: true, lanIp: localIp || d.lanIp, lastSeenAt: now };
+						}
+						const consoleRes = consoleById.get(d.id);
+						if (consoleRes) {
+							const baseTelemetry: NonNullable<Device['telemetry']> = d.telemetry ?? {
+								cpuPercent: 0,
+								ramPercent: 0,
+								ramUsedMb: 0,
+								ramTotalMb: 0,
+								uptimeSeconds: 0,
+								os: 'playstation',
+								timestamp: now,
+							};
+							const nextTelemetry: NonNullable<Device['telemetry']> = {
+								...baseTelemetry,
+								...(consoleRes.telemetry ?? {}),
+								consoleState: consoleRes.consoleState,
+								timestamp: now,
+							};
+							if (
+								d.online !== consoleRes.online ||
+								d.telemetry?.consoleState !== consoleRes.consoleState ||
+								d.telemetry?.nowPlaying !== nextTelemetry.nowPlaying ||
+								d.telemetry?.cpuTempC !== nextTelemetry.cpuTempC
+							) {
+								changed = true;
+							}
+							return {
+								...d,
+								online: consoleRes.online,
+								telemetry: nextTelemetry,
+								lastSeenAt: consoleRes.online ? now : d.lastSeenAt,
+							};
+						}
+						const res = byId.get(d.id);
+						if (!res) return d;
+						const nextLanIp = res.resolvedIp && res.resolvedIp !== d.lanIp ? res.resolvedIp : d.lanIp;
+						if (nextLanIp !== d.lanIp && nextLanIp) {
+							changed = true;
+							if (!d.id.startsWith('local_')) {
+								cloudIpSyncs.push({ id: d.id, lanIp: nextLanIp });
+							}
+						}
+						// For managed devices with live cloud relay presence, keep online=true if relay says online
+						const nextOnline = d.kind === 'managed' && d.online && !res.online ? true : res.online;
+						if (d.online !== nextOnline) changed = true;
+						return {
+							...d,
+							lanIp: nextLanIp,
+							online: nextOnline,
+							lastSeenAt: nextOnline ? now : d.lastSeenAt,
+						};
+					});
+					if (changed) persistLocalDevices(updated);
+					return updated;
+				});
+
+				if (cloudIpSyncs.length > 0 && clientRef.current.getToken()) {
+					for (const upd of cloudIpSyncs) {
+						void clientRef.current.updateDevice(upd.id, { lanIp: upd.lanIp }).catch(() => {});
+					}
+				}
+			} catch {
+				// ignore transient ping errors
+			} finally {
+				setPingingAll(false);
+			}
+		},
+		[state.siteId]
+	);
 
 	const handlePingDevice = useCallback(
 		async (device: Device) => {
 			const ip = device.lanIp || device.tailscaleIp;
 			if (!ip && !device.macAddress) {
 				showToast('err', t('toast.pingNoIp', { name: device.name }));
+				return;
+			}
+			if (device.consolePlatform && device.lanIp) {
+				setPingingIds((prev) => ({ ...prev, [device.id]: true }));
+				showToast('pending', t('action.pingPending', { name: device.name }));
+				try {
+					const isSameSite = !user || !state.siteId || device.siteId === state.siteId;
+					let res: { online: boolean; consoleState: 'awake' | 'standby' | 'off'; telemetry?: Partial<NonNullable<Device['telemetry']>> | null } | null = null;
+					if (isSameSite && window.pulseDesktop) {
+						const [first] = await window.pulseDesktop.pollConsoles([{ deviceId: device.id, ip: device.lanIp, consolePlatform: device.consolePlatform }]);
+						if (first) res = { online: first.online, consoleState: first.consoleState, telemetry: first.telemetry };
+					} else if (user && !device.id.startsWith('local_')) {
+						const remote = await clientRef.current.pollConsole(device.id);
+						res = { online: remote.online, consoleState: remote.consoleState, telemetry: remote.telemetry };
+					}
+					if (res) {
+						const now = new Date().toISOString();
+						setDevices((prev) => {
+							const next = prev.map((d) =>
+								d.id === device.id
+									? {
+											...d,
+											online: res.online,
+											lastSeenAt: res.online ? now : d.lastSeenAt,
+											telemetry: {
+												...(d.telemetry ?? { cpuPercent: 0, ramPercent: 0, ramUsedMb: 0, ramTotalMb: 0, uptimeSeconds: 0, os: 'playstation' as const, timestamp: now }),
+												...(res.telemetry ?? {}),
+												consoleState: res.consoleState,
+												timestamp: now,
+											},
+										}
+									: d
+							);
+							persistLocalDevices(next);
+							return next;
+						});
+						if (res.online) {
+							const extra = res.telemetry?.nowPlaying ? ` • ${res.telemetry.nowPlaying}` : typeof res.telemetry?.cpuTempC === 'number' ? ` • CELL ${res.telemetry.cpuTempC}°C` : '';
+							showToast('ok', `${t('toast.pingOnlineNoMs', { name: device.name })}${extra}`);
+						} else if (res.consoleState === 'standby') {
+							showToast('ok', `${device.name}: Rest Mode (Standby)`);
+						} else {
+							showToast('err', t('toast.pingOffline', { name: device.name }));
+						}
+					}
+				} catch (err) {
+					showToast('err', err instanceof Error ? err.message : t('toast.pingOffline', { name: device.name }));
+				} finally {
+					setPingingIds((prev) => ({ ...prev, [device.id]: false }));
+				}
 				return;
 			}
 			if (!window.pulseDesktop?.pingDevices) return;
@@ -620,7 +746,7 @@ export default function DesktopAppPage() {
 				setPingingIds((prev) => ({ ...prev, [device.id]: false }));
 			}
 		},
-		[showToast, t]
+		[showToast, state.siteId, t, user]
 	);
 
 	const hasPendingActions = Object.keys(pendingActions).length > 0;
@@ -638,13 +764,19 @@ export default function DesktopAppPage() {
 
 	const refreshCloudData = useCallback(async () => {
 		const [sitesRes, devicesRes] = await Promise.all([clientRef.current.listSites(), clientRef.current.listDevices()]);
-		setSites(sitesRes.sites);
+		const prevById = new Map(loadLocalSites().map((s) => [s.id, s]));
+		const mergedSites = sitesRes.sites.map((s) => {
+			if ((s.fingerprints?.length ?? 0) > 0) return s;
+			const cached = prevById.get(s.id);
+			return cached?.fingerprints?.length ? { ...s, fingerprints: cached.fingerprints } : s;
+		});
+		setSites(mergedSites);
 		setDevices(devicesRes.devices);
-		persistLocalSites(sitesRes.sites);
+		persistLocalSites(mergedSites);
 		persistLocalDevices(devicesRes.devices);
-		if (sitesRes.sites.length > 0) {
-			setScanSiteId((prev) => prev || sitesRes.sites[0]!.id);
-			setNewDevSiteId((prev) => prev || sitesRes.sites[0]!.id);
+		if (mergedSites.length > 0) {
+			setScanSiteId((prev) => prev || mergedSites[0]!.id);
+			setNewDevSiteId((prev) => prev || mergedSites[0]!.id);
 		}
 	}, []);
 
@@ -692,6 +824,8 @@ export default function DesktopAppPage() {
 					deviceType: ld.deviceType,
 					os: ld.os,
 					osVersion: ld.osVersion,
+					consolePlatform: ld.consolePlatform,
+					psnCredential: ld.psnCredential,
 					macAddress: ld.macAddress,
 					lanIp: ld.lanIp,
 					broadcastIp: ld.broadcastIp,
@@ -788,10 +922,14 @@ export default function DesktopAppPage() {
 							setUser(me.user);
 							await refreshCloudData();
 						})
-						.catch(() => {});
+						.catch(() => {})
+						.finally(() => setCloudHydrated(true));
+				} else {
+					setCloudHydrated(true);
 				}
 				return;
 			}
+			setCloudHydrated(true);
 			setBooting(false);
 		}
 		void init();
@@ -845,40 +983,79 @@ export default function DesktopAppPage() {
 		};
 	}, []);
 
+	// Enrich sites with fingerprints from online peer devices in the same site (gatewayMac/ssid/subnet)
+	const enrichedSitesForMatch = useMemo<NetworkSite[]>(() => {
+		const localMac = systemInfo?.netInfo?.macAddress?.toUpperCase();
+		return sites.map((site) => {
+			let fps = site.fingerprints ? [...site.fingerprints] : [];
+			for (const d of devices) {
+				if (d.siteId !== site.id || d.roaming) continue;
+				const isThisPc = Boolean(state.deviceId && d.id === state.deviceId) || Boolean(localMac && d.macAddress.toUpperCase() === localMac);
+				if (isThisPc) continue;
+				const tel = d.telemetry;
+				const peerSubnet = tel?.subnetCidr || (d.lanIp && /^\d+\.\d+\.\d+\.\d+$/.test(d.lanIp) ? `${d.lanIp.split('.').slice(0, 3).join('.')}.0/24` : undefined);
+				if (tel?.gatewayMac || tel?.ssid || (d.online && peerSubnet)) {
+					fps = mergeNetworkFingerprint(fps, {
+						...(tel?.gatewayMac ? { gatewayMac: tel.gatewayMac } : {}),
+						...(tel?.ssid ? { ssid: tel.ssid } : {}),
+						...(peerSubnet ? { subnetCidr: peerSubnet } : {}),
+					});
+				}
+			}
+			return fps.length > (site.fingerprints?.length ?? 0) ? { ...site, fingerprints: fps } : site;
+		});
+	}, [sites, devices, state.deviceId, systemInfo?.netInfo?.macAddress]);
+
 	// Automatic site switching & Roaming mode (especially for laptops moving between Home, Work, and outside Wi-Fi)
 	useEffect(() => {
-		if (!currentNetworkFp || sites.length === 0) return;
+		if (!cloudHydrated || !currentNetworkFp || sites.length === 0) return;
 		const hasFingerprintData = Boolean(currentNetworkFp.gatewayMac || currentNetworkFp.ssid || currentNetworkFp.subnetCidr);
 		if (!hasFingerprintData) return;
 
 		const autoEnabled = Boolean(state.autoSiteSwitch);
 
-		// For pinned PCs (not roaming, autoSiteSwitch off), automatically teach the pinned site our Gateway MAC once
-		if (!autoEnabled && user && state.siteId && !state.roaming) {
-			const pinnedSite = sites.find((s) => s.id === state.siteId);
+		const learnSiteOnce = (targetSite: NetworkSite) => {
 			const gwMac = currentNetworkFp.gatewayMac?.toUpperCase();
-			const alreadyKnown = pinnedSite && gwMac && (pinnedSite.fingerprints || []).some((f) => f.gatewayMac?.toUpperCase() === gwMac);
-			const learnKey = `${state.siteId}:${gwMac || currentNetworkFp.ssid || ''}`;
-			if (pinnedSite && !alreadyKnown && gwMac && autoLearnedFpRef.current !== learnKey) {
-				autoLearnedFpRef.current = learnKey;
+			const alreadyKnown = gwMac && (targetSite.fingerprints || []).some((f) => f.gatewayMac?.toUpperCase() === gwMac);
+			const learnKey = `${targetSite.id}:${gwMac || currentNetworkFp.ssid || ''}`;
+			if (alreadyKnown || !gwMac || autoLearnedFpRef.current === learnKey) return;
+			autoLearnedFpRef.current = learnKey;
+
+			setSites((prev) => {
+				const next = prev.map((s) => (s.id === targetSite.id ? { ...s, fingerprints: mergeNetworkFingerprint(s.fingerprints, currentNetworkFp) } : s));
+				persistLocalSites(next);
+				return next;
+			});
+
+			if (user && !targetSite.id.startsWith('local_')) {
 				void clientRef.current
-					.updateSite(pinnedSite.id, { addFingerprint: currentNetworkFp })
+					.updateSite(targetSite.id, { addFingerprint: currentNetworkFp })
 					.then(({ site }) => {
 						setSites((prev) => {
-							const next = prev.map((s) => (s.id === site.id ? site : s));
+							const merged = (site.fingerprints?.length ?? 0) > 0 ? site : { ...site, fingerprints: mergeNetworkFingerprint(site.fingerprints, currentNetworkFp) };
+							const next = prev.map((s) => (s.id === merged.id ? merged : s));
 							persistLocalSites(next);
 							return next;
 						});
 					})
 					.catch(() => {});
 			}
+		};
+
+		// For pinned PCs (not roaming, autoSiteSwitch off), automatically teach the pinned site our Gateway MAC once
+		if (!autoEnabled) {
+			if (state.siteId && !state.roaming) {
+				const pinnedSite = sites.find((s) => s.id === state.siteId);
+				if (pinnedSite) learnSiteOnce(pinnedSite);
+			}
 			return;
 		}
 
-		if (!autoEnabled) return;
-
-		const matchedSite = matchSiteByFingerprint(sites, currentNetworkFp);
+		const matchedSite = matchSiteByFingerprint(enrichedSitesForMatch, currentNetworkFp);
 		if (matchedSite) {
+			const rawSite = sites.find((s) => s.id === matchedSite.id);
+			if (rawSite) learnSiteOnce(rawSite);
+
 			if (state.siteId !== matchedSite.id || state.roaming) {
 				void (async () => {
 					try {
@@ -895,7 +1072,32 @@ export default function DesktopAppPage() {
 					} catch {}
 				})();
 			}
-		} else if (!state.roaming) {
+			return;
+		}
+
+		// Never enter Roaming if NO site has any learned fingerprint or subnet yet
+		const anyKnownSiteFingerprint = enrichedSitesForMatch.some((s) => (s.fingerprints?.length ?? 0) > 0 || Boolean(s.subnetCidr));
+		if (!anyKnownSiteFingerprint) {
+			if (state.roaming) {
+				void (async () => {
+					try {
+						if (user && state.deviceId) {
+							await clientRef.current.updateDevice(state.deviceId, { roaming: false });
+						}
+						if (window.pulseDesktop) {
+							const saved = await window.pulseDesktop.saveState({ roaming: false });
+							setState(saved);
+						} else {
+							setState((prev) => ({ ...prev, roaming: false }));
+						}
+						setDevices((prev) => prev.map((d) => (state.deviceId && d.id === state.deviceId ? { ...d, roaming: false } : d)));
+					} catch {}
+				})();
+			}
+			return;
+		}
+
+		if (!state.roaming) {
 			void (async () => {
 				try {
 					if (user && state.deviceId) {
@@ -911,7 +1113,7 @@ export default function DesktopAppPage() {
 				} catch {}
 			})();
 		}
-	}, [currentNetworkFp, sites, state.autoSiteSwitch, state.siteId, state.roaming, state.deviceId, user]);
+	}, [cloudHydrated, currentNetworkFp, sites, enrichedSitesForMatch, state.autoSiteSwitch, state.siteId, state.roaming, state.deviceId, user]);
 
 	useEffect(() => {
 		if (!user || !state.relayWsUrl) return;
@@ -1041,6 +1243,32 @@ export default function DesktopAppPage() {
 		return localSite;
 	};
 
+	const requestDeleteSite = (site: NetworkSite) => {
+		setConfirmDialog({
+			title: t('common.delete'),
+			message: `${site.name} (${t('common.network').toLowerCase()}) definitief verwijderen?`,
+			confirmLabel: t('common.delete'),
+			danger: true,
+			onConfirm: async () => {
+				setConfirmDialog(null);
+				try {
+					if (user && !site.id.startsWith('local_')) {
+						await clientRef.current.deleteSite(site.id);
+					}
+					setSites((prev) => {
+						const next = prev.filter((s) => s.id !== site.id);
+						persistLocalSites(next);
+						return next;
+					});
+					if (selectedSiteId === site.id) setSelectedSiteId('all');
+					showToast('ok', `${site.name} verwijderd`);
+				} catch (err) {
+					showToast('err', err instanceof Error ? err.message : 'Delete failed');
+				}
+			},
+		});
+	};
+
 	const handleRenameSite = async (siteId: string, newName: string) => {
 		const trimmed = newName.trim();
 		if (!trimmed) return;
@@ -1107,6 +1335,9 @@ export default function DesktopAppPage() {
 		setState((prev) => ({ ...prev, autoSiteSwitch: nextVal, ...(!nextVal ? { roaming: false } : {}) }));
 		try {
 			const tasks: Array<Promise<unknown>> = [];
+			if (nextVal && state.siteId && !state.roaming && currentNetworkFp && !matchSiteByFingerprint(enrichedSitesForMatch, currentNetworkFp)) {
+				tasks.push(handleLearnCurrentNetwork(state.siteId));
+			}
 			if (user && state.deviceId) {
 				tasks.push(clientRef.current.updateDevice(state.deviceId, { autoSiteSwitch: nextVal, ...(!nextVal ? { roaming: false } : {}) }));
 			}
@@ -1128,6 +1359,8 @@ export default function DesktopAppPage() {
 		deviceType: DeviceType;
 		os: DeviceOs;
 		osVersion?: string;
+		consolePlatform?: ConsolePlatform;
+		psnCredential?: string;
 		macAddress: string;
 		lanIp?: string;
 		broadcastIp?: string;
@@ -1144,6 +1377,8 @@ export default function DesktopAppPage() {
 				deviceType: input.deviceType,
 				os: input.os,
 				osVersion: input.osVersion,
+				consolePlatform: input.consolePlatform,
+				psnCredential: input.psnCredential,
 				macAddress: normalizedMac,
 				lanIp: input.lanIp,
 				broadcastIp: input.broadcastIp,
@@ -1170,6 +1405,8 @@ export default function DesktopAppPage() {
 			deviceType: input.deviceType,
 			os: input.os,
 			osVersion: input.osVersion,
+			consolePlatform: input.consolePlatform,
+			psnCredential: input.psnCredential,
 			macAddress: normalizedMac,
 			lanIp: input.lanIp,
 			broadcastIp: input.broadcastIp,
@@ -1342,6 +1579,28 @@ export default function DesktopAppPage() {
 			setTimeout(() => void runPingBatch([device]), 16_000);
 		};
 		try {
+			if (device.consolePlatform === 'ps3') {
+				showToast('err', 'PS3 ondersteunt geen Wake-on-LAN via netwerk (gebruik controller of powerknop).');
+				return;
+			}
+			if (device.consolePlatform === 'ps4' || device.consolePlatform === 'ps5') {
+				if ((!user || preferLocal) && window.pulseDesktop && device.lanIp) {
+					await window.pulseDesktop.wakeConsole({
+						ip: device.lanIp,
+						consolePlatform: device.consolePlatform,
+						psnCredential: device.psnCredential,
+					});
+					startWakeTracking();
+					return;
+				}
+				if (!user) {
+					showToast('err', t('toast.wakeNeedsElectron'));
+					return;
+				}
+				await clientRef.current.wakeDevice(device, { preferLocal: false });
+				startWakeTracking();
+				return;
+			}
 			if (!user || preferLocal) {
 				if (window.pulseDesktop) {
 					await window.pulseDesktop.sendLocalWol(device.macAddress, device.broadcastIp);
@@ -1360,9 +1619,41 @@ export default function DesktopAppPage() {
 		}
 	};
 
-	const requestPower = (device: Device, action: PowerAction) => {
+	const [updatingIds, setUpdatingIds] = useState<Record<string, boolean>>({});
+
+	const requestRemoteUpdate = (device: Device) => {
 		if (!user) {
 			showToast('err', t('toast.powerNeedsCloud'));
+			return;
+		}
+		setConfirmDialog({
+			title: `Update ${device.name}`,
+			message: `Pull latest Xernerx Pulse on headless server "${device.name}", rebuild, and restart the service?`,
+			confirmLabel: 'Update & Restart',
+			onConfirm: async () => {
+				setConfirmDialog(null);
+				setUpdatingIds((prev) => ({ ...prev, [device.id]: true }));
+				showToast('pending', `Checking & updating ${device.name}...`);
+				try {
+					const res = await clientRef.current.triggerDeviceUpdate(device.id);
+					showToast('ok', res.message || `Update triggered on ${device.name}`);
+				} catch (err) {
+					showToast('err', err instanceof Error ? err.message : 'Remote update failed');
+				} finally {
+					setUpdatingIds((prev) => ({ ...prev, [device.id]: false }));
+				}
+			},
+		});
+	};
+
+	const requestPower = (device: Device, action: PowerAction) => {
+		const isPs3 = device.consolePlatform === 'ps3';
+		const isSameSite = !user || !state.siteId || device.siteId === state.siteId;
+		if (!user && !isPs3) {
+			showToast('err', t('toast.powerNeedsCloud'));
+			return;
+		}
+		if (isPs3 && action === 'sleep') {
 			return;
 		}
 		setConfirmDialog({
@@ -1384,7 +1675,14 @@ export default function DesktopAppPage() {
 				}));
 				showToast('pending', pendingMsg);
 				try {
-					await clientRef.current.sendPowerAction(device.id, action);
+					if (isPs3 && isSameSite && window.pulseDesktop && device.lanIp) {
+						await window.pulseDesktop.powerConsole({ ip: device.lanIp, consolePlatform: 'ps3', action: action === 'restart' ? 'restart' : 'shutdown' });
+					} else {
+						await clientRef.current.sendPowerAction(device.id, action);
+					}
+					if (isPs3) {
+						setTimeout(() => void runPingBatch([device]), 5_000);
+					}
 				} catch (err) {
 					setPendingActions((prev) => {
 						const next = { ...prev };
@@ -1461,6 +1759,8 @@ export default function DesktopAppPage() {
 			setNewDevIp(item.ip);
 			setNewDevType(item.deviceTypeHint || 'other');
 			setNewDevOs(item.osHint || 'unknown');
+			setNewDevConsolePlatform(item.consolePlatformHint || 'ps4');
+			setNewDevPsnCred('');
 			setShowAddDevice(true);
 			return;
 		}
@@ -1487,13 +1787,16 @@ export default function DesktopAppPage() {
 		e.preventDefault();
 		const targetSite = newDevSiteId || sites[0]?.id;
 		if (!targetSite) return;
+		const isConsole = newDevType === 'console' || newDevOs === 'playstation';
 		try {
 			const dev = await handleSaveDevice({
 				siteId: targetSite,
 				name: newDevName.trim(),
 				kind: 'generic',
-				deviceType: newDevType,
-				os: newDevOs,
+				deviceType: isConsole ? 'console' : newDevType,
+				os: isConsole ? 'playstation' : newDevOs,
+				consolePlatform: isConsole ? newDevConsolePlatform : undefined,
+				psnCredential: isConsole && newDevConsolePlatform !== 'ps3' && newDevPsnCred.trim() ? newDevPsnCred.trim() : undefined,
 				macAddress: newDevMac.trim(),
 				lanIp: newDevIp.trim() || undefined,
 			});
@@ -1501,6 +1804,7 @@ export default function DesktopAppPage() {
 			setNewDevName('');
 			setNewDevMac('');
 			setNewDevIp('');
+			setNewDevPsnCred('');
 			setShowAddDevice(false);
 			showToast('ok', user ? t('toast.deviceSavedCloud', { name: dev.name }) : t('toast.deviceSavedLocal', { name: dev.name }));
 		} catch (err) {
@@ -2011,7 +2315,7 @@ export default function DesktopAppPage() {
 														osLabel={osLabels[device.os]}
 														deviceTypeLabel={deviceTypeLabels[device.deviceType]}
 														wakeLabel={isSameSite ? t('devices.wakeLocal') : t('devices.wakeCloud')}
-														showPowerControls={device.kind === 'managed' && Boolean(user)}
+														showPowerControls={(device.kind === 'managed' && Boolean(user)) || device.consolePlatform === 'ps3'}
 														pingMs={pingLatencies[device.id]}
 														isPinging={Boolean(pingingIds[device.id])}
 														pendingActionLabel={getPendingActionLabel(device.id)}
@@ -2021,6 +2325,7 @@ export default function DesktopAppPage() {
 														onWake={() => handleWake(device, isSameSite)}
 														onPing={window.pulseDesktop ? () => void handlePingDevice(device) : undefined}
 														onPower={(action) => requestPower(device, action)}
+														onOpenUrl={(url) => void window.pulseDesktop?.openExternalUrl?.(url)}
 														onSsh={(host) => {
 															showToast('ok', t('action.sshOpening', { name: device.name, host }));
 															void window.pulseDesktop?.launchSsh({
@@ -2044,6 +2349,8 @@ export default function DesktopAppPage() {
 															});
 														}}
 														onToggleNotify={() => void handleToggleDeviceNotify(device)}
+														onUpdate={user && device.capabilities.remoteUpdate ? () => requestRemoteUpdate(device) : undefined}
+														isUpdating={Boolean(updatingIds[device.id])}
 														onDelete={() => requestDeleteDevice(device)}
 														t={t}
 													/>
@@ -2091,7 +2398,7 @@ export default function DesktopAppPage() {
 														</div>
 
 														{(() => {
-															const matched = matchSiteByFingerprint(sites, currentNetworkFp);
+															const matched = matchSiteByFingerprint(enrichedSitesForMatch, currentNetworkFp);
 															const currentSite = matched || sites.find((s) => s.id === state.siteId);
 															if (state.roaming) {
 																return (
@@ -2147,7 +2454,7 @@ export default function DesktopAppPage() {
 														relayLive={realtimeConnected || agentStatus.connected}
 														cloudUsername={user?.displayName || user?.username}
 														viewerMode={state.roaming ? 'roaming' : 'local-site'}
-														viewerSiteName={(matchSiteByFingerprint(sites, currentNetworkFp) || sites.find((s) => s.id === state.siteId))?.name}
+														viewerSiteName={(matchSiteByFingerprint(enrichedSitesForMatch, currentNetworkFp) || sites.find((s) => s.id === state.siteId))?.name}
 														localMac={systemInfo?.netInfo?.macAddress}
 														thisDeviceId={state.deviceId}
 														thisPcWolBridge={state.capabilities?.wolBridge}
@@ -2156,10 +2463,12 @@ export default function DesktopAppPage() {
 															void handleWake(d, isSameSite);
 														}}
 														onPowerDevice={user ? (d, action) => requestPower(d, action) : undefined}
+														onUpdateDevice={user ? (d) => requestRemoteUpdate(d) : undefined}
 														onSshDevice={window.pulseDesktop ? (d, host) => window.pulseDesktop?.launchSsh({ host, user: d.sshUser, port: d.sshPort }) : undefined}
 														onVscodeDevice={window.pulseDesktop ? (d, host) => window.pulseDesktop?.launchVscode({ host, user: d.sshUser }) : undefined}
 														onRdpDevice={window.pulseDesktop ? (d, host) => window.pulseDesktop?.launchRdp({ host, port: d.rdpPort }) : undefined}
 														onRenameSite={handleRenameSite}
+														onDeleteSite={requestDeleteSite}
 														onLearnCurrentNetwork={window.pulseDesktop ? handleLearnCurrentNetwork : undefined}
 														onScanSite={(siteId) => {
 															setScanSiteId(siteId);
@@ -2252,6 +2561,11 @@ export default function DesktopAppPage() {
 																				<Monitor className="h-3.5 w-3.5" />
 																				<span>{t('networks.devicesAction')}</span>
 																			</Button>
+																			{siteDevices.length === 0 && (
+																				<Button variant="danger" size="sm" onClick={() => requestDeleteSite(site)} className="rounded-xl">
+																					<Trash2 className="h-3.5 w-3.5" />
+																				</Button>
+																			)}
 																		</div>
 																	</div>
 
@@ -2530,7 +2844,7 @@ export default function DesktopAppPage() {
 												{currentNetworkFp && sites.length > 0 && (
 													<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
 														{(() => {
-															const matched = matchSiteByFingerprint(sites, currentNetworkFp);
+															const matched = matchSiteByFingerprint(enrichedSitesForMatch, currentNetworkFp);
 															if (matched) {
 																return (
 																	<Badge variant="green">
@@ -2787,13 +3101,54 @@ export default function DesktopAppPage() {
 					<div className="grid grid-cols-2 gap-3">
 						<div>
 							<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('modal.typeLabel')}</label>
-							<Selector value={newDevType} options={deviceTypeOptions} onChange={setNewDevType} />
+							<Selector
+								value={newDevType}
+								options={deviceTypeOptions}
+								onChange={(val) => {
+									setNewDevType(val);
+									if (val === 'console') setNewDevOs('playstation');
+								}}
+							/>
 						</div>
 						<div>
 							<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('modal.osLabel')}</label>
-							<Selector value={newDevOs} options={osOptions} onChange={setNewDevOs} />
+							<Selector
+								value={newDevOs}
+								options={osOptions}
+								onChange={(val) => {
+									setNewDevOs(val);
+									if (val === 'playstation') setNewDevType('console');
+								}}
+							/>
 						</div>
 					</div>
+					{(newDevType === 'console' || newDevOs === 'playstation') && (
+						<div className="space-y-3 rounded-2xl border border-blue-500/25 bg-blue-500/8 p-3">
+							<div>
+								<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">PlayStation Model</label>
+								<Selector
+									value={newDevConsolePlatform}
+									options={[
+										{ value: 'ps3', label: 'PlayStation 3 (HEN + webMAN MOD)' },
+										{ value: 'ps4', label: 'PlayStation 4 (Sony DDP)' },
+										{ value: 'ps5', label: 'PlayStation 5 (Sony DDP)' },
+									]}
+									onChange={(val) => setNewDevConsolePlatform(val as ConsolePlatform)}
+								/>
+							</div>
+							{newDevConsolePlatform !== 'ps3' && (
+								<div>
+									<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">PSN Wake Credential (optioneel)</label>
+									<Input
+										value={newDevPsnCred}
+										onChange={(e) => setNewDevPsnCred(e.target.value)}
+										placeholder="64-hex Second Screen token (optioneel)"
+										className="font-mono text-xs"
+									/>
+								</div>
+							)}
+						</div>
+					)}
 					<div className="flex justify-end gap-2 pt-2">
 						<Button variant="secondary" onClick={() => setShowAddDevice(false)}>
 							{t('common.cancel')}

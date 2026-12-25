@@ -8,6 +8,7 @@ import {
 	Cloud,
 	Cpu,
 	Download,
+	Gamepad2,
 	HardDrive,
 	Laptop,
 	Lock,
@@ -33,6 +34,7 @@ import {
 	createWolClient,
 	detectSystemLocale,
 	getPasswordChecks,
+	type ConsolePlatform,
 	type Device,
 	type DeviceOs,
 	type DeviceType,
@@ -66,6 +68,8 @@ function DeviceTypeIcon({ type, className }: { type: DeviceType; className?: str
 			return <Laptop className={className} />;
 		case 'nas':
 			return <HardDrive className={className} />;
+		case 'console':
+			return <Gamepad2 className={className} />;
 		default:
 			return <Monitor className={className} />;
 	}
@@ -86,6 +90,7 @@ export default function PulseCloudDashboard() {
 			{ value: 'desktop', label: t('type.desktop') },
 			{ value: 'laptop', label: t('type.laptop') },
 			{ value: 'nas', label: t('type.nas') },
+			{ value: 'console', label: t('type.console') },
 			{ value: 'other', label: t('type.other') },
 		],
 		[t]
@@ -96,6 +101,7 @@ export default function PulseCloudDashboard() {
 			{ value: 'windows', label: t('os.windows') },
 			{ value: 'linux', label: t('os.linux') },
 			{ value: 'macos', label: t('os.macos') },
+			{ value: 'playstation', label: t('os.playstation') },
 			{ value: 'unknown', label: t('os.unknown') },
 		],
 		[t]
@@ -165,6 +171,10 @@ export default function PulseCloudDashboard() {
 	const [newDevIp, setNewDevIp] = useState('');
 	const [newDevType, setNewDevType] = useState<DeviceType>('workstation');
 	const [newDevOs, setNewDevOs] = useState<DeviceOs>('windows');
+	const [newDevConsolePlatform, setNewDevConsolePlatform] = useState<ConsolePlatform>('ps4');
+	const [newDevPsnCred, setNewDevPsnCred] = useState('');
+	const [pingingIds, setPingingIds] = useState<Record<string, boolean>>({});
+	const devicesRef = useRef<Device[]>([]);
 
 	// Scanner tab
 	const [scanSiteId, setScanSiteId] = useState('');
@@ -323,12 +333,132 @@ export default function PulseCloudDashboard() {
 				setNewDevSiteId((prev) => prev || sitesRes.sites[0]!.id);
 				setScanSiteId((prev) => prev || sitesRes.sites[0]!.id);
 			}
+			// Poll any PlayStation / console devices via their site's online bridge
+			const consoles = devicesRes.devices.filter((d) => Boolean(d.consolePlatform && d.lanIp));
+			if (consoles.length > 0) {
+				void Promise.all(
+					consoles.map(async (cd) => {
+						try {
+							const res = await clientRef.current.pollConsole(cd.id);
+							return { id: cd.id, res };
+						} catch {
+							return null;
+						}
+					})
+				).then((results) => {
+					const byId = new Map(results.filter((x): x is NonNullable<typeof x> => Boolean(x)).map((x) => [x.id, x.res]));
+					if (byId.size === 0) return;
+					const now = new Date().toISOString();
+					setDevices((prev) =>
+						prev.map((d) => {
+							const r = byId.get(d.id);
+							if (!r) return d;
+							return {
+								...d,
+								online: r.online,
+								lastSeenAt: r.online ? now : d.lastSeenAt,
+								telemetry: {
+									...(d.telemetry ?? { cpuPercent: 0, ramPercent: 0, ramUsedMb: 0, ramTotalMb: 0, uptimeSeconds: 0, os: 'playstation' as const, timestamp: now }),
+									...(r.telemetry ?? {}),
+									consoleState: r.consoleState,
+									timestamp: now,
+								},
+							};
+						})
+					);
+				});
+			}
 		} catch (err) {
 			showToast('err', err instanceof Error ? err.message : 'Failed to load data');
 		} finally {
 			setLoadingData(false);
 		}
 	}, [showToast]);
+
+	useEffect(() => {
+		devicesRef.current = devices;
+	}, [devices]);
+
+	useEffect(() => {
+		if (!user) return;
+		const timer = setInterval(() => {
+			const consoles = devicesRef.current.filter((d) => Boolean(d.consolePlatform && d.lanIp));
+			if (consoles.length === 0) return;
+			void Promise.all(
+				consoles.map(async (cd) => {
+					try {
+						const res = await clientRef.current.pollConsole(cd.id);
+						return { id: cd.id, res };
+					} catch {
+						return null;
+					}
+				})
+			).then((results) => {
+				const byId = new Map(results.filter((x): x is NonNullable<typeof x> => Boolean(x)).map((x) => [x.id, x.res]));
+				if (byId.size === 0) return;
+				const now = new Date().toISOString();
+				setDevices((prev) =>
+					prev.map((d) => {
+						const r = byId.get(d.id);
+						if (!r) return d;
+						return {
+							...d,
+							online: r.online,
+							lastSeenAt: r.online ? now : d.lastSeenAt,
+							telemetry: {
+								...(d.telemetry ?? { cpuPercent: 0, ramPercent: 0, ramUsedMb: 0, ramTotalMb: 0, uptimeSeconds: 0, os: 'playstation' as const, timestamp: now }),
+								...(r.telemetry ?? {}),
+								consoleState: r.consoleState,
+								timestamp: now,
+							},
+						};
+					})
+				);
+			});
+		}, 25_000);
+		return () => clearInterval(timer);
+	}, [user]);
+
+	const handlePingConsole = useCallback(
+		async (device: Device) => {
+			setPingingIds((prev) => ({ ...prev, [device.id]: true }));
+			showToast('pending', t('action.pingPending', { name: device.name }));
+			try {
+				const res = await clientRef.current.pollConsole(device.id);
+				const now = new Date().toISOString();
+				setDevices((prev) =>
+					prev.map((d) =>
+						d.id === device.id
+							? {
+									...d,
+									online: res.online,
+									lastSeenAt: res.online ? now : d.lastSeenAt,
+									telemetry: {
+										...(d.telemetry ?? { cpuPercent: 0, ramPercent: 0, ramUsedMb: 0, ramTotalMb: 0, uptimeSeconds: 0, os: 'playstation' as const, timestamp: now }),
+										...(res.telemetry ?? {}),
+										consoleState: res.consoleState,
+										timestamp: now,
+									},
+								}
+							: d
+					)
+				);
+				if (res.online) {
+					const extra = res.telemetry?.nowPlaying ? ` • ${res.telemetry.nowPlaying}` : typeof res.telemetry?.cpuTempC === 'number' ? ` • CELL ${res.telemetry.cpuTempC}°C` : '';
+					showToast('ok', `${t('toast.pingOnlineNoMs', { name: device.name })}${extra}`);
+				} else if (res.consoleState === 'standby') {
+					showToast('ok', `${device.name}: Rest Mode (Standby)`);
+				} else {
+					showToast('err', t('toast.pingOffline', { name: device.name }));
+				}
+			} catch (err) {
+				showToast('err', err instanceof Error ? err.message : t('toast.pingOffline', { name: device.name }));
+			} finally {
+				setPingingIds((prev) => ({ ...prev, [device.id]: false }));
+			}
+		},
+		[showToast, t]
+	);
 
 	useEffect(() => {
 		const token = window.localStorage.getItem(STORAGE_TOKEN_KEY);
@@ -466,6 +596,26 @@ export default function PulseCloudDashboard() {
 		}
 	};
 
+	const requestDeleteSite = (site: NetworkSite) => {
+		setConfirmDialog({
+			title: t('common.delete'),
+			message: `${site.name} (${t('common.network').toLowerCase()}) definitief verwijderen?`,
+			confirmLabel: t('common.delete'),
+			danger: true,
+			onConfirm: async () => {
+				setConfirmDialog(null);
+				try {
+					await clientRef.current.deleteSite(site.id);
+					setSites((prev) => prev.filter((s) => s.id !== site.id));
+					if (selectedSiteId === site.id) setSelectedSiteId('all');
+					showToast('ok', `${site.name} verwijderd`);
+				} catch (err) {
+					showToast('err', err instanceof Error ? err.message : 'Delete failed');
+				}
+			},
+		});
+	};
+
 	const handleRenameSite = async (siteId: string, newName: string) => {
 		const trimmed = newName.trim();
 		if (!trimmed) return;
@@ -485,13 +635,16 @@ export default function PulseCloudDashboard() {
 			showToast('err', t('toast.createSiteFirst'));
 			return;
 		}
+		const isConsole = newDevType === 'console' || newDevOs === 'playstation';
 		try {
 			const { device } = await clientRef.current.createDevice({
 				siteId: targetSite,
 				name: newDevName.trim(),
 				kind: 'generic',
-				deviceType: newDevType,
-				os: newDevOs,
+				deviceType: isConsole ? 'console' : newDevType,
+				os: isConsole ? 'playstation' : newDevOs,
+				consolePlatform: isConsole ? newDevConsolePlatform : undefined,
+				psnCredential: isConsole && newDevConsolePlatform !== 'ps3' && newDevPsnCred.trim() ? newDevPsnCred.trim() : undefined,
 				macAddress: newDevMac.trim(),
 				lanIp: newDevIp.trim() || undefined,
 				sshPort: 22,
@@ -502,6 +655,7 @@ export default function PulseCloudDashboard() {
 			setNewDevName('');
 			setNewDevMac('');
 			setNewDevIp('');
+			setNewDevPsnCred('');
 			setShowAddDevice(false);
 			showToast('ok', t('toast.deviceSavedCloud', { name: device.name }));
 		} catch (err) {
@@ -525,6 +679,29 @@ export default function PulseCloudDashboard() {
 			});
 			showToast('err', err instanceof Error ? err.message : 'Wake-on-LAN failed');
 		}
+	};
+
+	const [updatingIds, setUpdatingIds] = useState<Record<string, boolean>>({});
+
+	const requestRemoteUpdate = (device: Device) => {
+		setConfirmDialog({
+			title: `Update ${device.name}`,
+			message: `Pull latest Xernerx Pulse on headless server "${device.name}", rebuild, and restart the service?`,
+			confirmLabel: 'Update & Restart',
+			onConfirm: async () => {
+				setConfirmDialog(null);
+				setUpdatingIds((prev) => ({ ...prev, [device.id]: true }));
+				showToast('pending', `Checking & updating ${device.name}...`);
+				try {
+					const res = await clientRef.current.triggerDeviceUpdate(device.id);
+					showToast('ok', res.message || `Update triggered on ${device.name}`);
+				} catch (err) {
+					showToast('err', err instanceof Error ? err.message : 'Remote update failed');
+				} finally {
+					setUpdatingIds((prev) => ({ ...prev, [device.id]: false }));
+				}
+			},
+		});
 	};
 
 	const requestPower = (device: Device, action: PowerAction) => {
@@ -620,6 +797,8 @@ export default function PulseCloudDashboard() {
 			setNewDevIp(item.ip);
 			setNewDevType(item.deviceTypeHint || 'other');
 			setNewDevOs(item.osHint || 'unknown');
+			setNewDevConsolePlatform(item.consolePlatformHint || 'ps4');
+			setNewDevPsnCred('');
 			setShowAddDevice(true);
 			return;
 		}
@@ -992,12 +1171,15 @@ export default function PulseCloudDashboard() {
 													deviceTypeLabel={deviceTypeLabels[device.deviceType]}
 													wakeLabel={t('devices.wakeCloud')}
 													pendingActionLabel={getPendingActionLabel(device.id)}
-													showPowerControls={device.kind === 'managed'}
+													isPinging={Boolean(pingingIds[device.id])}
+													showPowerControls={device.kind === 'managed' || device.consolePlatform === 'ps3'}
 													showSsh
 													showVscode
 													showRdp
 													onWake={() => handleWake(device)}
+													onPing={device.consolePlatform ? () => void handlePingConsole(device) : undefined}
 													onPower={(action) => requestPower(device, action)}
+													onOpenUrl={(url) => window.open(url, '_blank', 'noopener,noreferrer')}
 													onSsh={(host) => {
 														showToast('ok', t('action.sshOpening', { name: device.name, host }));
 														window.location.href = `ssh://${device.sshUser ? `${device.sshUser}@` : ''}${host}:${device.sshPort}`;
@@ -1011,6 +1193,8 @@ export default function PulseCloudDashboard() {
 														window.location.href = `rdp://${host}:${device.rdpPort}`;
 													}}
 													onToggleNotify={() => void handleToggleDeviceNotify(device)}
+													onUpdate={device.capabilities.remoteUpdate ? () => requestRemoteUpdate(device) : undefined}
+													isUpdating={Boolean(updatingIds[device.id])}
 													onDelete={() => requestDeleteDevice(device)}
 													t={t}
 												/>
@@ -1089,6 +1273,7 @@ export default function PulseCloudDashboard() {
 														viewerMode="cloud"
 														onWakeDevice={(d) => void handleWake(d)}
 														onPowerDevice={(d, action) => requestPower(d, action)}
+														onUpdateDevice={(d) => requestRemoteUpdate(d)}
 														onSshDevice={(d, host) => {
 															window.location.href = `ssh://${d.sshUser ? `${d.sshUser}@` : ''}${host}:${d.sshPort}`;
 														}}
@@ -1099,6 +1284,7 @@ export default function PulseCloudDashboard() {
 															window.location.href = `rdp://${host}:${d.rdpPort}`;
 														}}
 														onRenameSite={handleRenameSite}
+														onDeleteSite={requestDeleteSite}
 														onScanSite={(siteId) => {
 															setScanSiteId(siteId);
 															setActiveTab('scanner');
@@ -1175,6 +1361,11 @@ export default function PulseCloudDashboard() {
 																				<Monitor className="h-3.5 w-3.5" />
 																				<span>{t('networks.devicesAction')}</span>
 																			</Button>
+																			{siteDevices.length === 0 && (
+																				<Button variant="danger" size="sm" onClick={() => requestDeleteSite(site)} className="rounded-xl">
+																					<Trash2 className="h-3.5 w-3.5" />
+																				</Button>
+																			)}
 																		</div>
 																	</div>
 
@@ -1362,13 +1553,54 @@ export default function PulseCloudDashboard() {
 					<div className="grid grid-cols-2 gap-3">
 						<div>
 							<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('modal.typeLabel')}</label>
-							<Selector value={newDevType} options={deviceTypeOptions} onChange={setNewDevType} />
+							<Selector
+								value={newDevType}
+								options={deviceTypeOptions}
+								onChange={(val) => {
+									setNewDevType(val);
+									if (val === 'console') setNewDevOs('playstation');
+								}}
+							/>
 						</div>
 						<div>
 							<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('modal.osLabel')}</label>
-							<Selector value={newDevOs} options={osOptions} onChange={setNewDevOs} />
+							<Selector
+								value={newDevOs}
+								options={osOptions}
+								onChange={(val) => {
+									setNewDevOs(val);
+									if (val === 'playstation') setNewDevType('console');
+								}}
+							/>
 						</div>
 					</div>
+					{(newDevType === 'console' || newDevOs === 'playstation') && (
+						<div className="space-y-3 rounded-2xl border border-blue-500/25 bg-blue-500/8 p-3">
+							<div>
+								<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">PlayStation Model</label>
+								<Selector
+									value={newDevConsolePlatform}
+									options={[
+										{ value: 'ps3', label: 'PlayStation 3 (HEN + webMAN MOD)' },
+										{ value: 'ps4', label: 'PlayStation 4 (Sony DDP)' },
+										{ value: 'ps5', label: 'PlayStation 5 (Sony DDP)' },
+									]}
+									onChange={(val) => setNewDevConsolePlatform(val as ConsolePlatform)}
+								/>
+							</div>
+							{newDevConsolePlatform !== 'ps3' && (
+								<div>
+									<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">PSN Wake Credential (optioneel)</label>
+									<Input
+										value={newDevPsnCred}
+										onChange={(e) => setNewDevPsnCred(e.target.value)}
+										placeholder="64-hex Second Screen token (optioneel)"
+										className="font-mono text-xs"
+									/>
+								</div>
+							)}
+						</div>
+					)}
 					<div className="flex justify-end gap-2 pt-2">
 						<Button variant="secondary" onClick={() => setShowAddDevice(false)}>
 							{t('common.cancel')}

@@ -1,5 +1,5 @@
 import mongoose, { Schema, type Document, type Model } from 'mongoose';
-import type { DeviceCapabilities, DeviceKind, DeviceOs, DeviceType, PowerPolicy } from '@xernerx/pulse-shared';
+import type { ConsolePlatform, DeviceCapabilities, DeviceKind, DeviceOs, DeviceType, PowerPolicy } from '@xernerx/pulse-shared';
 
 export interface IDevice extends Document {
 	_id: mongoose.Types.ObjectId;
@@ -18,6 +18,8 @@ export interface IDevice extends Document {
 	sshUser?: string;
 	sshPort: number;
 	rdpPort: number;
+	consolePlatform?: ConsolePlatform;
+	psnCredential?: string;
 	capabilities: DeviceCapabilities;
 	powerPolicy: PowerPolicy;
 	deviceTokenHash?: string;
@@ -39,13 +41,13 @@ const DeviceSchema = new Schema<IDevice>(
 		kind: { type: String, enum: ['managed', 'generic'], default: 'generic', required: true },
 		deviceType: {
 			type: String,
-			enum: ['workstation', 'server', 'desktop', 'laptop', 'nas', 'other'],
+			enum: ['workstation', 'server', 'desktop', 'laptop', 'nas', 'console', 'other'],
 			default: 'other',
 			required: true,
 		},
 		os: {
 			type: String,
-			enum: ['windows', 'linux', 'macos', 'unknown'],
+			enum: ['windows', 'linux', 'macos', 'playstation', 'unknown'],
 			default: 'unknown',
 			required: true,
 		},
@@ -57,10 +59,13 @@ const DeviceSchema = new Schema<IDevice>(
 		sshUser: { type: String, trim: true },
 		sshPort: { type: Number, default: 22 },
 		rdpPort: { type: Number, default: 3389 },
+		consolePlatform: { type: String, enum: ['ps3', 'ps4', 'ps5'] },
+		psnCredential: { type: String, trim: true },
 		capabilities: {
 			wolBridge: { type: Boolean, default: false },
 			lanScanner: { type: Boolean, default: false },
 			remotePower: { type: Boolean, default: false },
+			remoteUpdate: { type: Boolean, default: false },
 			autostart: { type: Boolean, default: false },
 			wolConfigured: { type: Boolean, default: false },
 		},

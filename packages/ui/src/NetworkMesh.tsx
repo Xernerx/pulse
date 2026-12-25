@@ -10,6 +10,8 @@ import {
 	CloudOff,
 	Code2,
 	Cpu,
+	Download,
+	Gamepad2,
 	HardDrive,
 	Laptop,
 	Link2,
@@ -24,6 +26,7 @@ import {
 	Server,
 	Shield,
 	Terminal,
+	Trash2,
 	Wifi,
 	X,
 	Zap,
@@ -69,10 +72,12 @@ export interface NetworkMeshProps {
 	thisPcWolBridge?: boolean;
 	onWakeDevice: (device: Device) => void;
 	onPowerDevice?: (device: Device, action: PowerAction) => void;
+	onUpdateDevice?: (device: Device) => void;
 	onSshDevice?: (device: Device, host: string) => void;
 	onVscodeDevice?: (device: Device, host: string) => void;
 	onRdpDevice?: (device: Device, host: string) => void;
 	onRenameSite?: (siteId: string, newName: string) => Promise<void>;
+	onDeleteSite?: (site: NetworkSite) => void;
 	onLearnCurrentNetwork?: (siteId: string) => Promise<void>;
 	onScanSite: (siteId: string) => void;
 	onViewSiteDevices: (siteId: string) => void;
@@ -133,6 +138,17 @@ function SvgDeviceNodeIcon({ type, color, scale = 1 }: { type: Device['deviceTyp
 			</g>
 		);
 	}
+	if (type === 'console') {
+		return (
+			<g transform={t} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+				<rect x="2.5" y="7" width="19" height="10" rx="5" />
+				<line x1="6.5" y1="12" x2="10.5" y2="12" />
+				<line x1="8.5" y1="10" x2="8.5" y2="14" />
+				<circle cx="15.5" cy="11" r="0.8" fill={color} />
+				<circle cx="17.5" cy="13" r="0.8" fill={color} />
+			</g>
+		);
+	}
 	return (
 		<g transform={t} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
 			<rect x="3" y="4" width="18" height="12" rx="2" />
@@ -156,6 +172,7 @@ function DeviceKindIcon({ type, className = 'h-5 w-5' }: { type: Device['deviceT
 	if (type === 'server') return <Server className={className} />;
 	if (type === 'laptop') return <Laptop className={className} />;
 	if (type === 'nas') return <HardDrive className={className} />;
+	if (type === 'console') return <Gamepad2 className={className} />;
 	return <Monitor className={className} />;
 }
 
@@ -172,10 +189,12 @@ export function NetworkMesh({
 	thisPcWolBridge,
 	onWakeDevice,
 	onPowerDevice,
+	onUpdateDevice,
 	onSshDevice,
 	onVscodeDevice,
 	onRdpDevice,
 	onRenameSite,
+	onDeleteSite,
 	onLearnCurrentNetwork,
 	onScanSite,
 	onViewSiteDevices,
@@ -195,25 +214,37 @@ export function NetworkMesh({
 	const { hub, siteNodes, roamingNodes, allDeviceNodes } = useMemo(() => {
 		const normalizedLocalMac = localMac?.toUpperCase();
 		const singleSite = sites.length === 1;
-		const hubPos: MeshPoint = singleSite ? { x: 220, y: 270 } : { x: 500, y: 270 };
+		const hubPos: MeshPoint = singleSite ? { x: 230, y: 340 } : sites.length === 3 ? { x: 580, y: 380 } : { x: 580, y: 340 };
+
+		const clampX = (x: number) => Math.max(70, Math.min(1090, x));
+		const clampY = (y: number) => Math.max(48, Math.min(618, y));
 
 		const computedSites: MeshSiteNode[] = sites.map((site, idx) => {
-			let sx = 660;
-			let sy = 270;
-			let baseAngle = 0;
+			let sx = 770;
+			let sy = 340;
 
 			if (sites.length === 2) {
 				// Place 2 networks cleanly left & right of the central Hub
-				baseAngle = idx === 0 ? Math.PI : 0;
-				sx = idx === 0 ? 215 : 785;
-				sy = 270;
+				sx = idx === 0 ? 235 : 925;
+				sy = 340;
+			} else if (sites.length === 3) {
+				// Balanced triangle: top site high enough to give full 360° room above Hub, bottom two wide apart
+				if (idx === 0) {
+					sx = 580;
+					sy = 158;
+				} else if (idx === 1) {
+					sx = 915;
+					sy = 495;
+				} else {
+					sx = 245;
+					sy = 495;
+				}
 			} else if (!singleSite) {
-				// For 3+ networks, offset 4 sites into the 4 corners so none collide with the hub label
+				// For 4+ networks, place evenly around a wide ellipse
 				const startAngle = sites.length === 4 ? -Math.PI / 4 : -Math.PI / 2;
 				const angle = (idx / Math.max(sites.length, 1)) * Math.PI * 2 + startAngle;
-				baseAngle = angle;
-				const rx = 325;
-				const ry = 170;
+				const rx = 385;
+				const ry = 195;
 				sx = hubPos.x + Math.cos(angle) * rx;
 				sy = hubPos.y + Math.sin(angle) * ry;
 			}
@@ -233,30 +264,56 @@ export function NetworkMesh({
 				return { device: d, x, y, isBridge, isRoaming, isOnline, isThisPc, siteId: site.id };
 			};
 
-			// Position bridges in a gateway arc facing the hub
 			const dirToHub = Math.atan2(hubPos.y - sy, hubPos.x - sx);
-			const bridgeNodes: MeshDeviceNode[] = bridgesRaw.map((d, bIdx) => {
-				const spreadStep = singleSite ? 0.85 : sites.length === 2 ? 0.78 : 0.65;
-				const spread = bridgesRaw.length === 1 ? 0 : (bIdx - (bridgesRaw.length - 1) / 2) * spreadStep;
-				const r = singleSite ? 135 : sites.length === 2 ? 96 : 78;
-				const a = dirToHub + spread;
-				const bx = Math.max(55, Math.min(945, sx + Math.cos(a) * r));
-				const by = Math.max(55, Math.min(480, sy + Math.sin(a) * r));
-				return makeNode(d, bx, by, true, false);
-			});
+			const outwardAngle = dirToHub + Math.PI;
+			const maxTargets = Math.min(targetsRaw.length, 12);
+			const totalCount = bridgesRaw.length + maxTargets;
 
-			// Position non-bridge devices fanning outward away from the hub
-			const outwardAngle = singleSite ? 0 : baseAngle;
-			const maxShown = Math.min(targetsRaw.length, 12);
-			const targetNodes: MeshDeviceNode[] = targetsRaw.slice(0, maxShown).map((d, tIdx) => {
-				const span = singleSite ? Math.PI * 1.15 : Math.PI * 0.9;
-				const step = maxShown === 1 ? 0 : (tIdx / (maxShown - 1) - 0.5) * span;
-				const a = outwardAngle + step;
-				const r = singleSite ? 165 + (tIdx % 2) * 34 : sites.length === 2 ? 112 + (tIdx % 2) * 24 : 96 + (tIdx % 2) * 22;
-				const nx = Math.max(55, Math.min(945, sx + Math.cos(a) * r));
-				const ny = Math.max(55, Math.min(480, sy + Math.sin(a) * r));
-				return makeNode(d, nx, ny, false, false);
-			});
+			let bridgeNodes: MeshDeviceNode[] = [];
+			let targetNodes: MeshDeviceNode[] = [];
+
+			if (bridgesRaw.length >= 3 && maxTargets === 0) {
+				// Full 360° ring when a site has 3+ bridges and no separate target devices,
+				// offset by PI/N so nodes sit cleanly on diagonals and never cover the site label or Hub.
+				const r = Math.min(150, Math.max(singleSite ? 148 : 112, (bridgesRaw.length * 116) / (2 * Math.PI)));
+				const offset = Math.PI / bridgesRaw.length;
+				bridgeNodes = bridgesRaw.map((d, bIdx) => {
+					const a = dirToHub + offset + (bIdx / bridgesRaw.length) * Math.PI * 2;
+					const stagger = bridgesRaw.length >= 7 ? (bIdx % 2) * 24 : 0;
+					return makeNode(d, clampX(sx + Math.cos(a) * (r + stagger)), clampY(sy + Math.sin(a) * (r + stagger)), true, false);
+				});
+			} else {
+				const dynamicR = Math.min(154, Math.max(singleSite ? 146 : sites.length === 2 ? 116 : 106, (totalCount * 108) / (2 * Math.PI)));
+
+				// Position bridges in an arc facing the hub (scaled to share the full 360° circle cleanly with targets)
+				const bridgeSpan =
+					bridgesRaw.length <= 1 ? 0 : maxTargets === 0 ? 1.44 : Math.min(Math.PI * 1.32, Math.max(Math.PI * 0.58, (bridgesRaw.length / Math.max(totalCount, 1)) * Math.PI * 1.8));
+				bridgeNodes = bridgesRaw.map((d, bIdx) => {
+					const spread = bridgesRaw.length === 1 ? 0 : (bIdx / (bridgesRaw.length - 1) - 0.5) * bridgeSpan;
+					const r = bridgesRaw.length === 1 ? (singleSite ? 132 : 96) : dynamicR + (bridgesRaw.length >= 5 ? (bIdx % 2) * 22 : 0);
+					const a = dirToHub + spread;
+					return makeNode(d, clampX(sx + Math.cos(a) * r), clampY(sy + Math.sin(a) * r), true, false);
+				});
+
+				// Position non-bridge devices fanning around the complementary outward arc (or full 360° if no bridges)
+				if (maxTargets >= 3 && bridgesRaw.length === 0) {
+					const r = Math.min(150, Math.max(singleSite ? 148 : 112, (maxTargets * 112) / (2 * Math.PI)));
+					const offset = Math.PI / maxTargets;
+					targetNodes = targetsRaw.slice(0, maxTargets).map((d, tIdx) => {
+						const a = outwardAngle + offset + (tIdx / maxTargets) * Math.PI * 2;
+						const stagger = maxTargets >= 7 ? (tIdx % 2) * 24 : 0;
+						return makeNode(d, clampX(sx + Math.cos(a) * (r + stagger)), clampY(sy + Math.sin(a) * (r + stagger)), false, false);
+					});
+				} else {
+					const targetSpan = maxTargets <= 1 ? 0 : Math.min(Math.PI * 1.45, Math.max(Math.PI * 0.62, (maxTargets / Math.max(totalCount, 1)) * Math.PI * 1.85));
+					targetNodes = targetsRaw.slice(0, maxTargets).map((d, tIdx) => {
+						const step = maxTargets === 1 ? 0 : (tIdx / (maxTargets - 1) - 0.5) * targetSpan;
+						const a = outwardAngle + step;
+						const r = dynamicR + (totalCount >= 6 ? (tIdx % 2) * 24 : 0);
+						return makeNode(d, clampX(sx + Math.cos(a) * r), clampY(sy + Math.sin(a) * r), false, false);
+					});
+				}
+			}
 
 			const combined = [...bridgeNodes, ...targetNodes];
 			return {
@@ -274,12 +331,12 @@ export function NetworkMesh({
 		const computedRoaming: MeshDeviceNode[] = roamingRaw.map((d, rIdx) => {
 			const isThisPc = Boolean(normalizedLocalMac && d.macAddress.toUpperCase() === normalizedLocalMac) || Boolean(thisDeviceId && d.id === thisDeviceId);
 			const spread = roamingRaw.length === 1 ? 0 : (rIdx - (roamingRaw.length - 1) / 2) * 0.72;
-			const a = -Math.PI / 2 + spread;
+			const a = (sites.length === 3 ? Math.PI / 2 : -Math.PI / 2) + spread;
 			const r = 135;
 			return {
 				device: d,
-				x: Math.max(60, Math.min(940, hubPos.x + Math.cos(a) * r)),
-				y: Math.max(55, Math.min(480, hubPos.y + Math.sin(a) * r)),
+				x: clampX(hubPos.x + Math.cos(a) * r),
+				y: clampY(hubPos.y + Math.sin(a) * r),
 				isBridge: false,
 				isRoaming: true,
 				isOnline: d.online || isThisPc,
@@ -370,7 +427,7 @@ export function NetworkMesh({
 					</div>
 				)}
 
-				<svg viewBox="0 0 1000 540" className="block h-[470px] w-full select-none sm:h-[520px]">
+				<svg viewBox="0 0 1160 680" className="block h-[500px] w-full select-none sm:h-[560px]">
 					<defs>
 						<radialGradient id="pulseHubGlow" cx="50%" cy="50%" r="50%">
 							<stop offset="0%" stopColor="var(--accent)" stopOpacity="0.34" />
@@ -396,7 +453,8 @@ export function NetworkMesh({
 					{/* LAYER 1: Site Cluster Halos */}
 					{siteNodes.map((sn) => {
 						const isActiveSite = hoveredId === sn.site.id || activeSelectedSite?.site.id === sn.site.id;
-						const haloR = sites.length === 1 ? 205 : sites.length === 2 ? 142 : 120;
+						const maxNodeDist = sn.devices.length > 0 ? Math.max(...sn.devices.map((d) => Math.hypot(d.x - sn.x, d.y - sn.y))) : 0;
+						const haloR = sn.devices.length === 0 ? 74 : Math.max(110, Math.round(maxNodeDist + 44));
 						return (
 							<circle
 								key={`halo-${sn.site.id}`}
@@ -783,6 +841,12 @@ export function NetworkMesh({
 													<span>RDP</span>
 												</Button>
 											)}
+											{d.kind === 'managed' && d.capabilities.remoteUpdate && onUpdateDevice && (
+												<Button size="sm" variant="secondary" onClick={() => onUpdateDevice(d)} className="rounded-xl">
+													<Download className="h-3.5 w-3.5 text-(--accent)" />
+													<span>Update</span>
+												</Button>
+											)}
 											{d.kind === 'managed' && onPowerDevice && (
 												<>
 													<button
@@ -889,35 +953,61 @@ export function NetworkMesh({
 
 									{d.telemetry ? (
 										<div className="space-y-2.5">
-											<div>
-												<div className="mb-1 flex justify-between text-[11px]">
-													<span className="flex items-center gap-1 text-(--text-muted)">
-														<Cpu className="h-3 w-3 text-(--accent)" /> CPU
-													</span>
-													<span className="font-mono font-bold text-(--text)">{d.telemetry.cpuPercent}%</span>
+											{typeof d.telemetry.cpuTempC === 'number' || typeof d.telemetry.gpuTempC === 'number' ? (
+												<div className="grid grid-cols-3 gap-2 text-center">
+													<div className="rounded-xl border border-(--border)/10 bg-(--foreground)/40 p-2">
+														<div className="text-[10px] text-(--text-muted)">CELL</div>
+														<div className="font-mono font-bold text-(--text)">{d.telemetry.cpuTempC ?? '-'}°C</div>
+													</div>
+													<div className="rounded-xl border border-(--border)/10 bg-(--foreground)/40 p-2">
+														<div className="text-[10px] text-(--text-muted)">RSX</div>
+														<div className="font-mono font-bold text-(--text)">{d.telemetry.gpuTempC ?? '-'}°C</div>
+													</div>
+													<div className="rounded-xl border border-(--border)/10 bg-(--foreground)/40 p-2">
+														<div className="text-[10px] text-(--text-muted)">Fan</div>
+														<div className="font-mono font-bold text-(--text)">{d.telemetry.fanPercent ?? '-'}%</div>
+													</div>
 												</div>
-												<div className="h-1.5 w-full overflow-hidden rounded-full bg-(--border)/15">
-													<div className="h-full rounded-full bg-(--accent)" style={{ width: `${Math.min(100, Math.max(2, d.telemetry.cpuPercent))}%` }} />
-												</div>
-											</div>
-
-											<div>
-												<div className="mb-1 flex justify-between text-[11px]">
-													<span className="text-(--text-muted)">RAM</span>
-													<span className="font-mono font-bold text-(--text)">
-														{d.telemetry.ramPercent}%
-														{ramUsedGb && ramTotalGb ? (
-															<span className="font-normal text-(--text-muted)">
-																{' '}
-																({ramUsedGb}/{ramTotalGb} GB)
+											) : d.deviceType !== 'console' ? (
+												<>
+													<div>
+														<div className="mb-1 flex justify-between text-[11px]">
+															<span className="flex items-center gap-1 text-(--text-muted)">
+																<Cpu className="h-3 w-3 text-(--accent)" /> CPU
 															</span>
-														) : null}
-													</span>
+															<span className="font-mono font-bold text-(--text)">{d.telemetry.cpuPercent}%</span>
+														</div>
+														<div className="h-1.5 w-full overflow-hidden rounded-full bg-(--border)/15">
+															<div className="h-full rounded-full bg-(--accent)" style={{ width: `${Math.min(100, Math.max(2, d.telemetry.cpuPercent))}%` }} />
+														</div>
+													</div>
+
+													<div>
+														<div className="mb-1 flex justify-between text-[11px]">
+															<span className="text-(--text-muted)">RAM</span>
+															<span className="font-mono font-bold text-(--text)">
+																{d.telemetry.ramPercent}%
+																{ramUsedGb && ramTotalGb ? (
+																	<span className="font-normal text-(--text-muted)">
+																		{' '}
+																		({ramUsedGb}/{ramTotalGb} GB)
+																	</span>
+																) : null}
+															</span>
+														</div>
+														<div className="h-1.5 w-full overflow-hidden rounded-full bg-(--border)/15">
+															<div className="h-full rounded-full bg-[var(--accent-green)]" style={{ width: `${Math.min(100, Math.max(2, d.telemetry.ramPercent))}%` }} />
+														</div>
+													</div>
+												</>
+											) : null}
+
+											{d.telemetry.nowPlaying && (
+												<div className="flex items-center justify-between rounded-xl border border-(--accent)/25 bg-(--accent)/10 px-2.5 py-1.5 text-[11px]">
+													<span className="text-(--text-muted)">Now Playing</span>
+													<span className="truncate font-semibold text-(--text)">{d.telemetry.nowPlaying}</span>
 												</div>
-												<div className="h-1.5 w-full overflow-hidden rounded-full bg-(--border)/15">
-													<div className="h-full rounded-full bg-[var(--accent-green)]" style={{ width: `${Math.min(100, Math.max(2, d.telemetry.ramPercent))}%` }} />
-												</div>
-											</div>
+											)}
 
 											{typeof d.telemetry.storagePercent === 'number' && (
 												<div>
@@ -964,6 +1054,7 @@ export function NetworkMesh({
 										{d.capabilities.wolBridge && <Badge variant="green">WOL-Bridge</Badge>}
 										{d.capabilities.lanScanner && <Badge variant="muted">LAN Scanner</Badge>}
 										{d.capabilities.remotePower && <Badge variant="accent">Remote Power</Badge>}
+										{d.capabilities.remoteUpdate && <Badge variant="accent">Remote Update</Badge>}
 										{d.capabilities.wolConfigured && <Badge variant="muted">WOL Ready</Badge>}
 										{d.kind === 'generic' && <Badge variant="muted">Generic WOL</Badge>}
 									</div>
@@ -1085,6 +1176,20 @@ export function NetworkMesh({
 								<Monitor className="h-3.5 w-3.5" />
 								<span>{t('networks.devicesAction')}</span>
 							</Button>
+							{onDeleteSite && activeSelectedSite.devices.length === 0 && (
+								<Button
+									size="sm"
+									variant="danger"
+									onClick={() => {
+										onDeleteSite(activeSelectedSite.site);
+										setSelected(null);
+									}}
+									className="rounded-xl"
+								>
+									<Trash2 className="h-3.5 w-3.5" />
+									<span>{t('common.delete')}</span>
+								</Button>
+							)}
 							<button
 								type="button"
 								onClick={() => setSelected(null)}

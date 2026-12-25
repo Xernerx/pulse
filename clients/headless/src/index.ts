@@ -2,6 +2,7 @@
 
 import { createDeviceAgent, getPrimaryNetworkInfo, type DeviceAgent, type DeviceAgentStatus } from '@xernerx/pulse-device-core';
 import { buildDefaultConfig, deleteHeadlessConfig, getConfigFilePath, isEnrolledConfig, loadHeadlessConfig, saveHeadlessConfig, type HeadlessConfig } from './config.js';
+import { triggerHeadlessSelfUpdate } from './updater.js';
 import { startHeadlessWebUi } from './web-ui.js';
 
 let currentConfig: HeadlessConfig = loadHeadlessConfig();
@@ -30,8 +31,12 @@ function startAgent(config: HeadlessConfig): void {
 		name: config.name,
 		deviceType: config.deviceType,
 		deviceToken: config.deviceToken,
-		capabilities: config.capabilities,
+		capabilities: {
+			...config.capabilities,
+			remoteUpdate: config.capabilities.remoteUpdate ?? process.env.PULSE_REMOTE_UPDATE !== 'false',
+		},
 		powerPolicy: config.powerPolicy,
+		onRemoteUpdate: triggerHeadlessSelfUpdate,
 		onLog: (msg) => console.log(msg),
 		onStatusChange: (status) => {
 			agentStatus = status;

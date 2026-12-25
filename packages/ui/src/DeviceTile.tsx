@@ -3,7 +3,34 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Activity, Bell, BellRing, Code2, Cpu, Globe, HardDrive, Info, Laptop, Loader2, Lock, Monitor, Moon, Power, RotateCw, Server, Shield, Terminal, Trash2, X, Zap } from 'lucide-react';
+import {
+	Activity,
+	Bell,
+	BellRing,
+	Code2,
+	Cpu,
+	Download,
+	ExternalLink,
+	Flame,
+	Gamepad2,
+	Globe,
+	HardDrive,
+	Info,
+	Laptop,
+	Loader2,
+	Lock,
+	Monitor,
+	Moon,
+	Power,
+	RotateCw,
+	Server,
+	Shield,
+	Terminal,
+	Trash2,
+	Wind,
+	X,
+	Zap,
+} from 'lucide-react';
 import type { Device, PowerAction, PulseTranslator } from '@xernerx/pulse-shared';
 
 export interface DeviceTileProps {
@@ -25,12 +52,18 @@ export interface DeviceTileProps {
 	onSsh?: (host: string) => void;
 	onVscode?: (host: string) => void;
 	onRdp?: (host: string) => void;
+	onOpenUrl?: (url: string) => void;
 	onToggleNotify?: () => void;
+	onUpdate?: () => void;
+	isUpdating?: boolean;
 	onDelete: () => void;
 	t: PulseTranslator;
 }
 
 function getFallbackBackdrop(device: Device): string {
+	if (device.deviceType === 'console' || device.os === 'playstation') {
+		return 'radial-gradient(circle at 20% 20%, rgba(37, 99, 235, 0.48), transparent 58%), radial-gradient(circle at 85% 80%, rgba(99, 102, 241, 0.34), transparent 58%), linear-gradient(135deg, #090d1f 0%, #0f172a 100%)';
+	}
 	if (device.deviceType === 'server') {
 		return 'radial-gradient(circle at 20% 20%, rgba(249, 115, 22, 0.35), transparent 60%), radial-gradient(circle at 85% 80%, rgba(139, 124, 246, 0.25), transparent 55%), linear-gradient(135deg, #16121f 0%, #1c1412 100%)';
 	}
@@ -50,10 +83,14 @@ function DeviceTypeIcon({ type, className = 'h-4 w-4' }: { type: Device['deviceT
 	if (type === 'server') return <Server className={className} />;
 	if (type === 'laptop') return <Laptop className={className} />;
 	if (type === 'nas') return <HardDrive className={className} />;
+	if (type === 'console') return <Gamepad2 className={className} />;
 	return <Monitor className={className} />;
 }
 
 function OsIcon({ os, className = 'h-3.5 w-3.5' }: { os: Device['os']; className?: string }) {
+	if (os === 'playstation') {
+		return <Gamepad2 className={className} />;
+	}
 	if (os === 'windows') {
 		return (
 			<svg viewBox="0 0 16 16" fill="currentColor" className={className} aria-hidden="true">
@@ -111,7 +148,10 @@ export function DeviceTile({
 	onSsh,
 	onVscode,
 	onRdp,
+	onOpenUrl,
 	onToggleNotify,
+	onUpdate,
+	isUpdating = false,
 	onDelete,
 	t,
 }: DeviceTileProps) {
@@ -119,6 +159,11 @@ export function DeviceTile({
 	const host = device.tailscaleIp || device.lanIp;
 	const hasWallpaper = Boolean(device.wallpaperDataUrl);
 	const osFullLabel = device.osVersion || osLabel;
+	const isConsole = device.deviceType === 'console' || Boolean(device.consolePlatform);
+	const isPs3 = device.consolePlatform === 'ps3';
+	const isStandby = device.telemetry?.consoleState === 'standby';
+	const nowPlaying = device.telemetry?.nowPlaying;
+	const hasPs3Temps = typeof device.telemetry?.cpuTempC === 'number' || typeof device.telemetry?.gpuTempC === 'number';
 
 	const enabledShortcuts: Array<{ key: string; label: string; icon: React.ReactNode; onClick: () => void }> = [];
 	if (host && device.online) {
@@ -183,9 +228,27 @@ export function DeviceTile({
 							</span>
 						) : (
 							<span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/55 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-md">
-								<span className={`h-2 w-2 rounded-full ${device.online ? 'bg-[var(--accent-green)] shadow-[0_0_8px_var(--accent-green)]' : 'bg-zinc-500'}`} />
-								<span>{device.online ? t('common.online') : t('common.offline')}</span>
+								<span
+									className={`h-2 w-2 rounded-full ${
+										device.online
+											? 'bg-[var(--accent-green)] shadow-[0_0_8px_var(--accent-green)]'
+											: isStandby
+												? 'bg-[var(--accent-orange)] shadow-[0_0_8px_var(--accent-orange)]'
+												: 'bg-zinc-500'
+									}`}
+								/>
+								<span>{device.online ? t('common.online') : isStandby ? 'Rest Mode' : t('common.offline')}</span>
 								{typeof pingMs === 'number' && device.online && <span className="font-mono text-[10px] text-emerald-300">{pingMs} ms</span>}
+							</span>
+						)}
+
+						{nowPlaying && device.online && (
+							<span
+								title={nowPlaying}
+								className="hidden max-w-[140px] items-center gap-1 truncate rounded-full border border-blue-400/30 bg-blue-500/20 px-2 py-0.5 text-[10px] font-bold text-blue-200 backdrop-blur-md sm:inline-flex"
+							>
+								<Gamepad2 className="h-3 w-3 shrink-0" />
+								<span className="truncate">{nowPlaying}</span>
 							</span>
 						)}
 
@@ -300,7 +363,48 @@ export function DeviceTile({
 						</div>
 
 						<div className="space-y-1.5">
-							{device.telemetry ? (
+							{hasPs3Temps && device.telemetry ? (
+								<div className="space-y-1.5">
+									<div className="grid grid-cols-3 gap-2 text-[10px]">
+										<div className="rounded-lg border border-white/10 bg-white/5 px-2 py-1">
+											<div className="flex items-center gap-1 font-bold uppercase text-white/50">
+												<Flame className="h-2.5 w-2.5 text-orange-400" /> CELL
+											</div>
+											<div className="font-mono text-xs font-bold text-white">{device.telemetry.cpuTempC ?? '-'}°C</div>
+										</div>
+										<div className="rounded-lg border border-white/10 bg-white/5 px-2 py-1">
+											<div className="flex items-center gap-1 font-bold uppercase text-white/50">
+												<Flame className="h-2.5 w-2.5 text-amber-400" /> RSX
+											</div>
+											<div className="font-mono text-xs font-bold text-white">{device.telemetry.gpuTempC ?? '-'}°C</div>
+										</div>
+										<div className="rounded-lg border border-white/10 bg-white/5 px-2 py-1">
+											<div className="flex items-center gap-1 font-bold uppercase text-white/50">
+												<Wind className="h-2.5 w-2.5 text-sky-400" /> Fan
+											</div>
+											<div className="font-mono text-xs font-bold text-white">{device.telemetry.fanPercent ?? '-'}%</div>
+										</div>
+									</div>
+									{typeof device.telemetry.storagePercent === 'number' && (
+										<div>
+											<div className="mb-0.5 flex justify-between text-[10px]">
+												<span className="font-bold uppercase text-white/55">HDD</span>
+												<span className="font-mono text-white">
+													{device.telemetry.storageUsedGb}/{device.telemetry.storageTotalGb} GB ({Math.round(device.telemetry.storagePercent)}%)
+												</span>
+											</div>
+											<div className="h-1 w-full overflow-hidden rounded-full bg-white/12">
+												<div className="h-full rounded-full bg-sky-400" style={{ width: `${Math.min(100, Math.max(2, device.telemetry.storagePercent))}%` }} />
+											</div>
+										</div>
+									)}
+								</div>
+							) : isConsole && nowPlaying ? (
+								<div className="flex items-center gap-1.5 rounded-lg border border-blue-400/25 bg-blue-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-blue-100">
+									<Gamepad2 className="h-3.5 w-3.5 shrink-0 text-blue-300" />
+									<span className="truncate">{nowPlaying}</span>
+								</div>
+							) : device.telemetry && !isConsole ? (
 								<div className={`grid gap-2 ${typeof device.telemetry.storagePercent === 'number' ? 'grid-cols-3' : 'grid-cols-2'}`}>
 									<div>
 										<div className="mb-1 flex items-center justify-between text-[10px]">
@@ -377,15 +481,75 @@ export function DeviceTile({
 			{/* Single Compact Context-Aware Action Row */}
 			<div className="flex items-center justify-between gap-2 px-3 py-2.5">
 				{!device.online ? (
-					/* OFFLINE: Only Wake-on-LAN is applicable */
-					<button
-						type="button"
-						onClick={onWake}
-						className="flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-(--accent) px-3 text-xs font-semibold text-(--accent-contrast) shadow-xs transition hover:bg-(--hover-accent)"
-					>
-						<Zap className="h-3.5 w-3.5" />
-						<span>{wakeLabel}</span>
-					</button>
+					/* OFFLINE / REST MODE */
+					isPs3 ? (
+						<div className="flex h-8 w-full items-center justify-between gap-2 text-[11px] text-(--text-muted)">
+							<span className="truncate font-mono">{device.lanIp || device.macAddress}</span>
+							{onPing && host && (
+								<button
+									type="button"
+									disabled={isPinging}
+									onClick={onPing}
+									className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-(--border)/14 bg-(--background)/55 px-2.5 text-[11px] font-semibold text-(--text-muted) transition hover:border-(--accent)/45 hover:text-(--text)"
+								>
+									<Activity className={`h-3 w-3 ${isPinging ? 'animate-spin text-(--accent)' : ''}`} />
+									<span>{t('devices.ping')}</span>
+								</button>
+							)}
+						</div>
+					) : (
+						<button
+							type="button"
+							onClick={onWake}
+							className="flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-(--accent) px-3 text-xs font-semibold text-(--accent-contrast) shadow-xs transition hover:bg-(--hover-accent)"
+						>
+							<Zap className="h-3.5 w-3.5" />
+							<span>{device.consolePlatform ? `Wake ${device.consolePlatform.toUpperCase()}` : wakeLabel}</span>
+						</button>
+					)
+				) : isPs3 ? (
+					/* ONLINE PS3 (HEN / webMAN MOD): webMAN Quick Link + Restart / Shutdown */
+					<>
+						<div className="flex min-w-0 flex-1 items-center gap-1.5">
+							{host && (
+								<button
+									type="button"
+									onClick={() => (onOpenUrl ? onOpenUrl(`http://${host}/`) : window.open(`http://${host}/`, '_blank', 'noopener,noreferrer'))}
+									className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-(--border)/14 bg-(--background)/55 px-2.5 text-[11px] font-semibold text-(--text-muted) transition hover:border-(--accent)/45 hover:bg-(--accent)/15 hover:text-(--text)"
+								>
+									<ExternalLink className="h-3.5 w-3.5" />
+									<span>webMAN</span>
+								</button>
+							)}
+							{typeof device.telemetry?.cpuTempC === 'number' && (
+								<span className="truncate font-mono text-[11px] text-(--text-muted)">
+									{device.telemetry.cpuTempC}°/{device.telemetry.gpuTempC ?? '-'}°C
+								</span>
+							)}
+						</div>
+						{onPower && (
+							<div className="flex shrink-0 items-center gap-1">
+								<button
+									type="button"
+									title={t('devices.restart')}
+									aria-label={t('devices.restart')}
+									onClick={() => onPower('restart')}
+									className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-(--border)/14 bg-(--background)/55 text-(--text-muted) transition hover:border-(--accent)/45 hover:bg-(--accent)/15 hover:text-(--text)"
+								>
+									<RotateCw className="h-3.5 w-3.5" />
+								</button>
+								<button
+									type="button"
+									title={t('devices.shutdown')}
+									aria-label={t('devices.shutdown')}
+									onClick={() => onPower('shutdown')}
+									className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-[var(--accent-red)]/30 bg-[var(--accent-red)]/12 text-[var(--accent-red)] transition hover:bg-[var(--accent-red)]/25"
+								>
+									<Power className="h-3.5 w-3.5" />
+								</button>
+							</div>
+						)}
+					</>
 				) : (
 					/* ONLINE: Quick Actions (left) + Compact Power Icon Controls (right), NO Wake */
 					<>
@@ -409,6 +573,18 @@ export function DeviceTile({
 
 						{canShowPower && onPower ? (
 							<div className="flex shrink-0 items-center gap-1">
+								{device.capabilities.remoteUpdate && onUpdate && (
+									<button
+										type="button"
+										disabled={isUpdating}
+										title="Remote Update (Headless)"
+										aria-label="Remote Update"
+										onClick={onUpdate}
+										className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-(--accent)/35 bg-(--accent)/14 text-(--accent) transition hover:bg-(--accent)/25 disabled:cursor-not-allowed disabled:opacity-50"
+									>
+										{isUpdating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+									</button>
+								)}
 								<button
 									type="button"
 									disabled={!device.powerPolicy.allowSleep}

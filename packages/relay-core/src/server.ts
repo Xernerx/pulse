@@ -72,6 +72,31 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 	const clientsByUser = new Map<string, Set<WebSocket>>();
 	const pendingCommands = new Map<string, PendingCommand>();
 
+	// Keep WebSocket connections alive behind proxies/Cloudflare Tunnel (100s idle timeout)
+	const keepaliveTimer = setInterval(() => {
+		for (const dev of devices.values()) {
+			if (dev.socket.readyState === 1) {
+				try {
+					dev.socket.ping();
+				} catch {
+					// ignore
+				}
+			}
+		}
+		for (const sockets of clientsByUser.values()) {
+			for (const sock of sockets) {
+				if (sock.readyState === 1) {
+					try {
+						sock.ping();
+					} catch {
+						// ignore
+					}
+				}
+			}
+		}
+	}, 30_000);
+	keepaliveTimer.unref?.();
+
 	const app = Fastify({ logger: config.logger ?? false });
 	await app.register(cors, { origin: true });
 	await app.register(websocket);
@@ -167,7 +192,7 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 				const existing = devices.get(msg.deviceId);
 				if (existing && existing.socket !== socket) {
 					try {
-						existing.socket.close();
+						existing.socket.close(4009, 'Superseded by another connection');
 					} catch {
 						// ignore
 					}
@@ -527,6 +552,102 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 			};
 		}
 
+		if (payload.command === 'console-wake' || payload.command === 'console-power' || payload.command === 'console-poll') {
+			const bridge = Array.from(devices.values()).find(
+				(d) => d.userId === payload.userId && d.siteId === payload.siteId && !d.roaming && (d.capabilities.wolBridge || d.capabilities.lanScanner)
+			);
+
+			if (!bridge) {
+				return reply.code(503).send({
+					ok: false,
+					statusCode: 503,
+					error: 'No online LAN bridge available on this site for console control',
+				});
+			}
+
+			const requestId = crypto.randomUUID();
+			const message: RelayServerToDeviceMessage =
+				payload.command === 'console-wake'
+					? {
+							type: 'command:console-wake',
+							requestId,
+							ip: payload.ip,
+							consolePlatform: payload.consolePlatform,
+							psnCredential: payload.psnCredential,
+						}
+					: payload.command === 'console-power'
+						? {
+								type: 'command:console-power',
+								requestId,
+								ip: payload.ip,
+								consolePlatform: payload.consolePlatform,
+								action: payload.action,
+								psnCredential: payload.psnCredential,
+							}
+						: {
+								type: 'command:console-poll',
+								requestId,
+								targets: payload.targets,
+							};
+
+			const result = await sendCommandToDevice(bridge, message, requestId);
+			if (!result.ok) {
+				return reply.code(result.statusCode ?? 502).send({
+					ok: false,
+					error: result.error ?? `Console command "${payload.command}" failed`,
+				});
+			}
+
+			return {
+				ok: true,
+				bridgeDeviceId: bridge.deviceId,
+				data: result.data,
+			};
+		}
+
+		if (payload.command === 'update') {
+			const target = devices.get(payload.targetDeviceId);
+			if (!target || target.userId !== payload.userId) {
+				return reply.code(404).send({
+					ok: false,
+					statusCode: 404,
+					error: 'Target headless server is offline or not connected to the relay',
+				});
+			}
+
+			if (!target.capabilities.remoteUpdate) {
+				return reply.code(403).send({
+					ok: false,
+					statusCode: 403,
+					error: 'Remote self-update is not enabled on this device',
+				});
+			}
+
+			const requestId = crypto.randomUUID();
+			const result = await sendCommandToDevice(
+				target,
+				{
+					type: 'command:update',
+					requestId,
+				},
+				requestId
+			);
+
+			if (!result.ok) {
+				const code = result.statusCode ?? 500;
+				return reply.code(code).send({
+					ok: false,
+					statusCode: code,
+					error: result.error ?? 'Remote update failed',
+				});
+			}
+
+			return {
+				ok: true,
+				data: result.data,
+			};
+		}
+
 		return reply.code(400).send({ ok: false, error: 'Unsupported command' });
 	});
 
@@ -536,6 +657,7 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 			return app.listen({ port, host });
 		},
 		async stop(): Promise<void> {
+			clearInterval(keepaliveTimer);
 			for (const pending of pendingCommands.values()) {
 				clearTimeout(pending.timer);
 			}

@@ -46,10 +46,13 @@ export function serializeDevice(device: IDevice, presence?: RelayDevicePresence)
 		sshUser: device.sshUser,
 		sshPort: device.sshPort ?? 22,
 		rdpPort: device.rdpPort ?? 3389,
+		consolePlatform: device.consolePlatform,
+		psnCredential: device.psnCredential,
 		capabilities: presence?.capabilities ?? {
 			wolBridge: Boolean(device.capabilities?.wolBridge),
 			lanScanner: Boolean(device.capabilities?.lanScanner),
 			remotePower: Boolean(device.capabilities?.remotePower),
+			remoteUpdate: Boolean(device.capabilities?.remoteUpdate),
 			autostart: Boolean(device.capabilities?.autostart),
 			wolConfigured: Boolean(device.capabilities?.wolConfigured),
 		},

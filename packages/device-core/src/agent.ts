@@ -9,6 +9,7 @@ import {
 	type RelayDeviceHello,
 } from '@xernerx/pulse-shared';
 import { pingTargets, scanLocalNetwork, startDiscoveryBeacon } from './discovery.js';
+import { pollConsoles, sendPs3WebmanPower, wakePlayStation } from './playstation.js';
 import { executePowerAction, PowerPolicyDeniedError } from './power.js';
 import { collectTelemetry, detectOsInfo, getPrimaryNetworkInfo } from './telemetry.js';
 import { sendMagicPacket } from './wol-sender.js';
@@ -27,6 +28,7 @@ export interface DeviceAgentConfig {
 	heartbeatIntervalMs?: number;
 	enableBeacon?: boolean;
 	dryRunPower?: boolean;
+	onRemoteUpdate?: () => Promise<{ ok: boolean; updated: boolean; message: string; fromCommit?: string; toCommit?: string }>;
 	onStatusChange?: (status: DeviceAgentStatus) => void;
 	onLog?: (entry: string) => void;
 }
@@ -254,6 +256,116 @@ export function createDeviceAgent(initialConfig: DeviceAgentConfig) {
 					error: err instanceof Error ? err.message : 'Ping check failed',
 				});
 			}
+			return;
+		}
+
+		if (msg.type === 'command:update') {
+			if (!config.capabilities.remoteUpdate || !config.onRemoteUpdate) {
+				sendCommandResult({
+					requestId: msg.requestId,
+					ok: false,
+					statusCode: 403,
+					error: 'Remote self-update is disabled on this device',
+				});
+				return;
+			}
+			try {
+				const res = await config.onRemoteUpdate();
+				log(`Remote update triggered: ${res.message}`);
+				sendCommandResult({
+					requestId: msg.requestId,
+					ok: res.ok,
+					statusCode: res.ok ? 200 : 500,
+					error: res.ok ? undefined : res.message,
+					data: res,
+				});
+			} catch (err) {
+				sendCommandResult({
+					requestId: msg.requestId,
+					ok: false,
+					statusCode: 500,
+					error: err instanceof Error ? err.message : 'Remote update failed',
+				});
+			}
+			return;
+		}
+
+		if (msg.type === 'command:console-wake') {
+			if (!config.capabilities.wolBridge) {
+				sendCommandResult({
+					requestId: msg.requestId,
+					ok: false,
+					statusCode: 403,
+					error: 'WOL-Bridge capability is disabled on this device',
+				});
+				return;
+			}
+			if (msg.consolePlatform === 'ps3') {
+				sendCommandResult({
+					requestId: msg.requestId,
+					ok: false,
+					statusCode: 400,
+					error: 'PS3 does not support network Wake-on-LAN',
+				});
+				return;
+			}
+			const res = await wakePlayStation(msg.ip, msg.consolePlatform, msg.psnCredential);
+			sendCommandResult({
+				requestId: msg.requestId,
+				ok: res.ok,
+				statusCode: res.ok ? 200 : 400,
+				error: res.error,
+				data: res,
+			});
+			return;
+		}
+
+		if (msg.type === 'command:console-power') {
+			if (!config.capabilities.wolBridge) {
+				sendCommandResult({
+					requestId: msg.requestId,
+					ok: false,
+					statusCode: 403,
+					error: 'LAN bridge capability is disabled on this device',
+				});
+				return;
+			}
+			if (msg.consolePlatform === 'ps3') {
+				const res = await sendPs3WebmanPower(msg.ip, msg.action);
+				sendCommandResult({
+					requestId: msg.requestId,
+					ok: res.ok,
+					statusCode: res.ok ? 200 : 502,
+					error: res.error,
+					data: res,
+				});
+				return;
+			}
+			sendCommandResult({
+				requestId: msg.requestId,
+				ok: false,
+				statusCode: 400,
+				error: `Remote "${msg.action}" is not yet supported for ${msg.consolePlatform.toUpperCase()}`,
+			});
+			return;
+		}
+
+		if (msg.type === 'command:console-poll') {
+			try {
+				const results = await pollConsoles(msg.targets);
+				sendCommandResult({
+					requestId: msg.requestId,
+					ok: true,
+					data: { results },
+				});
+			} catch (err) {
+				sendCommandResult({
+					requestId: msg.requestId,
+					ok: false,
+					statusCode: 500,
+					error: err instanceof Error ? err.message : 'Console poll failed',
+				});
+			}
 		}
 	};
 
@@ -263,8 +375,10 @@ export function createDeviceAgent(initialConfig: DeviceAgentConfig) {
 		const wsUrl = baseUrl.endsWith('/ws/device') ? baseUrl : `${baseUrl}/ws/device`;
 		status.relayWsUrl = wsUrl;
 
+		let socket: WebSocket;
 		try {
-			ws = new WebSocket(wsUrl);
+			socket = new WebSocket(wsUrl);
+			ws = socket;
 		} catch (err) {
 			status.connected = false;
 			status.lastError = err instanceof Error ? err.message : 'Invalid relay URL';
@@ -273,7 +387,8 @@ export function createDeviceAgent(initialConfig: DeviceAgentConfig) {
 			return;
 		}
 
-		ws.on('open', () => {
+		socket.on('open', () => {
+			if (ws !== socket) return;
 			reconnectAttempt = 0;
 			status.connected = true;
 			status.lastError = undefined;
@@ -287,30 +402,38 @@ export function createDeviceAgent(initialConfig: DeviceAgentConfig) {
 			}, config.heartbeatIntervalMs ?? 10_000);
 		});
 
-		ws.on('message', (data) => {
+		socket.on('message', (data) => {
+			if (ws !== socket) return;
 			void handleMessage(data.toString('utf8'));
 		});
 
-		ws.on('close', () => {
+		socket.on('close', (code) => {
+			if (ws !== socket) return;
+			ws = null;
 			status.connected = false;
+			if (code === 4009) {
+				status.lastError = 'Another Pulse instance is already connected for this device';
+				log('Connection superseded (code 4009) — backing off 30s to avoid reconnect loop');
+			}
 			emitStatus();
 			if (heartbeatTimer) {
 				clearInterval(heartbeatTimer);
 				heartbeatTimer = null;
 			}
-			scheduleReconnect();
+			scheduleReconnect(code === 4009 ? 30_000 : undefined);
 		});
 
-		ws.on('error', (err) => {
+		socket.on('error', (err) => {
+			if (ws !== socket) return;
 			status.lastError = err.message;
 			emitStatus();
 		});
 	};
 
-	const scheduleReconnect = () => {
+	const scheduleReconnect = (overrideDelayMs?: number) => {
 		if (!running) return;
 		if (reconnectTimer) clearTimeout(reconnectTimer);
-		const delayMs = Math.min(30_000, 1500 * Math.pow(1.6, reconnectAttempt));
+		const delayMs = overrideDelayMs ?? Math.min(30_000, 1500 * Math.pow(1.6, reconnectAttempt));
 		reconnectAttempt += 1;
 		reconnectTimer = setTimeout(connect, delayMs);
 	};

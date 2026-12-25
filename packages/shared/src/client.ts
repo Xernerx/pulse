@@ -241,6 +241,23 @@ export function createWolClient(options: PulseClientOptions) {
 			});
 		},
 
+		async triggerDeviceUpdate(deviceId: string): Promise<{ ok: boolean; updated?: boolean; message: string; fromCommit?: string; toCommit?: string }> {
+			return request(`/api/devices/${encodeURIComponent(deviceId)}/update`, {
+				method: 'POST',
+			});
+		},
+
+		async pollConsole(deviceId: string): Promise<{
+			ok: boolean;
+			online: boolean;
+			consoleState: 'awake' | 'standby' | 'off';
+			telemetry?: Device['telemetry'];
+		}> {
+			return request(`/api/devices/${encodeURIComponent(deviceId)}/console-poll`, {
+				method: 'POST',
+			});
+		},
+
 		/**
 		 * Connects to the WebSocket relay client stream for live presence and telemetry updates.
 		 */
@@ -254,23 +271,34 @@ export function createWolClient(options: PulseClientOptions) {
 			let closed = false;
 			let ws: WebSocket | null = null;
 			let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+			let attempt = 0;
 
 			const connect = () => {
 				if (closed || !authToken) return;
 				const url = `${wsBase}/ws/client?token=${encodeURIComponent(authToken)}`;
-				ws = new WebSocket(url);
+				const currentWs = new WebSocket(url);
+				ws = currentWs;
 
-				ws.onopen = () => onStatus?.(true);
-				ws.onclose = () => {
+				currentWs.onopen = () => {
+					if (ws !== currentWs || closed) return;
+					attempt = 0;
+					onStatus?.(true);
+				};
+				currentWs.onclose = () => {
+					if (ws !== currentWs) return;
+					ws = null;
 					onStatus?.(false);
 					if (!closed) {
-						reconnectTimer = setTimeout(connect, 3500);
+						const delayMs = Math.min(15_000, 2000 * Math.pow(1.5, attempt));
+						attempt += 1;
+						reconnectTimer = setTimeout(connect, delayMs);
 					}
 				};
-				ws.onerror = () => {
-					onStatus?.(false);
+				currentWs.onerror = () => {
+					// onclose will handle status update & reconnect cleanly
 				};
-				ws.onmessage = (event) => {
+				currentWs.onmessage = (event) => {
+					if (ws !== currentWs) return;
 					try {
 						const raw = JSON.parse(String(event.data));
 						const parsed = RelayServerToClientMessageSchema.safeParse(raw);
@@ -288,7 +316,11 @@ export function createWolClient(options: PulseClientOptions) {
 			return () => {
 				closed = true;
 				if (reconnectTimer) clearTimeout(reconnectTimer);
-				if (ws) ws.close();
+				if (ws) {
+					const toClose = ws;
+					ws = null;
+					toClose.close();
+				}
 			};
 		},
 	};

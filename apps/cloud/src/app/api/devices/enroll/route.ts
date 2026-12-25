@@ -44,6 +44,7 @@ export async function POST(request: Request) {
 			wolBridge: Boolean(data.capabilities?.wolBridge),
 			lanScanner: Boolean(data.capabilities?.lanScanner ?? data.capabilities?.wolBridge),
 			remotePower: Boolean(data.capabilities?.remotePower),
+			remoteUpdate: Boolean(data.capabilities?.remoteUpdate),
 			autostart: Boolean(data.capabilities?.autostart),
 			wolConfigured: Boolean(data.capabilities?.wolConfigured),
 		};

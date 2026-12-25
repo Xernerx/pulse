@@ -54,6 +54,7 @@ export function buildDefaultConfig(): HeadlessConfig {
 			wolBridge: process.env.PULSE_WOL_BRIDGE !== 'false',
 			lanScanner: process.env.PULSE_LAN_SCANNER !== 'false',
 			remotePower: process.env.PULSE_REMOTE_POWER === 'true',
+			remoteUpdate: process.env.PULSE_REMOTE_UPDATE !== 'false',
 			autostart: true,
 			wolConfigured: true,
 		},
