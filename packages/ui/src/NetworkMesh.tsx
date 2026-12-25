@@ -377,10 +377,36 @@ export function NetworkMesh({
 								const bothBridges = bridge.isBridge && other.isBridge;
 								const activeLink = bridge.isOnline || (other.isBridge && other.isOnline) || isWakeActive;
 
+								// Always orient pulse flow OUTWARD from the active/selected bridge (and prefer always-on servers/NAS as source)
+								let source = bridge;
+								let target = other;
+								const isServerLike = (n: MeshDeviceNode) => n.device.deviceType === 'server' || n.device.deviceType === 'nas';
+								if (wakingDeviceId === bridge.device.id && other.isBridge) {
+									source = other;
+									target = bridge;
+								} else if (wakingDeviceId === other.device.id) {
+									source = bridge;
+									target = other;
+								} else if ((activeSelectedDevice?.device.id === other.device.id || hoveredId === other.device.id) && other.isBridge) {
+									source = other;
+									target = bridge;
+								} else if ((activeSelectedDevice?.device.id === bridge.device.id || hoveredId === bridge.device.id) && bridge.isBridge) {
+									source = bridge;
+									target = other;
+								} else if (bothBridges) {
+									if (other.isOnline && !bridge.isOnline) {
+										source = other;
+										target = bridge;
+									} else if (isServerLike(other) && !isServerLike(bridge) && other.isOnline) {
+										source = other;
+										target = bridge;
+									}
+								}
+
 								// Slight quadratic arc so dense webs remain crisp and readable
-								const mx = (bridge.x + other.x) / 2;
-								const my = (bridge.y + other.y) / 2 + (bothBridges ? -16 : 12);
-								const dStr = `M ${bridge.x} ${bridge.y} Q ${mx} ${my} ${other.x} ${other.y}`;
+								const mx = (source.x + target.x) / 2;
+								const my = (source.y + target.y) / 2 + (bothBridges ? -16 : 12);
+								const dStr = `M ${source.x} ${source.y} Q ${mx} ${my} ${target.x} ${target.y}`;
 								const strokeColor = isWakeActive
 									? 'var(--accent)'
 									: activeLink
