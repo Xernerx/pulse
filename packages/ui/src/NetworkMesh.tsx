@@ -1278,9 +1278,16 @@ export function NetworkMesh({
 					{(activeSelectedSite.site.fingerprints || []).length > 0 && (
 						<div className="flex flex-wrap items-center gap-1.5 text-[11px]">
 							<span className="text-[10px] font-bold tracking-wider uppercase text-(--text-muted)">Auto-detect:</span>
-							{(activeSelectedSite.site.fingerprints || []).map((fp, i) => (
-								<Badge key={`${fp.gatewayMac || fp.ssid || fp.subnetCidr || i}`} variant="muted">
-									<span className="font-mono">{[fp.ssid, fp.gatewayMac ? `GW ${fp.gatewayMac}` : null, fp.subnetCidr].filter(Boolean).join(' • ')}</span>
+							{Array.from(
+								new Map(
+									(activeSelectedSite.site.fingerprints || []).map((fp, i) => {
+										const label = [fp.ssid, fp.gatewayMac ? `GW ${fp.gatewayMac}` : null, fp.subnetCidr].filter(Boolean).join(' • ');
+										return [label || `fp-${i}`, { fp, label }] as const;
+									})
+								).entries()
+							).map(([uniqueKey, { label }]) => (
+								<Badge key={uniqueKey} variant="muted">
+									<span className="font-mono">{label}</span>
 								</Badge>
 							))}
 						</div>
