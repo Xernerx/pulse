@@ -1,7 +1,7 @@
 /** @format */
 
 import React, { useMemo, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import type { Device, PowerAction } from '@xernerx/pulse-shared';
@@ -13,12 +13,61 @@ import { usePulseSession } from '../src/session';
 import { FONTS, RADII, SPACING } from '../src/theme/tokens';
 import { useXernerxTheme } from '../src/theme/ThemeProvider';
 
+function getFallbackBg(device: Device): { base: string; glow: string } {
+	if (device.deviceType === 'server') return { base: '#1a1312', glow: 'rgba(249, 115, 22, 0.28)' };
+	if (device.deviceType === 'nas') return { base: '#0e1917', glow: 'rgba(16, 185, 129, 0.26)' };
+	if (device.os === 'windows') return { base: '#121024', glow: 'rgba(139, 124, 246, 0.34)' };
+	if (device.os === 'macos') return { base: '#191224', glow: 'rgba(168, 85, 247, 0.30)' };
+	return { base: '#13131b', glow: 'rgba(139, 124, 246, 0.24)' };
+}
+
+async function quickProbeHost(host: string): Promise<{ reachable: boolean; latencyMs?: number }> {
+	const ports = [5357, 80, 4000, 8080];
+	const start = Date.now();
+	const probe = (port: number) =>
+		new Promise<number | null>((resolve) => {
+			const ctrl = new AbortController();
+			const timer = setTimeout(() => {
+				ctrl.abort();
+				resolve(null);
+			}, 1100);
+			fetch(`http://${host}:${port}/`, { method: 'GET', signal: ctrl.signal })
+				.then(() => {
+					clearTimeout(timer);
+					resolve(Math.max(1, Date.now() - start));
+				})
+				.catch((err) => {
+					clearTimeout(timer);
+					const elapsed = Date.now() - start;
+					if (err && typeof err === 'object' && 'name' in err && (err as { name?: string }).name === 'AbortError') {
+						resolve(null);
+						return;
+					}
+					// Fast TCP RST (< 600ms) indicates host is alive on LAN even when port is closed
+					if (elapsed < 600) {
+						resolve(Math.max(1, elapsed));
+					} else {
+						resolve(null);
+					}
+				});
+		});
+
+	const results = await Promise.all(ports.map(probe));
+	const hits = results.filter((ms): ms is number => typeof ms === 'number');
+	if (hits.length === 0) return { reachable: false };
+	return { reachable: true, latencyMs: Math.min(...hits) };
+}
+
 export default function MobileDashboardScreen() {
 	const router = useRouter();
 	const { palette } = useXernerxTheme();
 	const { t } = usePulseI18n();
 	const { ready, user, sites, devices, loading, client, deleteDevice, refresh } = usePulseSession();
 	const { selectedSiteId, setSelectedSiteId, openAddDevice, showToast } = usePulseSidebar();
+
+	const [openInfoIds, setOpenInfoIds] = useState<Record<string, boolean>>({});
+	const [pingMsMap, setPingMsMap] = useState<Record<string, number | undefined>>({});
+	const [pingingMap, setPingingMap] = useState<Record<string, boolean>>({});
 
 	const [confirmModal, setConfirmModal] = useState<{
 		title: string;
@@ -36,6 +85,32 @@ export default function MobileDashboardScreen() {
 	}, [devices, selectedSiteId]);
 
 	const activeSiteName = selectedSiteId !== 'all' ? siteById.get(selectedSiteId)?.name : null;
+
+	const toggleInfo = (deviceId: string) => {
+		void Haptics.selectionAsync().catch(() => {});
+		setOpenInfoIds((prev) => ({ ...prev, [deviceId]: !prev[deviceId] }));
+	};
+
+	const handlePing = async (device: Device) => {
+		const host = device.lanIp || device.tailscaleIp;
+		if (!host) {
+			showToast('err', t('toast.pingNoIp', { name: device.name }));
+			return;
+		}
+		setPingingMap((prev) => ({ ...prev, [device.id]: true }));
+		try {
+			const res = await quickProbeHost(host);
+			if (res.reachable) {
+				setPingMsMap((prev) => ({ ...prev, [device.id]: res.latencyMs }));
+				showToast('ok', typeof res.latencyMs === 'number' ? t('toast.pingOnline', { name: device.name, ms: res.latencyMs }) : t('toast.pingOnlineNoMs', { name: device.name }));
+			} else {
+				setPingMsMap((prev) => ({ ...prev, [device.id]: undefined }));
+				showToast('err', t('toast.pingOffline', { name: device.name }));
+			}
+		} finally {
+			setPingingMap((prev) => ({ ...prev, [device.id]: false }));
+		}
+	};
 
 	const handleWake = async (device: Device) => {
 		await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
@@ -98,7 +173,6 @@ export default function MobileDashboardScreen() {
 			contentContainerStyle={styles.content}
 			refreshControl={<RefreshControl refreshing={loading} onRefresh={refresh} tintColor={palette.accent} />}
 		>
-			{/* Active Site Filter Pill (when filtered via Ctrl+K) */}
 			{activeSiteName && (
 				<View style={styles.activeFilterRow}>
 					<Pressable onPress={() => setSelectedSiteId('all')} style={[styles.activeFilterPill, { backgroundColor: palette.accentSoft, borderColor: palette.accentBorder }]}>
@@ -108,7 +182,6 @@ export default function MobileDashboardScreen() {
 				</View>
 			)}
 
-			{/* Device Cards / Empty State (mirrors Desktop) */}
 			{visibleDevices.length === 0 ? (
 				<View style={styles.emptyState}>
 					<View style={styles.emptyIconWrap}>
@@ -129,6 +202,14 @@ export default function MobileDashboardScreen() {
 				visibleDevices.map((device) => {
 					const isManaged = device.kind === 'managed';
 					const host = device.tailscaleIp || device.lanIp;
+					const infoOpen = Boolean(openInfoIds[device.id]);
+					const pingMs = pingMsMap[device.id];
+					const isPinging = Boolean(pingingMap[device.id]);
+					const isOnline = device.online || typeof pingMs === 'number';
+					const fallback = getFallbackBg(device);
+					const ramUsedGb = device.telemetry ? (device.telemetry.ramUsedMb / 1024).toFixed(1) : null;
+					const ramTotalGb = device.telemetry ? (device.telemetry.ramTotalMb / 1024).toFixed(0) : null;
+
 					return (
 						<View
 							key={device.id}
@@ -136,136 +217,255 @@ export default function MobileDashboardScreen() {
 								styles.card,
 								{
 									backgroundColor: palette.cardSurface,
-									borderColor: device.online ? palette.accentBorder : palette.borderSubtle,
+									borderColor: isOnline ? palette.accentBorder : palette.borderSubtle,
 								},
 							]}
 						>
-							<View style={styles.cardHeader}>
-								<View>
-									<View style={styles.titleRow}>
-										<View style={[styles.statusDot, { backgroundColor: device.online ? palette.accentGreen : palette.textMuted }]} />
-										<Text style={[styles.deviceName, { color: palette.text }]}>{device.name}</Text>
+							{/* Wallpaper Hero Header */}
+							<View style={[styles.hero, { backgroundColor: fallback.base }]}>
+								{device.wallpaperDataUrl ? (
+									<Image source={{ uri: device.wallpaperDataUrl }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+								) : (
+									<View style={StyleSheet.absoluteFill}>
+										<View style={[styles.fallbackGlow, { backgroundColor: fallback.glow }]} />
+										<View style={styles.fallbackWatermark}>
+											<MonitorIcon size={92} color="rgba(255,255,255,0.06)" />
+										</View>
 									</View>
-									<Text style={[styles.deviceSub, { color: palette.textMuted }]}>
-										{siteById.get(device.siteId)?.name || t('common.local')} • {device.lanIp || t('common.noIp')}
-									</Text>
-								</View>
-								<Pressable
-									onPress={() =>
-										setConfirmModal({
-											title: t('devices.deleteTitle'),
-											message: t('devices.deleteMessage', { name: device.name, mac: device.macAddress }),
-											confirmLabel: t('common.delete'),
-											danger: true,
-											onConfirm: async () => {
-												setConfirmModal(null);
-												await deleteDevice(device.id);
-												showToast('ok', t('toast.deviceDeleted', { name: device.name }));
-											},
-										})
-									}
-									hitSlop={10}
-								>
-									<Text style={[styles.deleteText, { color: palette.textMuted }]}>✕</Text>
-								</Pressable>
-							</View>
+								)}
 
-							<View style={styles.badgeRow}>
-								<View
-									style={[
-										styles.badge,
-										{
-											backgroundColor: isManaged ? palette.accentSoft : palette.wellSurface,
-											borderColor: isManaged ? palette.accentBorder : palette.borderSubtle,
-										},
-									]}
-								>
-									<Text style={[styles.badgeText, { color: isManaged ? palette.accentReadable : palette.textMuted }]}>{isManaged ? 'App Device' : 'Generic'}</Text>
-								</View>
-								<View
-									style={[
-										styles.badge,
-										{
-											backgroundColor: device.deviceType === 'server' ? palette.accentOrangeSoft : palette.wellSurface,
-											borderColor: device.deviceType === 'server' ? palette.accentOrange : palette.borderSubtle,
-										},
-									]}
-								>
-									<Text style={[styles.badgeText, { color: device.deviceType === 'server' ? palette.accentOrange : palette.textMuted }]}>{device.deviceType.toUpperCase()}</Text>
-								</View>
-								<View style={[styles.badge, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}>
-									<Text style={[styles.badgeText, { color: palette.textMuted }]}>{device.osVersion || device.os.toUpperCase()}</Text>
-								</View>
-							</View>
+								{/* Scrim for crisp contrast over any wallpaper */}
+								<View style={styles.heroScrimTop} />
+								<View style={styles.heroScrimBottom} />
 
-							<View style={[styles.well, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}>
-								<Text style={[styles.metaText, { color: palette.text, fontFamily: FONTS.mono }]}>MAC: {device.macAddress}</Text>
-								{device.tailscaleIp && <Text style={[styles.metaText, { color: palette.accentReadable, fontFamily: FONTS.mono, marginTop: 3 }]}>TS: {device.tailscaleIp}</Text>}
-								{device.telemetry && (
-									<Text style={[styles.telemetryText, { color: palette.accentReadable }]}>
-										CPU {device.telemetry.cpuPercent}% • RAM {device.telemetry.ramPercent}%
-									</Text>
+								{/* Floating Top Controls: Status Pill (left) + `i` Info & Delete (right) */}
+								<View style={styles.heroTopBar}>
+									<View style={styles.heroLeftPills}>
+										<View style={styles.statusPill}>
+											<View style={[styles.statusDot, { backgroundColor: isOnline ? palette.accentGreen : '#71717a' }]} />
+											<Text style={styles.statusPillText}>{isOnline ? t('common.online') : t('common.offline')}</Text>
+											{typeof pingMs === 'number' && <Text style={styles.pingBadgeText}>{pingMs} ms</Text>}
+										</View>
+										{device.capabilities.wolBridge && (
+											<View style={styles.bridgePill}>
+												<Text style={styles.bridgePillText}>{t('devices.bridge')}</Text>
+											</View>
+										)}
+									</View>
+
+									<View style={styles.heroRightBtns}>
+										<Pressable
+											onPress={() => toggleInfo(device.id)}
+											hitSlop={8}
+											style={[styles.heroIconBtn, infoOpen && { backgroundColor: palette.accent, borderColor: palette.accent }]}
+										>
+											<Text style={[styles.heroIconText, infoOpen && { color: palette.accentContrast }]}>{infoOpen ? '✕' : 'i'}</Text>
+										</Pressable>
+
+										<Pressable
+											onPress={() =>
+												setConfirmModal({
+													title: t('devices.deleteTitle'),
+													message: t('devices.deleteMessage', { name: device.name, mac: device.macAddress }),
+													confirmLabel: t('common.delete'),
+													danger: true,
+													onConfirm: async () => {
+														setConfirmModal(null);
+														await deleteDevice(device.id);
+														showToast('ok', t('toast.deviceDeleted', { name: device.name }));
+													},
+												})
+											}
+											hitSlop={8}
+											style={styles.heroIconBtn}
+										>
+											<CloseIcon size={11} color="rgba(255,255,255,0.85)" />
+										</Pressable>
+									</View>
+								</View>
+
+								{/* Bottom Identity Overlay (when Info is closed) */}
+								{!infoOpen ? (
+									<View style={styles.heroBottomBar}>
+										<View style={styles.heroIdentity}>
+											<View style={styles.heroDeviceIcon}>
+												<MonitorIcon size={16} color="#ffffff" />
+											</View>
+											<View style={{ flex: 1 }}>
+												<Text numberOfLines={1} style={styles.deviceName}>
+													{device.name}
+												</Text>
+												<Text numberOfLines={1} style={styles.deviceSub}>
+													{siteById.get(device.siteId)?.name || t('common.local')} • {device.osVersion || device.os.toUpperCase()}
+												</Text>
+											</View>
+										</View>
+										{device.telemetry && (
+											<View style={styles.cpuChip}>
+												<Text style={styles.cpuChipText}>CPU {device.telemetry.cpuPercent}%</Text>
+											</View>
+										)}
+									</View>
+								) : (
+									/* Info Overlay (`i` button): IP, MAC, Ping, CPU & RAM */
+									<View style={styles.infoOverlay}>
+										<View style={styles.infoGrid}>
+											<View style={styles.infoCell}>
+												<Text style={styles.infoLabel}>{t('devices.infoIp')}</Text>
+												<Text numberOfLines={1} style={styles.infoValue}>
+													{device.lanIp || '-'}
+												</Text>
+												{device.tailscaleIp && (
+													<Text numberOfLines={1} style={[styles.infoSubValue, { color: '#c4b5fd' }]}>
+														TS {device.tailscaleIp}
+													</Text>
+												)}
+											</View>
+
+											<View style={styles.infoCell}>
+												<Text style={styles.infoLabel}>{t('devices.infoMac')}</Text>
+												<Text numberOfLines={1} style={styles.infoValue}>
+													{device.macAddress}
+												</Text>
+												<Text numberOfLines={1} style={styles.infoSubValue}>
+													{device.deviceType.toUpperCase()} • {isManaged ? t('devices.appDevice') : t('devices.generic')}
+												</Text>
+											</View>
+										</View>
+
+										{device.telemetry ? (
+											<View style={styles.meterRow}>
+												<View style={styles.meterCol}>
+													<View style={styles.meterHeader}>
+														<Text style={styles.infoLabel}>{t('devices.infoCpu')}</Text>
+														<Text style={styles.meterValue}>{device.telemetry.cpuPercent}%</Text>
+													</View>
+													<View style={styles.meterTrack}>
+														<View
+															style={[
+																styles.meterFill,
+																{
+																	backgroundColor: palette.accent,
+																	width: `${Math.min(100, Math.max(3, device.telemetry.cpuPercent))}%`,
+																},
+															]}
+														/>
+													</View>
+												</View>
+
+												<View style={styles.meterCol}>
+													<View style={styles.meterHeader}>
+														<Text style={styles.infoLabel}>{t('devices.infoRam')}</Text>
+														<Text style={styles.meterValue}>
+															{device.telemetry.ramPercent}%{ramUsedGb && ramTotalGb ? ` (${ramUsedGb}/${ramTotalGb}G)` : ''}
+														</Text>
+													</View>
+													<View style={styles.meterTrack}>
+														<View
+															style={[
+																styles.meterFill,
+																{
+																	backgroundColor: palette.accentGreen,
+																	width: `${Math.min(100, Math.max(3, device.telemetry.ramPercent))}%`,
+																},
+															]}
+														/>
+													</View>
+												</View>
+											</View>
+										) : (
+											<Text style={styles.noTelemetryText}>{t('devices.infoNoTelemetry')}</Text>
+										)}
+
+										{host && (
+											<View style={styles.pingRow}>
+												<Text style={styles.pingRowLabel}>
+													{t('devices.infoPing')}: <Text style={styles.pingRowVal}>{typeof pingMs === 'number' ? `${pingMs} ms` : isOnline ? t('common.online') : '--'}</Text>
+												</Text>
+												<Pressable disabled={isPinging} onPress={() => void handlePing(device)} style={styles.pingActionBtn}>
+													<Text style={styles.pingActionText}>{isPinging ? t('devices.pinging') : t('devices.ping')}</Text>
+												</Pressable>
+											</View>
+										)}
+									</View>
 								)}
 							</View>
 
-							<Pressable onPress={() => handleWake(device)} style={[styles.primaryBtn, { backgroundColor: palette.accent }]}>
-								<Text style={[styles.primaryBtnText, { color: palette.accentContrast }]}>⚡ WAKE-ON-LAN</Text>
-							</Pressable>
+							{/* Compact Action Strip: Wake + Quick Actions (SSH / VS Code / RDP) + Power */}
+							<View style={styles.cardBody}>
+								<Pressable onPress={() => handleWake(device)} style={[styles.primaryBtn, { backgroundColor: palette.accent }]}>
+									<Text style={[styles.primaryBtnText, { color: palette.accentContrast }]}>⚡ {t('devices.wakeAction')}</Text>
+								</Pressable>
 
-							{isManaged && user ? (
-								<View style={styles.powerRow}>
-									<Pressable
-										disabled={!device.online || !device.powerPolicy.allowSleep}
-										onPress={() => requestPower(device, 'sleep')}
-										style={[
-											styles.powerBtn,
-											{ backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle },
-											(!device.online || !device.powerPolicy.allowSleep) && styles.disabledBtn,
-										]}
-									>
-										<Text style={[styles.powerBtnText, { color: palette.text }]}>{device.powerPolicy.allowSleep ? 'Sleep' : '🔒 Sleep'}</Text>
-									</Pressable>
-									<Pressable
-										disabled={!device.online || !device.powerPolicy.allowRestart}
-										onPress={() => requestPower(device, 'restart')}
-										style={[
-											styles.powerBtn,
-											{ backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle },
-											(!device.online || !device.powerPolicy.allowRestart) && styles.disabledBtn,
-										]}
-									>
-										<Text style={[styles.powerBtnText, { color: palette.text }]}>{device.powerPolicy.allowRestart ? 'Restart' : '🔒 Restart'}</Text>
-									</Pressable>
-									<Pressable
-										disabled={!device.online || !device.powerPolicy.allowShutdown}
-										onPress={() => requestPower(device, 'shutdown')}
-										style={[
-											styles.powerBtn,
-											{ backgroundColor: palette.accentRedSoft, borderColor: palette.accentRed },
-											(!device.online || !device.powerPolicy.allowShutdown) && styles.disabledBtn,
-										]}
-									>
-										<Text style={[styles.powerBtnText, { color: palette.accentRed }]}>{device.powerPolicy.allowShutdown ? 'Off' : '🔒 Off'}</Text>
-									</Pressable>
-								</View>
-							) : null}
+								{host && (
+									<View style={styles.shortcutRow}>
+										<Pressable
+											onPress={() =>
+												Linking.openURL(`ssh://${device.sshUser ? `${device.sshUser}@` : ''}${host}:${device.sshPort}`).catch(() => showToast('ok', `SSH: ssh ${host}`))
+											}
+											style={[styles.shortcutBtn, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
+										>
+											<Text style={[styles.shortcutText, { color: palette.text }]}>SSH</Text>
+										</Pressable>
+										<Pressable
+											onPress={() =>
+												Linking.openURL(`vscode://vscode-remote/ssh-remote+${device.sshUser ? `${device.sshUser}@` : ''}${host}/`).catch(() =>
+													showToast('ok', `VS Code Remote: ${host}`)
+												)
+											}
+											style={[styles.shortcutBtn, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
+										>
+											<Text style={[styles.shortcutText, { color: palette.text }]}>VS Code</Text>
+										</Pressable>
+										<Pressable
+											onPress={() => Linking.openURL(`rdp://${host}:${device.rdpPort}`).catch(() => showToast('ok', `RDP: ${host}:${device.rdpPort}`))}
+											style={[styles.shortcutBtn, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
+										>
+											<Text style={[styles.shortcutText, { color: palette.text }]}>RDP</Text>
+										</Pressable>
+									</View>
+								)}
 
-							{host && (
-								<View style={styles.shortcutRow}>
-									<Pressable
-										onPress={() => Linking.openURL(`ssh://${device.sshUser ? `${device.sshUser}@` : ''}${host}:${device.sshPort}`).catch(() => showToast('ok', `SSH: ssh ${host}`))}
-										style={[styles.shortcutBtn, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
-									>
-										<Text style={[styles.shortcutText, { color: palette.textMuted }]}>SSH ({host})</Text>
-									</Pressable>
-									<Pressable
-										onPress={() => Linking.openURL(`rdp://${host}:${device.rdpPort}`).catch(() => showToast('ok', `RDP: ${host}:${device.rdpPort}`))}
-										style={[styles.shortcutBtn, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
-									>
-										<Text style={[styles.shortcutText, { color: palette.textMuted }]}>RDP</Text>
-									</Pressable>
-								</View>
-							)}
+								{isManaged && user ? (
+									<View style={styles.powerRow}>
+										<Pressable
+											disabled={!device.online || !device.powerPolicy.allowSleep}
+											onPress={() => requestPower(device, 'sleep')}
+											style={[
+												styles.powerBtn,
+												{ backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle },
+												(!device.online || !device.powerPolicy.allowSleep) && styles.disabledBtn,
+											]}
+										>
+											<Text style={[styles.powerBtnText, { color: palette.text }]}>{device.powerPolicy.allowSleep ? t('devices.sleep') : `🔒 ${t('devices.sleep')}`}</Text>
+										</Pressable>
+										<Pressable
+											disabled={!device.online || !device.powerPolicy.allowRestart}
+											onPress={() => requestPower(device, 'restart')}
+											style={[
+												styles.powerBtn,
+												{ backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle },
+												(!device.online || !device.powerPolicy.allowRestart) && styles.disabledBtn,
+											]}
+										>
+											<Text style={[styles.powerBtnText, { color: palette.text }]}>{device.powerPolicy.allowRestart ? t('devices.restart') : `🔒 ${t('devices.restart')}`}</Text>
+										</Pressable>
+										<Pressable
+											disabled={!device.online || !device.powerPolicy.allowShutdown}
+											onPress={() => requestPower(device, 'shutdown')}
+											style={[
+												styles.powerBtn,
+												{ backgroundColor: palette.accentRedSoft, borderColor: palette.accentRed },
+												(!device.online || !device.powerPolicy.allowShutdown) && styles.disabledBtn,
+											]}
+										>
+											<Text style={[styles.powerBtnText, { color: palette.accentRed }]}>
+												{device.powerPolicy.allowShutdown ? t('devices.shutdown') : `🔒 ${t('devices.shutdown')}`}
+											</Text>
+										</Pressable>
+									</View>
+								) : null}
+							</View>
 						</View>
 					);
 				})
@@ -339,45 +539,266 @@ const styles = StyleSheet.create({
 	card: {
 		borderRadius: RADII.card,
 		borderWidth: 1,
-		padding: SPACING.md,
+		overflow: 'hidden',
 		marginBottom: 14,
 	},
-	cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-	titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-	statusDot: { width: 8, height: 8, borderRadius: RADII.pill },
-	deleteText: { fontSize: 16, paddingHorizontal: 6 },
-	deviceName: { fontSize: 16, fontWeight: '800' },
-	deviceSub: { fontSize: 12, marginTop: 2 },
-	badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 },
-	badge: { borderRadius: RADII.pill, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 3 },
-	badgeText: { fontSize: 10, fontWeight: '700' },
-	well: { borderRadius: RADII.control, borderWidth: 1, padding: 12, marginTop: 12 },
-	metaText: { fontSize: 11 },
-	telemetryText: { fontSize: 12, marginTop: 6, fontWeight: '700' },
+	hero: {
+		height: 176,
+		width: '100%',
+		position: 'relative',
+		justifyContent: 'space-between',
+	},
+	fallbackGlow: {
+		position: 'absolute',
+		top: -40,
+		left: -30,
+		width: 180,
+		height: 180,
+		borderRadius: 90,
+	},
+	fallbackWatermark: {
+		position: 'absolute',
+		right: -10,
+		bottom: -14,
+	},
+	heroScrimTop: {
+		position: 'absolute',
+		top: 0,
+		left: 0,
+		right: 0,
+		height: 60,
+		backgroundColor: 'rgba(0,0,0,0.28)',
+	},
+	heroScrimBottom: {
+		position: 'absolute',
+		bottom: 0,
+		left: 0,
+		right: 0,
+		height: 92,
+		backgroundColor: 'rgba(0,0,0,0.52)',
+	},
+	heroTopBar: {
+		zIndex: 20,
+		flexDirection: 'row',
+		alignItems: 'center',
+		justifyContent: 'space-between',
+		paddingHorizontal: 12,
+		paddingTop: 12,
+	},
+	heroLeftPills: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		gap: 6,
+	},
+	statusPill: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		gap: 6,
+		borderRadius: RADII.pill,
+		borderWidth: 1,
+		borderColor: 'rgba(255,255,255,0.16)',
+		backgroundColor: 'rgba(0,0,0,0.62)',
+		paddingHorizontal: 10,
+		paddingVertical: 4,
+	},
+	statusDot: { width: 7, height: 7, borderRadius: RADII.pill },
+	statusPillText: { color: '#ffffff', fontSize: 11, fontWeight: '700' },
+	pingBadgeText: { color: '#6ee7b7', fontSize: 10, fontFamily: FONTS.mono, fontWeight: '700' },
+	bridgePill: {
+		borderRadius: RADII.pill,
+		borderWidth: 1,
+		borderColor: 'rgba(52,211,153,0.35)',
+		backgroundColor: 'rgba(16,185,129,0.22)',
+		paddingHorizontal: 8,
+		paddingVertical: 4,
+	},
+	bridgePillText: { color: '#a7f3d0', fontSize: 10, fontWeight: '700' },
+	heroRightBtns: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		gap: 6,
+	},
+	heroIconBtn: {
+		width: 28,
+		height: 28,
+		borderRadius: 14,
+		borderWidth: 1,
+		borderColor: 'rgba(255,255,255,0.18)',
+		backgroundColor: 'rgba(0,0,0,0.62)',
+		alignItems: 'center',
+		justifyContent: 'center',
+	},
+	heroIconText: {
+		color: '#ffffff',
+		fontSize: 12,
+		fontWeight: '800',
+		fontFamily: FONTS.mono,
+	},
+	heroBottomBar: {
+		zIndex: 10,
+		flexDirection: 'row',
+		alignItems: 'flex-end',
+		justifyContent: 'space-between',
+		paddingHorizontal: 12,
+		paddingBottom: 12,
+		gap: 8,
+	},
+	heroIdentity: {
+		flex: 1,
+		flexDirection: 'row',
+		alignItems: 'center',
+		gap: 10,
+	},
+	heroDeviceIcon: {
+		width: 34,
+		height: 34,
+		borderRadius: 12,
+		borderWidth: 1,
+		borderColor: 'rgba(255,255,255,0.2)',
+		backgroundColor: 'rgba(255,255,255,0.12)',
+		alignItems: 'center',
+		justifyContent: 'center',
+	},
+	deviceName: { color: '#ffffff', fontSize: 15, fontWeight: '800' },
+	deviceSub: { color: 'rgba(255,255,255,0.75)', fontSize: 11, marginTop: 1 },
+	cpuChip: {
+		borderRadius: RADII.pill,
+		borderWidth: 1,
+		borderColor: 'rgba(255,255,255,0.16)',
+		backgroundColor: 'rgba(0,0,0,0.62)',
+		paddingHorizontal: 9,
+		paddingVertical: 4,
+	},
+	cpuChipText: { color: '#ffffff', fontSize: 10, fontFamily: FONTS.mono, fontWeight: '700' },
+	infoOverlay: {
+		position: 'absolute',
+		top: 0,
+		right: 0,
+		bottom: 0,
+		left: 0,
+		zIndex: 12,
+		backgroundColor: 'rgba(9,9,14,0.88)',
+		paddingHorizontal: 14,
+		paddingTop: 48,
+		paddingBottom: 12,
+		justifyContent: 'space-between',
+	},
+	infoGrid: {
+		flexDirection: 'row',
+		gap: 12,
+	},
+	infoCell: {
+		flex: 1,
+	},
+	infoLabel: {
+		color: 'rgba(255,255,255,0.52)',
+		fontSize: 9,
+		fontWeight: '800',
+		textTransform: 'uppercase',
+		letterSpacing: 0.8,
+	},
+	infoValue: {
+		color: '#ffffff',
+		fontSize: 12,
+		fontFamily: FONTS.mono,
+		fontWeight: '700',
+		marginTop: 2,
+	},
+	infoSubValue: {
+		color: 'rgba(255,255,255,0.6)',
+		fontSize: 10,
+		marginTop: 1,
+	},
+	meterRow: {
+		flexDirection: 'row',
+		gap: 12,
+	},
+	meterCol: {
+		flex: 1,
+	},
+	meterHeader: {
+		flexDirection: 'row',
+		justifyContent: 'space-between',
+		alignItems: 'center',
+		marginBottom: 4,
+	},
+	meterValue: {
+		color: '#ffffff',
+		fontSize: 10,
+		fontFamily: FONTS.mono,
+		fontWeight: '700',
+	},
+	meterTrack: {
+		height: 5,
+		borderRadius: 3,
+		backgroundColor: 'rgba(255,255,255,0.14)',
+		overflow: 'hidden',
+	},
+	meterFill: {
+		height: '100%',
+		borderRadius: 3,
+	},
+	noTelemetryText: {
+		color: 'rgba(255,255,255,0.55)',
+		fontSize: 10,
+	},
+	pingRow: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		justifyContent: 'space-between',
+		borderTopWidth: 1,
+		borderTopColor: 'rgba(255,255,255,0.1)',
+		paddingTop: 6,
+	},
+	pingRowLabel: {
+		color: 'rgba(255,255,255,0.65)',
+		fontSize: 11,
+	},
+	pingRowVal: {
+		color: '#ffffff',
+		fontFamily: FONTS.mono,
+		fontWeight: '700',
+	},
+	pingActionBtn: {
+		borderRadius: RADII.pill,
+		borderWidth: 1,
+		borderColor: 'rgba(255,255,255,0.2)',
+		backgroundColor: 'rgba(255,255,255,0.1)',
+		paddingHorizontal: 10,
+		paddingVertical: 3,
+	},
+	pingActionText: {
+		color: '#ffffff',
+		fontSize: 10,
+		fontWeight: '700',
+	},
+	cardBody: {
+		padding: 12,
+		gap: 8,
+	},
 	primaryBtn: {
 		borderRadius: RADII.control,
-		paddingVertical: 13,
-		alignItems: 'center',
-		marginTop: 12,
-	},
-	primaryBtnText: { fontSize: 14, fontWeight: '800' },
-	powerRow: { flexDirection: 'row', gap: 8, marginTop: 10 },
-	powerBtn: {
-		flex: 1,
-		borderRadius: RADII.control,
-		borderWidth: 1,
-		paddingVertical: 10,
+		paddingVertical: 11,
 		alignItems: 'center',
 	},
-	disabledBtn: { opacity: 0.4 },
-	powerBtnText: { fontSize: 12, fontWeight: '700' },
-	shortcutRow: { flexDirection: 'row', gap: 8, marginTop: 10 },
+	primaryBtnText: { fontSize: 13, fontWeight: '800' },
+	shortcutRow: { flexDirection: 'row', gap: 8 },
 	shortcutBtn: {
 		flex: 1,
-		borderRadius: RADII.control,
+		borderRadius: RADII.pill,
 		borderWidth: 1,
 		paddingVertical: 8,
 		alignItems: 'center',
 	},
 	shortcutText: { fontSize: 11, fontWeight: '700' },
+	powerRow: { flexDirection: 'row', gap: 8 },
+	powerBtn: {
+		flex: 1,
+		borderRadius: RADII.control,
+		borderWidth: 1,
+		paddingVertical: 9,
+		alignItems: 'center',
+	},
+	disabledBtn: { opacity: 0.4 },
+	powerBtnText: { fontSize: 11, fontWeight: '700' },
 });

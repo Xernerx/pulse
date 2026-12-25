@@ -86,6 +86,7 @@ export async function POST(request: Request) {
 				wolConfigured: Boolean(data.capabilities?.wolConfigured),
 			},
 			powerPolicy: mergedPolicy,
+			wallpaperDataUrl: data.wallpaperDataUrl,
 		});
 
 		return NextResponse.json({ device: serializeDevice(device) }, { status: 201 });

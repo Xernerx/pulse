@@ -128,6 +128,7 @@ export const DeviceSchema = z.object({
 	online: z.boolean().default(false),
 	lastSeenAt: z.string().nullable().optional(),
 	telemetry: DeviceTelemetrySchema.nullable().optional(),
+	wallpaperDataUrl: z.string().max(160_000).optional(),
 	createdAt: z.string(),
 	updatedAt: z.string(),
 });
@@ -204,6 +205,7 @@ export const CreateDeviceInputSchema = z.object({
 	rdpPort: z.number().int().min(1).max(65535).default(3389),
 	capabilities: DeviceCapabilitiesSchema.partial().optional(),
 	powerPolicy: PowerPolicySchema.partial().optional(),
+	wallpaperDataUrl: z.string().max(160_000).optional(),
 });
 export type CreateDeviceInput = z.infer<typeof CreateDeviceInputSchema>;
 
@@ -223,6 +225,7 @@ export const UpdateDeviceInputSchema = z.object({
 	rdpPort: z.number().int().min(1).max(65535).optional(),
 	capabilities: DeviceCapabilitiesSchema.partial().optional(),
 	powerPolicy: PowerPolicySchema.partial().optional(),
+	wallpaperDataUrl: z.string().max(160_000).optional(),
 });
 export type UpdateDeviceInput = z.infer<typeof UpdateDeviceInputSchema>;
 
@@ -243,6 +246,7 @@ export const EnrollDeviceInputSchema = z.object({
 	rdpPort: z.number().int().min(1).max(65535).default(3389),
 	capabilities: DeviceCapabilitiesSchema.partial().optional(),
 	powerPolicy: PowerPolicySchema.partial().optional(),
+	wallpaperDataUrl: z.string().max(160_000).optional(),
 });
 export type EnrollDeviceInput = z.infer<typeof EnrollDeviceInputSchema>;
 

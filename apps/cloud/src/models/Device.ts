@@ -21,6 +21,7 @@ export interface IDevice extends Document {
 	capabilities: DeviceCapabilities;
 	powerPolicy: PowerPolicy;
 	deviceTokenHash?: string;
+	wallpaperDataUrl?: string;
 	lastSeenAt?: Date | null;
 	createdAt: Date;
 	updatedAt: Date;
@@ -66,6 +67,7 @@ const DeviceSchema = new Schema<IDevice>(
 			allowShutdown: { type: Boolean, default: true },
 		},
 		deviceTokenHash: { type: String },
+		wallpaperDataUrl: { type: String },
 		lastSeenAt: { type: Date, default: null },
 	},
 	{ timestamps: true }

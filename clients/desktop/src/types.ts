@@ -72,6 +72,7 @@ export interface PulseDesktopBridge {
 	saveState: (partial: Partial<DesktopPersistedState>) => Promise<DesktopPersistedState>;
 	clearAuth: () => Promise<DesktopPersistedState>;
 	getSystemInfo: (opts?: { includeWol?: boolean }) => Promise<SystemInfoSnapshot>;
+	getWallpaper: () => Promise<string | null>;
 	configureWindowsWol: () => Promise<{
 		ok: boolean;
 		status: SystemInfoSnapshot['wolStatus'];

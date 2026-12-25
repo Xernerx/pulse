@@ -54,7 +54,7 @@ import {
 	type PulseLocalePreference,
 	type UserProfile,
 } from '@xernerx/pulse-shared';
-import { Badge, Button, ConfirmModal, HeaderSearch, Input, Modal, NetworkMesh, Selector, ToastBanner, Toggle, XernerxLogo } from '@xernerx/pulse-ui';
+import { Badge, Button, ConfirmModal, DeviceTile, HeaderSearch, Input, Modal, NetworkMesh, Selector, ToastBanner, Toggle, XernerxLogo } from '@xernerx/pulse-ui';
 import { PermissionWizard, type WizardCompletionPayload } from '@/components/PermissionWizard';
 import type { AgentStatusSnapshot, DesktopPersistedState, SystemInfoSnapshot } from '@/types';
 
@@ -287,6 +287,8 @@ export default function DesktopAppPage() {
 	const [pingLatencies, setPingLatencies] = useState<Record<string, number | undefined>>({});
 	const [pingingIds, setPingingIds] = useState<Record<string, boolean>>({});
 	const [pingingAll, setPingingAll] = useState(false);
+	const [localWallpaper, setLocalWallpaper] = useState<string | null>(null);
+	const syncedWallpaperRef = useRef<string | null>(null);
 	const devicesRef = useRef<Device[]>([]);
 	const systemInfoRef = useRef<SystemInfoSnapshot | null>(null);
 
@@ -552,10 +554,16 @@ export default function DesktopAppPage() {
 				// Show cached UI immediately without waiting for network or PowerShell WOL checks
 				setBooting(false);
 
-				// Warm detailed Windows WOL NIC status in the background
+				// Warm detailed Windows WOL NIC status + desktop wallpaper in the background
 				void window.pulseDesktop
 					.getSystemInfo({ includeWol: true })
 					.then((fullSys) => setSystemInfo(fullSys))
+					.catch(() => {});
+				void window.pulseDesktop
+					.getWallpaper?.()
+					.then((wp) => {
+						if (wp) setLocalWallpaper(wp);
+					})
 					.catch(() => {});
 
 				if (loaded.authToken) {
@@ -578,6 +586,32 @@ export default function DesktopAppPage() {
 			unsubMax();
 		};
 	}, [refreshCloudData]);
+
+	useEffect(() => {
+		if (!localWallpaper) return;
+		const localMac = systemInfo?.netInfo?.macAddress?.toUpperCase();
+		if (!localMac && !state.deviceId) return;
+
+		setDevices((prev) => {
+			let changed = false;
+			const next = prev.map((d) => {
+				const isThisPc = (state.deviceId && d.id === state.deviceId) || (localMac && d.macAddress.toUpperCase() === localMac);
+				if (!isThisPc || d.wallpaperDataUrl === localWallpaper) return d;
+				changed = true;
+				return { ...d, wallpaperDataUrl: localWallpaper };
+			});
+			if (changed) persistLocalDevices(next);
+			return changed ? next : prev;
+		});
+
+		if (user && state.deviceId) {
+			const syncKey = `${state.deviceId}:${localWallpaper.length}:${localWallpaper.slice(-24)}`;
+			if (syncedWallpaperRef.current !== syncKey) {
+				syncedWallpaperRef.current = syncKey;
+				void clientRef.current.updateDevice(state.deviceId, { wallpaperDataUrl: localWallpaper }).catch(() => {});
+			}
+		}
+	}, [localWallpaper, systemInfo?.netInfo?.macAddress, state.deviceId, user, devices.length]);
 
 	useEffect(() => {
 		if (!user || !state.relayWsUrl) return;
@@ -797,6 +831,7 @@ export default function DesktopAppPage() {
 				rdpPort: 3389,
 				capabilities: payload.capabilities,
 				powerPolicy: payload.powerPolicy,
+				wallpaperDataUrl: localWallpaper || undefined,
 			});
 
 			const nextRelay = enrolled.relayUrl || state.relayWsUrl;
@@ -1449,192 +1484,49 @@ export default function DesktopAppPage() {
 										<div className="grid lg:grid-cols-2 xl:grid-cols-3" style={{ gap: 'var(--ui-gap)' }}>
 											{visibleDevices.map((device) => {
 												const isSameSite = !user || Boolean(state.siteId && device.siteId === state.siteId);
-												const targetHost = device.tailscaleIp || device.lanIp;
+												const isThisPc =
+													Boolean(state.deviceId && device.id === state.deviceId) ||
+													Boolean(systemInfo?.netInfo?.macAddress && device.macAddress.toUpperCase() === systemInfo.netInfo.macAddress.toUpperCase());
+												const effectiveDevice = isThisPc && localWallpaper && !device.wallpaperDataUrl ? { ...device, wallpaperDataUrl: localWallpaper } : device;
 												return (
-													<div
+													<DeviceTile
 														key={device.id}
-														className={`flex flex-col justify-between rounded-3xl border bg-(--foreground)/30 backdrop-blur-md transition ${
-															device.online
-																? 'border-(--accent)/35 shadow-[0_0_20px_color-mix(in_srgb,var(--accent)_16%,transparent)]'
-																: 'border-(--border)/10 hover:border-(--accent)/25'
-														}`}
-														style={{ padding: 'var(--ui-gap)' }}
-													>
-														<div>
-															<div className="flex items-start justify-between">
-																<div className="flex items-center gap-3">
-																	<div
-																		className={`flex h-11 w-11 items-center justify-center rounded-2xl border ${
-																			device.online
-																				? 'border-[var(--accent-green)]/35 bg-[var(--accent-green)]/12 text-[var(--accent-green)]'
-																				: 'border-(--border)/12 bg-(--background)/55 text-(--accent)'
-																		}`}
-																	>
-																		{device.deviceType === 'server' ? (
-																			<Server className="h-5 w-5" />
-																		) : device.deviceType === 'laptop' ? (
-																			<Laptop className="h-5 w-5" />
-																		) : device.deviceType === 'nas' ? (
-																			<HardDrive className="h-5 w-5" />
-																		) : (
-																			<Monitor className="h-5 w-5" />
-																		)}
-																	</div>
-																	<div>
-																		<div className="flex items-center gap-2">
-																			<h3 className="font-bold text-(--text)">{device.name}</h3>
-																			<span className={`h-2 w-2 rounded-full ${device.online ? 'bg-[var(--accent-green)]' : 'bg-(--text-muted)/40'}`} />
-																		</div>
-																		<p className="text-[11px] text-(--text-muted)">
-																			{siteById.get(device.siteId)?.name || t('common.local')} • {device.lanIp || t('common.noIp')}
-																		</p>
-																	</div>
-																</div>
-																<button
-																	type="button"
-																	onClick={() => requestDeleteDevice(device)}
-																	className="cursor-pointer rounded-full p-1.5 text-(--text-muted) transition hover:bg-[var(--accent-red)]/12 hover:text-[var(--accent-red)]"
-																	title={t('common.delete')}
-																>
-																	<Trash2 className="h-4 w-4" />
-																</button>
-															</div>
-
-															<div className="mt-3 flex flex-wrap gap-1.5">
-																<Badge variant={device.kind === 'managed' ? 'accent' : 'muted'}>
-																	{device.kind === 'managed' ? t('devices.appDevice') : t('devices.generic')}
-																</Badge>
-																<Badge variant={device.deviceType === 'server' ? 'orange' : 'muted'}>{deviceTypeLabels[device.deviceType]}</Badge>
-																<Badge variant="muted">{device.osVersion || osLabels[device.os]}</Badge>
-																{device.capabilities.wolBridge && (
-																	<Badge variant="green">
-																		<Shield className="h-3 w-3" /> {t('devices.bridge')}
-																	</Badge>
-																)}
-															</div>
-
-															<div className="mt-3.5 rounded-2xl border border-(--border)/10 bg-(--background)/50 p-3 text-xs text-(--text-muted)">
-																<div className="flex justify-between">
-																	<span>MAC</span>
-																	<span className="font-mono text-(--text)">{device.macAddress}</span>
-																</div>
-																{typeof pingLatencies[device.id] === 'number' && device.online && (
-																	<div className="mt-2 flex justify-between border-t border-(--border)/10 pt-2">
-																		<span>Ping</span>
-																		<span className="font-mono font-semibold text-[var(--accent-green)]">{pingLatencies[device.id]} ms</span>
-																	</div>
-																)}
-																{device.telemetry && (
-																	<div className="mt-2 flex justify-between border-t border-(--border)/10 pt-2 text-(--text)">
-																		<span className="flex items-center gap-1 font-semibold">
-																			<Cpu className="h-3.5 w-3.5 text-(--accent)" /> CPU {device.telemetry.cpuPercent}%
-																		</span>
-																		<span className="font-semibold">RAM {device.telemetry.ramPercent}%</span>
-																	</div>
-																)}
-															</div>
-														</div>
-
-														<div className="mt-4 space-y-2">
-															<div className="flex items-center gap-1.5">
-																<Button className="flex-1" onClick={() => handleWake(device, isSameSite)}>
-																	<Zap className="h-4 w-4" />
-																	<span>{isSameSite ? t('devices.wakeLocal') : t('devices.wakeCloud')}</span>
-																</Button>
-																{window.pulseDesktop && (device.lanIp || device.tailscaleIp) && (
-																	<Button
-																		variant="secondary"
-																		loading={Boolean(pingingIds[device.id])}
-																		onClick={() => void handlePingDevice(device)}
-																		title={t('devices.ping')}
-																		className="shrink-0 px-3"
-																	>
-																		<Activity className={`h-4 w-4 text-(--accent) ${pingingIds[device.id] ? 'animate-pulse' : ''}`} />
-																		<span>{pingingIds[device.id] ? t('devices.pinging') : t('devices.ping')}</span>
-																	</Button>
-																)}
-															</div>
-
-															{device.kind === 'managed' && user && (
-																<div className="grid grid-cols-3 gap-1.5">
-																	{(
-																		[
-																			['sleep', t('devices.sleep'), device.powerPolicy.allowSleep, Moon, 'secondary'],
-																			['restart', t('devices.restart'), device.powerPolicy.allowRestart, RotateCcw, 'secondary'],
-																			['shutdown', t('devices.shutdown'), device.powerPolicy.allowShutdown, Power, 'danger'],
-																		] as const
-																	).map(([action, label, allowed, Icon, btnVar]) => (
-																		<Button
-																			key={action}
-																			variant={btnVar}
-																			size="sm"
-																			disabled={!device.online || !allowed}
-																			onClick={() => requestPower(device, action)}
-																		>
-																			{allowed ? <Icon className="h-3 w-3" /> : <Lock className="h-3 w-3 text-[var(--accent-orange)]" />}
-																			<span>{label}</span>
-																		</Button>
-																	))}
-																</div>
-															)}
-
-															{targetHost && window.pulseDesktop && (actionButtons.ssh || actionButtons.vscode || actionButtons.rdp) && (
-																<div
-																	className={`grid gap-1.5 pt-1 ${
-																		[actionButtons.ssh, actionButtons.vscode, actionButtons.rdp].filter(Boolean).length === 3
-																			? 'grid-cols-3'
-																			: [actionButtons.ssh, actionButtons.vscode, actionButtons.rdp].filter(Boolean).length === 2
-																				? 'grid-cols-2'
-																				: 'grid-cols-1'
-																	}`}
-																>
-																	{actionButtons.ssh && (
-																		<Button
-																			variant="secondary"
-																			size="sm"
-																			onClick={() =>
-																				window.pulseDesktop?.launchSsh({
-																					host: targetHost,
-																					user: device.sshUser,
-																					port: device.sshPort,
-																				})
-																			}
-																		>
-																			<Terminal className="h-3 w-3" /> SSH
-																		</Button>
-																	)}
-																	{actionButtons.vscode && (
-																		<Button
-																			variant="secondary"
-																			size="sm"
-																			onClick={() =>
-																				window.pulseDesktop?.launchVscode({
-																					host: targetHost,
-																					user: device.sshUser,
-																				})
-																			}
-																		>
-																			<Code2 className="h-3 w-3" /> Code
-																		</Button>
-																	)}
-																	{actionButtons.rdp && (
-																		<Button
-																			variant="secondary"
-																			size="sm"
-																			onClick={() =>
-																				window.pulseDesktop?.launchRdp({
-																					host: targetHost,
-																					port: device.rdpPort,
-																				})
-																			}
-																		>
-																			<Monitor className="h-3 w-3" /> RDP
-																		</Button>
-																	)}
-																</div>
-															)}
-														</div>
-													</div>
+														device={effectiveDevice}
+														siteName={siteById.get(device.siteId)?.name || t('common.local')}
+														osLabel={osLabels[device.os]}
+														deviceTypeLabel={deviceTypeLabels[device.deviceType]}
+														wakeLabel={isSameSite ? t('devices.wakeLocal') : t('devices.wakeCloud')}
+														showPowerControls={device.kind === 'managed' && Boolean(user)}
+														pingMs={pingLatencies[device.id]}
+														isPinging={Boolean(pingingIds[device.id])}
+														showSsh={Boolean(window.pulseDesktop && actionButtons.ssh)}
+														showVscode={Boolean(window.pulseDesktop && actionButtons.vscode)}
+														showRdp={Boolean(window.pulseDesktop && actionButtons.rdp)}
+														onWake={() => handleWake(device, isSameSite)}
+														onPing={window.pulseDesktop ? () => void handlePingDevice(device) : undefined}
+														onPower={(action) => requestPower(device, action)}
+														onSsh={(host) =>
+															window.pulseDesktop?.launchSsh({
+																host,
+																user: device.sshUser,
+																port: device.sshPort,
+															})
+														}
+														onVscode={(host) =>
+															window.pulseDesktop?.launchVscode({
+																host,
+																user: device.sshUser,
+															})
+														}
+														onRdp={(host) =>
+															window.pulseDesktop?.launchRdp({
+																host,
+																port: device.rdpPort,
+															})
+														}
+														onDelete={() => requestDeleteDevice(device)}
+														t={t}
+													/>
 												);
 											})}
 										</div>

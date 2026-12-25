@@ -1,9 +1,12 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, safeStorage, shell, Tray } from 'electron';
+
+const execFileAsync = promisify(execFile);
 import {
 	configureWindowsWol,
 	createDeviceAgent,
@@ -83,6 +86,77 @@ let agentStatus: DeviceAgentStatus = {
 let localRelayServer: Awaited<ReturnType<typeof createRelayServer>> | null = null;
 let cachedWolStatus: Awaited<ReturnType<typeof getWindowsWolStatus>> | null = null;
 let wolStatusPromise: Promise<Awaited<ReturnType<typeof getWindowsWolStatus>>> | null = null;
+let cachedWallpaper: { filePath: string; mtimeMs: number; size: number; dataUrl: string } | null = null;
+
+async function resolveDesktopWallpaperPath(): Promise<string | null> {
+	if (process.platform === 'win32') {
+		const candidates: string[] = [];
+		try {
+			const { stdout } = await execFileAsync('reg.exe', ['query', 'HKCU\\Control Panel\\Desktop', '/v', 'WallPaper'], {
+				timeout: 2500,
+				windowsHide: true,
+			});
+			const match = stdout.match(/WallPaper\s+REG_\w+\s+(.+)/i);
+			if (match?.[1]?.trim()) {
+				candidates.push(match[1].trim());
+			}
+		} catch {}
+		if (process.env.APPDATA) {
+			candidates.push(path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Themes', 'TranscodedWallpaper'));
+		}
+		for (const candidate of candidates) {
+			if (candidate && fs.existsSync(candidate)) {
+				return candidate;
+			}
+		}
+		return null;
+	}
+
+	if (process.platform === 'darwin') {
+		try {
+			const { stdout } = await execFileAsync('osascript', ['-e', 'tell application "System Events" to get picture of current desktop'], { timeout: 2500 });
+			const p = stdout.trim();
+			if (p && fs.existsSync(p)) return p;
+		} catch {}
+		return null;
+	}
+
+	for (const key of ['picture-uri-dark', 'picture-uri']) {
+		try {
+			const { stdout } = await execFileAsync('gsettings', ['get', 'org.gnome.desktop.background', key], { timeout: 2000 });
+			const raw = stdout.trim().replace(/^['"]|['"]$/g, '');
+			if (!raw) continue;
+			const decoded = raw.startsWith('file://') ? decodeURIComponent(raw.slice(7)) : raw;
+			if (decoded && fs.existsSync(decoded)) return decoded;
+		} catch {}
+	}
+	return null;
+}
+
+async function captureDesktopWallpaperDataUrl(): Promise<string | null> {
+	const filePath = await resolveDesktopWallpaperPath();
+	if (!filePath) return null;
+	try {
+		const stat = fs.statSync(filePath);
+		if (cachedWallpaper && cachedWallpaper.filePath === filePath && cachedWallpaper.mtimeMs === stat.mtimeMs && cachedWallpaper.size === stat.size) {
+			return cachedWallpaper.dataUrl;
+		}
+		const buf = fs.readFileSync(filePath);
+		const img = nativeImage.createFromBuffer(buf);
+		if (img.isEmpty()) return null;
+
+		let jpg = img.resize({ width: 520, quality: 'good' }).toJPEG(72);
+		if (jpg.length > 105_000) {
+			jpg = img.resize({ width: 420, quality: 'good' }).toJPEG(58);
+		}
+		const dataUrl = `data:image/jpeg;base64,${jpg.toString('base64')}`;
+		if (dataUrl.length > 155_000) return null;
+		cachedWallpaper = { filePath, mtimeMs: stat.mtimeMs, size: stat.size, dataUrl };
+		return dataUrl;
+	} catch {
+		return null;
+	}
+}
 
 function refreshWolStatusInBackground(): Promise<Awaited<ReturnType<typeof getWindowsWolStatus>>> {
 	if (!wolStatusPromise) {
@@ -488,6 +562,10 @@ function registerIpcHandlers() {
 		const res = await configureWindowsWol();
 		cachedWolStatus = res.status;
 		return res;
+	});
+
+	ipcMain.handle('pulse:getWallpaper', async () => {
+		return captureDesktopWallpaperDataUrl();
 	});
 
 	ipcMain.handle('pulse:setAutostart', async (_event, enabled: boolean, startHidden?: boolean) => {

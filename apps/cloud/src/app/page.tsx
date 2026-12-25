@@ -41,7 +41,7 @@ import {
 	type PulseLocale,
 	type UserProfile,
 } from '@xernerx/pulse-shared';
-import { Badge, Button, ConfirmModal, HeaderSearch, Input, Modal, NetworkMesh, Selector, ToastBanner, XernerxLogo } from '@xernerx/pulse-ui';
+import { Badge, Button, ConfirmModal, DeviceTile, HeaderSearch, Input, Modal, NetworkMesh, Selector, ToastBanner, XernerxLogo } from '@xernerx/pulse-ui';
 
 const STORAGE_TOKEN_KEY = 'xernerx_pulse_token';
 
@@ -771,124 +771,33 @@ export default function PulseCloudDashboard() {
 										</div>
 									) : (
 										<div className="grid lg:grid-cols-2 xl:grid-cols-3" style={{ gap: 'var(--ui-gap)' }}>
-											{visibleDevices.map((device) => {
-												const isManaged = device.kind === 'managed';
-												return (
-													<div
-														key={device.id}
-														className={`flex flex-col justify-between rounded-3xl border bg-(--foreground)/30 backdrop-blur-md transition ${
-															device.online
-																? 'border-(--accent)/35 shadow-[0_0_20px_color-mix(in_srgb,var(--accent)_16%,transparent)]'
-																: 'border-(--border)/10 hover:border-(--accent)/25'
-														}`}
-														style={{ padding: 'var(--ui-gap)' }}
-													>
-														<div>
-															<div className="flex items-start justify-between">
-																<div className="flex items-center gap-3">
-																	<div
-																		className={`flex h-11 w-11 items-center justify-center rounded-2xl border ${
-																			device.online
-																				? 'border-[var(--accent-green)]/35 bg-[var(--accent-green)]/12 text-[var(--accent-green)]'
-																				: 'border-(--border)/12 bg-(--background)/55 text-(--accent)'
-																		}`}
-																	>
-																		<DeviceTypeIcon type={device.deviceType} className="h-5 w-5" />
-																	</div>
-																	<div>
-																		<div className="flex items-center gap-2">
-																			<h3 className="font-bold text-(--text)">{device.name}</h3>
-																			<span className={`h-2 w-2 rounded-full ${device.online ? 'bg-[var(--accent-green)]' : 'bg-(--text-muted)/40'}`} />
-																		</div>
-																		<p className="text-[11px] text-(--text-muted)">
-																			{siteById.get(device.siteId)?.name || t('common.cloud')} • {device.lanIp || t('common.noIp')}
-																		</p>
-																	</div>
-																</div>
-																<button
-																	type="button"
-																	onClick={() => requestDeleteDevice(device)}
-																	className="cursor-pointer rounded-full p-1.5 text-(--text-muted) transition hover:bg-[var(--accent-red)]/12 hover:text-[var(--accent-red)]"
-																	title={t('common.delete')}
-																>
-																	<Trash2 className="h-4 w-4" />
-																</button>
-															</div>
-
-															<div className="mt-3 flex flex-wrap gap-1.5">
-																<Badge variant={isManaged ? 'accent' : 'muted'}>{isManaged ? t('devices.appDevice') : t('devices.generic')}</Badge>
-																<Badge variant={device.deviceType === 'server' ? 'orange' : 'muted'}>{deviceTypeLabels[device.deviceType]}</Badge>
-																<Badge variant="muted">{device.osVersion || osLabels[device.os]}</Badge>
-																{device.capabilities.wolBridge && (
-																	<Badge variant="green">
-																		<Shield className="h-3 w-3" /> {t('devices.bridge')}
-																	</Badge>
-																)}
-															</div>
-
-															<div className="mt-3.5 rounded-2xl border border-(--border)/10 bg-(--background)/50 p-3 text-xs text-(--text-muted)">
-																<div className="flex justify-between">
-																	<span>MAC</span>
-																	<span className="font-mono text-(--text)">{device.macAddress}</span>
-																</div>
-																{device.telemetry && (
-																	<div className="mt-2 grid grid-cols-3 gap-2 border-t border-(--border)/10 pt-2 text-center text-(--text)">
-																		<div>
-																			<div className="flex items-center justify-center gap-1 text-[10px] text-(--text-muted)">
-																				<Cpu className="h-3 w-3 text-(--accent)" /> CPU
-																			</div>
-																			<div className="font-bold">{device.telemetry.cpuPercent}%</div>
-																		</div>
-																		<div>
-																			<div className="text-[10px] text-(--text-muted)">RAM</div>
-																			<div className="font-bold">{device.telemetry.ramPercent}%</div>
-																		</div>
-																		<div>
-																			<div className="text-[10px] text-(--text-muted)">Uptime</div>
-																			<div className="font-bold">{formatUptime(device.telemetry.uptimeSeconds)}</div>
-																		</div>
-																	</div>
-																)}
-															</div>
-														</div>
-
-														<div className="mt-4 space-y-2">
-															<Button className="w-full" onClick={() => handleWake(device)}>
-																<Zap className="h-4 w-4" />
-																<span>{t('devices.wakeCloud')}</span>
-															</Button>
-
-															{isManaged ? (
-																<div className="grid grid-cols-3 gap-1.5">
-																	{(
-																		[
-																			['sleep', t('devices.sleep'), device.powerPolicy.allowSleep, Moon, 'secondary'],
-																			['restart', t('devices.restart'), device.powerPolicy.allowRestart, RotateCcw, 'secondary'],
-																			['shutdown', t('devices.shutdown'), device.powerPolicy.allowShutdown, Power, 'danger'],
-																		] as const
-																	).map(([action, label, allowed, Icon, btnVar]) => (
-																		<Button
-																			key={action}
-																			variant={btnVar}
-																			size="sm"
-																			disabled={!device.online || !allowed}
-																			onClick={() => requestPower(device, action)}
-																		>
-																			{allowed ? <Icon className="h-3 w-3" /> : <Lock className="h-3 w-3 text-[var(--accent-orange)]" />}
-																			<span>{label}</span>
-																		</Button>
-																	))}
-																</div>
-															) : (
-																<div className="flex items-center justify-center gap-1.5 rounded-2xl border border-(--border)/10 bg-(--background)/40 py-2 text-[11px] text-(--text-muted)">
-																	<Terminal className="h-3.5 w-3.5" />
-																	<span>{t('devices.genericHint')}</span>
-																</div>
-															)}
-														</div>
-													</div>
-												);
-											})}
+											{visibleDevices.map((device) => (
+												<DeviceTile
+													key={device.id}
+													device={device}
+													siteName={siteById.get(device.siteId)?.name || t('common.cloud')}
+													osLabel={osLabels[device.os]}
+													deviceTypeLabel={deviceTypeLabels[device.deviceType]}
+													wakeLabel={t('devices.wakeCloud')}
+													showPowerControls={device.kind === 'managed'}
+													showSsh
+													showVscode
+													showRdp
+													onWake={() => handleWake(device)}
+													onPower={(action) => requestPower(device, action)}
+													onSsh={(host) => {
+														window.location.href = `ssh://${device.sshUser ? `${device.sshUser}@` : ''}${host}:${device.sshPort}`;
+													}}
+													onVscode={(host) => {
+														window.location.href = `vscode://vscode-remote/ssh-remote+${device.sshUser ? `${device.sshUser}@` : ''}${host}/`;
+													}}
+													onRdp={(host) => {
+														window.location.href = `rdp://${host}:${device.rdpPort}`;
+													}}
+													onDelete={() => requestDeleteDevice(device)}
+													t={t}
+												/>
+											))}
 										</div>
 									)}
 								</div>

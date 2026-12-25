@@ -60,6 +60,7 @@ export function serializeDevice(device: IDevice, presence?: RelayDevicePresence)
 		online: Boolean(presence?.online),
 		lastSeenAt: presence?.lastSeenAt ?? device.lastSeenAt?.toISOString() ?? null,
 		telemetry: presence?.telemetry ?? null,
+		wallpaperDataUrl: device.wallpaperDataUrl,
 		createdAt: device.createdAt.toISOString(),
 		updatedAt: device.updatedAt.toISOString(),
 	};

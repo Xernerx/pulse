@@ -91,6 +91,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 				...data.powerPolicy,
 			};
 		}
+		if (data.wallpaperDataUrl !== undefined) {
+			device.wallpaperDataUrl = data.wallpaperDataUrl;
+		}
 
 		await device.save();
 		return NextResponse.json({ device: serializeDevice(device) });

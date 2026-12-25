@@ -77,6 +77,7 @@ export async function POST(request: Request) {
 			device.capabilities = capabilities;
 			device.powerPolicy = mergedPolicy;
 			device.deviceTokenHash = deviceTokenHash;
+			if (data.wallpaperDataUrl !== undefined) device.wallpaperDataUrl = data.wallpaperDataUrl;
 			device.lastSeenAt = new Date();
 			await device.save();
 		} else {
@@ -99,6 +100,7 @@ export async function POST(request: Request) {
 				capabilities,
 				powerPolicy: mergedPolicy,
 				deviceTokenHash,
+				wallpaperDataUrl: data.wallpaperDataUrl,
 				lastSeenAt: new Date(),
 			});
 		}
