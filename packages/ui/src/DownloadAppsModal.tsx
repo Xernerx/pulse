@@ -2,10 +2,10 @@
 
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { Download, ExternalLink, Loader2, Monitor, Smartphone } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Download, ExternalLink, Loader2, Monitor, RefreshCw, Smartphone } from 'lucide-react';
 import type { PulseTranslator } from '@xernerx/pulse-shared';
-import { Badge, Modal } from './primitives';
+import { Badge, Button, Modal } from './primitives';
 
 interface ReleaseAssetInfo {
 	name: string;
@@ -78,41 +78,57 @@ export interface DownloadAppsModalProps {
 	apiBaseUrl?: string;
 	currentDesktopVersion?: string;
 	currentMobileVersion?: string;
+	onReleasesLoaded?: (info: { latestDesktopVersion?: string; desktopUpdateAvailable: boolean; desktopDownloadUrl?: string }) => void;
 	t: PulseTranslator;
 }
 
-export function DownloadAppsModal({ open, onClose, apiBaseUrl = '', currentDesktopVersion, currentMobileVersion, t }: DownloadAppsModalProps) {
+export function DownloadAppsModal({ open, onClose, apiBaseUrl = '', currentDesktopVersion, currentMobileVersion, onReleasesLoaded, t }: DownloadAppsModalProps) {
 	const [loading, setLoading] = useState(false);
 	const [data, setData] = useState<LatestReleasesPayload | null>(null);
 	const detectedOs = detectHostOs();
 
+	const fetchLatest = useCallback(
+		async (bypassCache = false) => {
+			setLoading(true);
+			const base = apiBaseUrl ? `${apiBaseUrl.replace(/\/+$/, '')}/api/releases/latest` : '/api/releases/latest';
+			const endpoint = bypassCache ? `${base}?t=${Date.now()}` : base;
+			try {
+				const r = await fetch(endpoint, { cache: 'no-store' });
+				if (!r.ok) throw new Error('failed');
+				const payload = (await r.json()) as LatestReleasesPayload;
+				setData(payload);
+				const latestVer = payload.desktop?.version;
+				const primary =
+					payload.desktop?.assets[detectedOs]?.url ||
+					payload.desktop?.assets.windows?.url ||
+					payload.desktop?.assets.macos?.url ||
+					payload.desktop?.assets.linux?.url ||
+					payload.desktop?.htmlUrl;
+				onReleasesLoaded?.({
+					latestDesktopVersion: latestVer,
+					desktopUpdateAvailable: isNewerSemver(latestVer, currentDesktopVersion),
+					desktopDownloadUrl: primary,
+				});
+			} catch {
+				setData(
+					(prev) =>
+						prev ?? {
+							desktop: null,
+							mobile: null,
+							releasesUrl: DEFAULT_RELEASES_URL,
+						}
+				);
+			} finally {
+				setLoading(false);
+			}
+		},
+		[apiBaseUrl, currentDesktopVersion, detectedOs, onReleasesLoaded]
+	);
+
 	useEffect(() => {
 		if (!open) return;
-		let cancelled = false;
-		setLoading(true);
-		const endpoint = apiBaseUrl ? `${apiBaseUrl.replace(/\/+$/, '')}/api/releases/latest` : '/api/releases/latest';
-		fetch(endpoint)
-			.then((r) => (r.ok ? r.json() : Promise.reject(new Error('failed'))))
-			.then((payload: LatestReleasesPayload) => {
-				if (!cancelled) setData(payload);
-			})
-			.catch(() => {
-				if (!cancelled) {
-					setData({
-						desktop: null,
-						mobile: null,
-						releasesUrl: DEFAULT_RELEASES_URL,
-					});
-				}
-			})
-			.finally(() => {
-				if (!cancelled) setLoading(false);
-			});
-
-		return () => {
-			cancelled = true;
-		};
-	}, [open, apiBaseUrl]);
+		void fetchLatest(false);
+	}, [open, fetchLatest]);
 
 	const desktop = data?.desktop;
 	const mobile = data?.mobile;
@@ -140,7 +156,7 @@ export function DownloadAppsModal({ open, onClose, apiBaseUrl = '', currentDeskt
 				</div>
 			) : (
 				<div className="space-y-3">
-					{/* Desktop Release Card */}
+					{/* Desktop Release & App Update Card */}
 					<div className="rounded-2xl border border-(--border)/12 bg-(--background)/55 p-4">
 						<div className="flex items-start justify-between gap-3">
 							<div className="flex items-center gap-3">
@@ -148,7 +164,7 @@ export function DownloadAppsModal({ open, onClose, apiBaseUrl = '', currentDeskt
 									<Monitor className="h-5 w-5" />
 								</div>
 								<div>
-									<div className="flex flex-wrap items-center gap-2">
+									<div className="flex flex-wrap items-center gap-1.5">
 										<h3 className="text-sm font-bold text-(--text)">{t('download.desktopTitle')}</h3>
 										{desktop?.version && <Badge variant={desktopUpdateAvailable ? 'green' : 'accent'}>v{desktop.version}</Badge>}
 										{desktopUpdateAvailable ? (
@@ -157,9 +173,17 @@ export function DownloadAppsModal({ open, onClose, apiBaseUrl = '', currentDeskt
 											<Badge variant="muted">{t('update.upToDate')}</Badge>
 										) : null}
 									</div>
-									<p className="mt-0.5 text-xs text-(--text-muted)">{t('download.desktopSub')}</p>
+									<p className="mt-0.5 text-xs text-(--text-muted)">
+										{currentDesktopVersion ? `${t('update.current')}: v${currentDesktopVersion} • ${t('download.desktopSub')}` : t('download.desktopSub')}
+									</p>
 								</div>
 							</div>
+
+							{currentDesktopVersion && (
+								<Button size="sm" variant="secondary" loading={loading} onClick={() => void fetchLatest(true)} title={t('update.checkBtn')} className="shrink-0">
+									<RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+								</Button>
+							)}
 						</div>
 
 						<div className="mt-3.5 flex flex-wrap items-center gap-2">
@@ -170,7 +194,13 @@ export function DownloadAppsModal({ open, onClose, apiBaseUrl = '', currentDeskt
 								className="inline-flex h-9 flex-1 items-center justify-center gap-2 rounded-xl bg-(--accent) px-4 text-xs font-semibold text-(--accent-contrast) shadow-sm transition hover:bg-(--hover-accent)"
 							>
 								<Download className="h-3.5 w-3.5" />
-								<span>{primaryAsset ? t('download.downloadBtn', { target: osLabels[primaryOs] }) : t('download.unavailable')}</span>
+								<span>
+									{desktopUpdateAvailable && desktop?.version
+										? t('update.updateNow', { version: desktop.version })
+										: primaryAsset
+											? t('download.downloadBtn', { target: osLabels[primaryOs] })
+											: t('download.unavailable')}
+								</span>
 								{primaryAsset?.size ? <span className="opacity-75">({formatMb(primaryAsset.size)})</span> : null}
 							</a>
 						</div>

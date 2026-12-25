@@ -31,9 +31,11 @@ import {
 	Server,
 	Settings2,
 	Shield,
+	SlidersHorizontal,
 	Square,
 	Terminal,
 	Trash2,
+	Wand2,
 	Wifi,
 	X,
 	Zap,
@@ -81,7 +83,7 @@ import {
 import { PermissionWizard, type WizardCompletionPayload } from '@/components/PermissionWizard';
 import type { AgentStatusSnapshot, CloudflareTunnelStatusSnapshot, DesktopPersistedState, SystemInfoSnapshot } from '@/types';
 
-type ActiveTab = 'devices' | 'networks' | 'scanner' | 'this-machine';
+type ActiveTab = 'devices' | 'networks' | 'scanner' | 'wizard' | 'permissions' | 'local' | 'shortcuts';
 
 const LOCAL_SITES_KEY = 'xernerx_pulse_local_sites_v1';
 const LOCAL_DEVICES_KEY = 'xernerx_pulse_local_devices_v1';
@@ -2408,7 +2410,12 @@ export default function DesktopAppPage() {
 		},
 		{
 			category: t('nav.section.system'),
-			items: [{ id: 'this-machine', label: t('nav.thisMachine'), icon: Settings2 }],
+			items: [
+				{ id: 'wizard', label: t('nav.wizard'), icon: Wand2 },
+				{ id: 'permissions', label: t('nav.permissions'), icon: Shield },
+				{ id: 'local', label: t('nav.local'), icon: HardDrive },
+				{ id: 'shortcuts', label: t('nav.shortcuts'), icon: SlidersHorizontal },
+			],
 		},
 	];
 
@@ -3080,262 +3087,156 @@ export default function DesktopAppPage() {
 								</div>
 							)}
 
-							{/* TAB 4: THIS MACHINE */}
-							{activeTab === 'this-machine' && (
-								<div className="grid items-start gap-4 lg:grid-cols-2">
-									{/* Left Column: System, Network, WOL Status, Local Relay & Language */}
-									<div className="space-y-4">
-										{systemInfo && (
-											<div className="space-y-4 rounded-3xl border border-(--border)/10 bg-(--foreground)/30 p-5 backdrop-blur-md">
-												<div className="flex items-center justify-between gap-3">
-													<div>
-														<h3 className="text-sm font-bold text-(--text)">{t('machine.systemTitle')}</h3>
-														<p className="mt-0.5 text-xs text-(--text-muted)">{t('machine.systemSub')}</p>
-													</div>
-													<Button size="sm" onClick={() => setShowWizard(true)}>
-														{t('machine.setupWizardBtn')}
-													</Button>
-												</div>
-
-												<div className="divide-y divide-(--border)/10 rounded-2xl border border-(--border)/10 bg-(--background)/45 px-4 text-xs">
-													<div className="flex items-center justify-between py-2.5">
-														<span className="text-(--text-muted)">{t('machine.hostname')}</span>
-														<span className="font-semibold text-(--text)">{systemInfo.osInfo.hostname}</span>
-													</div>
-													<div className="flex items-center justify-between py-2.5">
-														<span className="text-(--text-muted)">{t('machine.os')}</span>
-														<span className="font-semibold text-(--text)">{systemInfo.osInfo.osVersion}</span>
-													</div>
-													<div className="flex items-center justify-between gap-4 py-2.5">
-														<span className="shrink-0 text-(--text-muted)">{t('machine.adapter')}</span>
-														<span className="truncate font-semibold text-(--text)">
-															{systemInfo.wolStatus.adapterDescription || systemInfo.netInfo?.interfaceName || '-'}
-														</span>
-													</div>
-													<div className="flex items-center justify-between py-2.5">
-														<span className="text-(--text-muted)">{t('machine.mac')}</span>
-														<span className="font-mono font-semibold text-(--text)">{systemInfo.netInfo?.macAddress || '-'}</span>
-													</div>
-													<div className="flex items-center justify-between py-2.5">
-														<span className="text-(--text-muted)">{t('machine.ipBroadcast')}</span>
-														<span className="font-mono text-(--text)">
-															{systemInfo.netInfo?.lanIp || '-'} • {systemInfo.netInfo?.broadcastIp || '-'}
-														</span>
-													</div>
-													{currentNetworkFp && (currentNetworkFp.gatewayMac || currentNetworkFp.ssid) && (
-														<div className="flex items-center justify-between gap-3 py-2.5">
-															<span className="shrink-0 text-(--text-muted)">{t('machine.detectedNetwork')}</span>
-															<span className="truncate font-mono text-(--text)">
-																{[currentNetworkFp.ssid, currentNetworkFp.gatewayMac ? `GW ${currentNetworkFp.gatewayMac}` : null].filter(Boolean).join(' • ')}
-															</span>
-														</div>
-													)}
-												</div>
-
-												{currentNetworkFp && sites.length > 0 && (
-													<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-														{(() => {
-															const matched = matchSiteByFingerprint(enrichedSitesForMatch, currentNetworkFp);
-															if (matched) {
-																return (
-																	<Badge variant="green">
-																		<Wifi className="h-3 w-3" />
-																		<span>{matched.name}</span>
-																	</Badge>
-																);
-															}
-															return (
-																<>
-																	<Badge variant="accent">{t('machine.roamingOutside')}</Badge>
-																	<div className="flex flex-wrap gap-1.5">
-																		{sites.map((s) => (
-																			<Button key={s.id} size="sm" variant="secondary" onClick={() => void handleLearnCurrentNetwork(s.id)}>
-																				{t('machine.linkNetworkBtn', { site: s.name })}
-																			</Button>
-																		))}
-																	</div>
-																</>
-															);
-														})()}
-													</div>
-												)}
-
-												{systemInfo.wolStatus.supported && (
-													<div className="flex flex-wrap items-center gap-2 pt-0.5">
-														<Badge variant={systemInfo.wolStatus.wakeOnMagicPacketEnabled ? 'green' : 'orange'}>
-															{t('machine.magicPacket', {
-																status: systemInfo.wolStatus.wakeOnMagicPacketEnabled ? t('common.enabled') : t('machine.offUnknown'),
-															})}
-														</Badge>
-														<Badge variant={systemInfo.wolStatus.fastStartupDisabled ? 'green' : 'orange'}>
-															{t('machine.fastStartup', {
-																status: systemInfo.wolStatus.fastStartupDisabled ? t('common.disabled') : t('machine.onUnknown'),
-															})}
-														</Badge>
-													</div>
-												)}
-											</div>
-										)}
-
+							{/* SYSTEM TAB 1: WIZARD & THIS MACHINE INFO */}
+							{activeTab === 'wizard' && (
+								<div className="mx-auto max-w-3xl space-y-4">
+									{systemInfo && (
 										<div className="space-y-4 rounded-3xl border border-(--border)/10 bg-(--foreground)/30 p-5 backdrop-blur-md">
-											<div className="flex items-start justify-between gap-3">
+											<div className="flex items-center justify-between gap-3">
 												<div>
-													<div className="flex items-center gap-2">
-														<h3 className="text-sm font-bold text-(--text)">{t('machine.localServerTitle')}</h3>
-														<Badge variant={localServer.running ? 'green' : 'muted'}>
-															{localServer.running ? `${t('common.active')} :${localServer.port}` : t('common.stopped')}
-														</Badge>
-													</div>
-													<p className="mt-1 text-xs text-(--text-muted)">{t('machine.localServerSub')}</p>
+													<h3 className="text-sm font-bold text-(--text)">{t('machine.systemTitle')}</h3>
+													<p className="mt-0.5 text-xs text-(--text-muted)">{t('machine.systemSub')}</p>
 												</div>
-												<Button size="sm" variant={localServer.running ? 'danger' : 'primary'} onClick={handleToggleLocalServer}>
-													{localServer.running ? t('machine.stopRelay') : t('machine.startRelay')}
+												<Button size="sm" onClick={() => setShowWizard(true)}>
+													<Wand2 className="h-3.5 w-3.5" />
+													<span>{t('machine.setupWizardBtn')}</span>
 												</Button>
 											</div>
 
-											{localServer.running && (
-												<div className="flex items-center justify-between rounded-2xl border border-(--border)/10 bg-(--background)/45 px-4 py-2.5 text-xs">
-													<span className="text-(--text-muted)">{t('machine.connectedDevices')}</span>
-													<span className="font-mono font-semibold text-(--text)">{localServer.connectedDevices}</span>
+											<div className="divide-y divide-(--border)/10 rounded-2xl border border-(--border)/10 bg-(--background)/45 px-4 text-xs">
+												<div className="flex items-center justify-between py-2.5">
+													<span className="text-(--text-muted)">{t('machine.hostname')}</span>
+													<span className="font-semibold text-(--text)">{systemInfo.osInfo.hostname}</span>
 												</div>
-											)}
-										</div>
-
-										<div className="space-y-3 rounded-3xl border border-(--border)/10 bg-(--foreground)/30 p-5 backdrop-blur-md">
-											<div>
-												<h3 className="text-sm font-bold text-(--text)">{t('machine.languageTitle')}</h3>
-												<p className="mt-0.5 text-xs text-(--text-muted)">{t('machine.languageSub')}</p>
-											</div>
-											<div className="grid h-9 grid-cols-3 items-center rounded-2xl border border-(--border)/15 bg-(--background)/65 p-1 text-xs font-semibold">
-												{(
-													[
-														['auto', t('machine.langAuto', { lang: detectSystemLocale().toUpperCase() })],
-														['en', t('machine.langEn')],
-														['nl', t('machine.langNl')],
-													] as const
-												).map(([val, label]) => (
-													<button
-														key={val}
-														type="button"
-														onClick={() => void handleLocaleChange(val)}
-														className={`flex h-full cursor-pointer items-center justify-center rounded-xl px-2 transition ${
-															localePref === val ? 'bg-(--accent) text-(--accent-contrast)' : 'text-(--text-muted) hover:text-(--text)'
-														}`}
-													>
-														{label}
-													</button>
-												))}
-											</div>
-										</div>
-
-										<div className="space-y-3 rounded-3xl border border-(--border)/10 bg-(--foreground)/30 p-5 backdrop-blur-md">
-											<div className="flex flex-wrap items-start justify-between gap-3">
-												<div>
-													<div className="flex flex-wrap items-center gap-2">
-														<h3 className="text-sm font-bold text-(--text)">{t('update.title')}</h3>
-														{systemInfo?.appVersion && <Badge variant="muted">v{systemInfo.appVersion}</Badge>}
-														{updateInfo.updateAvailable && updateInfo.latestVersion ? (
-															<Badge variant="green">{t('update.available', { version: updateInfo.latestVersion })}</Badge>
-														) : updateInfo.latestVersion ? (
-															<Badge variant="muted">{t('update.upToDate')}</Badge>
-														) : null}
+												<div className="flex items-center justify-between py-2.5">
+													<span className="text-(--text-muted)">{t('machine.os')}</span>
+													<span className="font-semibold text-(--text)">{systemInfo.osInfo.osVersion}</span>
+												</div>
+												<div className="flex items-center justify-between gap-4 py-2.5">
+													<span className="shrink-0 text-(--text-muted)">{t('machine.adapter')}</span>
+													<span className="truncate font-semibold text-(--text)">{systemInfo.wolStatus.adapterDescription || systemInfo.netInfo?.interfaceName || '-'}</span>
+												</div>
+												<div className="flex items-center justify-between py-2.5">
+													<span className="text-(--text-muted)">{t('machine.mac')}</span>
+													<span className="font-mono font-semibold text-(--text)">{systemInfo.netInfo?.macAddress || '-'}</span>
+												</div>
+												<div className="flex items-center justify-between py-2.5">
+													<span className="text-(--text-muted)">{t('machine.ipBroadcast')}</span>
+													<span className="font-mono text-(--text)">
+														{systemInfo.netInfo?.lanIp || '-'} • {systemInfo.netInfo?.broadcastIp || '-'}
+													</span>
+												</div>
+												{currentNetworkFp && (currentNetworkFp.gatewayMac || currentNetworkFp.ssid) && (
+													<div className="flex items-center justify-between gap-3 py-2.5">
+														<span className="shrink-0 text-(--text-muted)">{t('machine.detectedNetwork')}</span>
+														<span className="truncate font-mono text-(--text)">
+															{[currentNetworkFp.ssid, currentNetworkFp.gatewayMac ? `GW ${currentNetworkFp.gatewayMac}` : null].filter(Boolean).join(' • ')}
+														</span>
 													</div>
-													<p className="mt-0.5 text-xs text-(--text-muted)">{t('update.subtitle')}</p>
-												</div>
-												<div className="flex shrink-0 items-center gap-2">
-													<Button size="sm" variant="secondary" loading={updateInfo.checking} onClick={() => void checkForAppUpdates(true)}>
-														<RefreshCw className={`h-3.5 w-3.5 ${updateInfo.checking ? 'animate-spin' : ''}`} />
-														<span>{updateInfo.checking ? t('update.checking') : t('update.checkBtn')}</span>
-													</Button>
-													{updateInfo.updateAvailable && updateInfo.latestVersion && updateInfo.downloadUrl && (
-														<Button
-															size="sm"
-															onClick={() => {
-																showToast('ok', t('update.downloading', { version: updateInfo.latestVersion! }));
-																window.open(updateInfo.downloadUrl!, '_blank', 'noopener,noreferrer');
-															}}
-														>
-															<Download className="h-3.5 w-3.5" />
-															<span>{t('update.updateNow', { version: updateInfo.latestVersion })}</span>
-														</Button>
-													)}
-												</div>
+												)}
 											</div>
-										</div>
-									</div>
 
-									{/* Right Column: Permissions & Card Shortcut Toggles */}
-									<div className="space-y-4">
-										<div className="space-y-2.5 rounded-3xl border border-(--border)/10 bg-(--foreground)/30 p-5 backdrop-blur-md">
-											<div className="mb-1">
-												<h3 className="text-sm font-bold text-(--text)">{t('machine.permissionsTitle')}</h3>
-												<p className="mt-0.5 text-xs text-(--text-muted)">{t('machine.permissionsSub')}</p>
-											</div>
-											<Toggle
-												checked={Boolean(state.capabilities?.wolBridge)}
-												onChange={(v) => handleTogglePermission('wolBridge', v)}
-												label={t('machine.permBridgeLabel')}
-												description={t('machine.permBridgeDesc')}
-											/>
-											<Toggle
-												checked={Boolean(state.capabilities?.remotePower)}
-												onChange={(v) => handleTogglePermission('remotePower', v)}
-												label={t('machine.permPowerLabel')}
-												description={t('machine.permPowerDesc')}
-											/>
-											<Toggle
-												checked={Boolean(state.capabilities?.autostart ?? systemInfo?.autostartEnabled)}
-												onChange={(v) => handleTogglePermission('autostart', v)}
-												label={t('machine.permAutostartLabel')}
-												description={t('machine.permAutostartDesc')}
-											/>
-											<Toggle
-												checked={Boolean(state.capabilities?.autostart ?? systemInfo?.autostartEnabled) && (state.startHidden ?? systemInfo?.startHidden ?? true)}
-												onChange={(v) => handleToggleSilentLaunch(v)}
-												label={t('machine.permSilentLaunchLabel')}
-												description={t('machine.permSilentLaunchDesc')}
-											/>
-											{systemInfo?.bootServiceSupported && (
-												<Toggle
-													checked={Boolean(systemInfo.bootServiceEnabled)}
-													onChange={(v) => void handleToggleBootService(v)}
-													label={t('machine.permBootServiceLabel')}
-													description={t('machine.permBootServiceDesc')}
-												/>
+											{currentNetworkFp && sites.length > 0 && (
+												<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+													{(() => {
+														const matched = matchSiteByFingerprint(enrichedSitesForMatch, currentNetworkFp);
+														if (matched) {
+															return (
+																<Badge variant="green">
+																	<Wifi className="h-3 w-3" />
+																	<span>{matched.name}</span>
+																</Badge>
+															);
+														}
+														return (
+															<>
+																<Badge variant="accent">{t('machine.roamingOutside')}</Badge>
+																<div className="flex flex-wrap gap-1.5">
+																	{sites.map((s) => (
+																		<Button key={s.id} size="sm" variant="secondary" onClick={() => void handleLearnCurrentNetwork(s.id)}>
+																			{t('machine.linkNetworkBtn', { site: s.name })}
+																		</Button>
+																	))}
+																</div>
+															</>
+														);
+													})()}
+												</div>
 											)}
-											<Toggle
-												checked={Boolean(state.autoSiteSwitch)}
-												onChange={(v) => void handleToggleAutoSiteSwitch(v)}
-												label={t('machine.permAutoNetworkLabel')}
-												description={t('machine.permAutoNetworkDesc')}
-											/>
-										</div>
 
-										<div className="space-y-2.5 rounded-3xl border border-(--border)/10 bg-(--foreground)/30 p-5 backdrop-blur-md">
-											<div className="mb-1">
-												<h3 className="text-sm font-bold text-(--text)">{t('machine.shortcutsTitle')}</h3>
-												<p className="mt-0.5 text-xs text-(--text-muted)">{t('machine.shortcutsSub')}</p>
-											</div>
-											<Toggle
-												checked={actionButtons.ssh}
-												onChange={(v) => void handleToggleActionButton('ssh', v)}
-												label={t('machine.showSshLabel')}
-												description={t('machine.showSshDesc')}
-											/>
-											<Toggle
-												checked={actionButtons.vscode}
-												onChange={(v) => void handleToggleActionButton('vscode', v)}
-												label={t('machine.showVscodeLabel')}
-												description={t('machine.showVscodeDesc')}
-											/>
-											<Toggle
-												checked={actionButtons.rdp}
-												onChange={(v) => void handleToggleActionButton('rdp', v)}
-												label={t('machine.showRdpLabel')}
-												description={t('machine.showRdpDesc')}
-											/>
+											{systemInfo.wolStatus.supported && (
+												<div className="flex flex-wrap items-center gap-2 pt-0.5">
+													<Badge variant={systemInfo.wolStatus.wakeOnMagicPacketEnabled ? 'green' : 'orange'}>
+														{t('machine.magicPacket', {
+															status: systemInfo.wolStatus.wakeOnMagicPacketEnabled ? t('common.enabled') : t('machine.offUnknown'),
+														})}
+													</Badge>
+													<Badge variant={systemInfo.wolStatus.fastStartupDisabled ? 'green' : 'orange'}>
+														{t('machine.fastStartup', {
+															status: systemInfo.wolStatus.fastStartupDisabled ? t('common.disabled') : t('machine.onUnknown'),
+														})}
+													</Badge>
+												</div>
+											)}
 										</div>
+									)}
+								</div>
+							)}
 
+							{/* SYSTEM TAB 2: PERMISSIONS */}
+							{activeTab === 'permissions' && (
+								<div className="mx-auto max-w-3xl space-y-4">
+									<div className="space-y-2.5 rounded-3xl border border-(--border)/10 bg-(--foreground)/30 p-5 backdrop-blur-md">
+										<div className="mb-1">
+											<h3 className="text-sm font-bold text-(--text)">{t('machine.permissionsTitle')}</h3>
+											<p className="mt-0.5 text-xs text-(--text-muted)">{t('machine.permissionsSub')}</p>
+										</div>
+										<Toggle
+											checked={Boolean(state.capabilities?.wolBridge)}
+											onChange={(v) => handleTogglePermission('wolBridge', v)}
+											label={t('machine.permBridgeLabel')}
+											description={t('machine.permBridgeDesc')}
+										/>
+										<Toggle
+											checked={Boolean(state.capabilities?.remotePower)}
+											onChange={(v) => handleTogglePermission('remotePower', v)}
+											label={t('machine.permPowerLabel')}
+											description={t('machine.permPowerDesc')}
+										/>
+										<Toggle
+											checked={Boolean(state.capabilities?.autostart ?? systemInfo?.autostartEnabled)}
+											onChange={(v) => handleTogglePermission('autostart', v)}
+											label={t('machine.permAutostartLabel')}
+											description={t('machine.permAutostartDesc')}
+										/>
+										<Toggle
+											checked={Boolean(state.capabilities?.autostart ?? systemInfo?.autostartEnabled) && (state.startHidden ?? systemInfo?.startHidden ?? true)}
+											onChange={(v) => handleToggleSilentLaunch(v)}
+											label={t('machine.permSilentLaunchLabel')}
+											description={t('machine.permSilentLaunchDesc')}
+										/>
+										{systemInfo?.bootServiceSupported && (
+											<Toggle
+												checked={Boolean(systemInfo.bootServiceEnabled)}
+												onChange={(v) => void handleToggleBootService(v)}
+												label={t('machine.permBootServiceLabel')}
+												description={t('machine.permBootServiceDesc')}
+											/>
+										)}
+										<Toggle
+											checked={Boolean(state.autoSiteSwitch)}
+											onChange={(v) => void handleToggleAutoSiteSwitch(v)}
+											label={t('machine.permAutoNetworkLabel')}
+											description={t('machine.permAutoNetworkDesc')}
+										/>
+									</div>
+								</div>
+							)}
+
+							{/* SYSTEM TAB 3: LOCAL (CLOUDFLARE TUNNEL, LOCAL RELAY & LANGUAGE) */}
+							{activeTab === 'local' && (
+								<div className="grid items-start gap-4 lg:grid-cols-2">
+									<div className="space-y-4">
 										{window.pulseDesktop && (
 											<div className="space-y-3 rounded-3xl border border-(--border)/10 bg-(--foreground)/30 p-5 backdrop-blur-md">
 												<div className="flex flex-wrap items-start justify-between gap-2">
@@ -3418,6 +3319,89 @@ export default function DesktopAppPage() {
 												</div>
 											</div>
 										)}
+									</div>
+
+									<div className="space-y-4">
+										<div className="space-y-4 rounded-3xl border border-(--border)/10 bg-(--foreground)/30 p-5 backdrop-blur-md">
+											<div className="flex items-start justify-between gap-3">
+												<div>
+													<div className="flex items-center gap-2">
+														<h3 className="text-sm font-bold text-(--text)">{t('machine.localServerTitle')}</h3>
+														<Badge variant={localServer.running ? 'green' : 'muted'}>
+															{localServer.running ? `${t('common.active')} :${localServer.port}` : t('common.stopped')}
+														</Badge>
+													</div>
+													<p className="mt-1 text-xs text-(--text-muted)">{t('machine.localServerSub')}</p>
+												</div>
+												<Button size="sm" variant={localServer.running ? 'danger' : 'primary'} onClick={handleToggleLocalServer}>
+													{localServer.running ? t('machine.stopRelay') : t('machine.startRelay')}
+												</Button>
+											</div>
+
+											{localServer.running && (
+												<div className="flex items-center justify-between rounded-2xl border border-(--border)/10 bg-(--background)/45 px-4 py-2.5 text-xs">
+													<span className="text-(--text-muted)">{t('machine.connectedDevices')}</span>
+													<span className="font-mono font-semibold text-(--text)">{localServer.connectedDevices}</span>
+												</div>
+											)}
+										</div>
+
+										<div className="space-y-3 rounded-3xl border border-(--border)/10 bg-(--foreground)/30 p-5 backdrop-blur-md">
+											<div>
+												<h3 className="text-sm font-bold text-(--text)">{t('machine.languageTitle')}</h3>
+												<p className="mt-0.5 text-xs text-(--text-muted)">{t('machine.languageSub')}</p>
+											</div>
+											<div className="grid h-9 grid-cols-3 items-center rounded-2xl border border-(--border)/15 bg-(--background)/65 p-1 text-xs font-semibold">
+												{(
+													[
+														['auto', t('machine.langAuto', { lang: detectSystemLocale().toUpperCase() })],
+														['en', t('machine.langEn')],
+														['nl', t('machine.langNl')],
+													] as const
+												).map(([val, label]) => (
+													<button
+														key={val}
+														type="button"
+														onClick={() => void handleLocaleChange(val)}
+														className={`flex h-full cursor-pointer items-center justify-center rounded-xl px-2 transition ${
+															localePref === val ? 'bg-(--accent) text-(--accent-contrast)' : 'text-(--text-muted) hover:text-(--text)'
+														}`}
+													>
+														{label}
+													</button>
+												))}
+											</div>
+										</div>
+									</div>
+								</div>
+							)}
+
+							{/* SYSTEM TAB 4: SHORTCUTS */}
+							{activeTab === 'shortcuts' && (
+								<div className="mx-auto max-w-3xl space-y-4">
+									<div className="space-y-2.5 rounded-3xl border border-(--border)/10 bg-(--foreground)/30 p-5 backdrop-blur-md">
+										<div className="mb-1">
+											<h3 className="text-sm font-bold text-(--text)">{t('machine.shortcutsTitle')}</h3>
+											<p className="mt-0.5 text-xs text-(--text-muted)">{t('machine.shortcutsSub')}</p>
+										</div>
+										<Toggle
+											checked={actionButtons.ssh}
+											onChange={(v) => void handleToggleActionButton('ssh', v)}
+											label={t('machine.showSshLabel')}
+											description={t('machine.showSshDesc')}
+										/>
+										<Toggle
+											checked={actionButtons.vscode}
+											onChange={(v) => void handleToggleActionButton('vscode', v)}
+											label={t('machine.showVscodeLabel')}
+											description={t('machine.showVscodeDesc')}
+										/>
+										<Toggle
+											checked={actionButtons.rdp}
+											onChange={(v) => void handleToggleActionButton('rdp', v)}
+											label={t('machine.showRdpLabel')}
+											description={t('machine.showRdpDesc')}
+										/>
 									</div>
 								</div>
 							)}
@@ -3667,7 +3651,21 @@ export default function DesktopAppPage() {
 				onCancel={() => setConfirmDialog(null)}
 			/>
 
-			<DownloadAppsModal open={showDownloads} onClose={() => setShowDownloads(false)} apiBaseUrl={state.apiBaseUrl || DEFAULT_CLOUD_API} currentDesktopVersion={systemInfo?.appVersion} t={t} />
+			<DownloadAppsModal
+				open={showDownloads}
+				onClose={() => setShowDownloads(false)}
+				apiBaseUrl={state.apiBaseUrl || DEFAULT_CLOUD_API}
+				currentDesktopVersion={systemInfo?.appVersion}
+				onReleasesLoaded={(info) =>
+					setUpdateInfo({
+						checking: false,
+						latestVersion: info.latestDesktopVersion,
+						downloadUrl: info.desktopDownloadUrl,
+						updateAvailable: info.desktopUpdateAvailable,
+					})
+				}
+				t={t}
+			/>
 
 			<RemoteRdpModal device={rdpConfigDevice} onClose={() => setRdpConfigDevice(null)} onSave={handleSaveRemoteRdp} t={t} />
 
