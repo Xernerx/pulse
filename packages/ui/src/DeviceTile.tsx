@@ -50,6 +50,7 @@ export interface DeviceTileProps {
 	showRdp?: boolean;
 	viewerSiteId?: string | null;
 	viewerRoaming?: boolean;
+	viewerLanIp?: string | null;
 	onWake: () => void;
 	onPing?: () => void;
 	onPower?: (action: PowerAction) => void;
@@ -149,6 +150,7 @@ export function DeviceTile({
 	showRdp = false,
 	viewerSiteId,
 	viewerRoaming,
+	viewerLanIp,
 	onWake,
 	onPing,
 	onPower,
@@ -165,7 +167,7 @@ export function DeviceTile({
 }: DeviceTileProps) {
 	const [infoOpen, setInfoOpen] = useState(false);
 	const host = device.tailscaleIp || device.lanIp;
-	const rdpTarget = resolveRdpTarget(device, { viewerSiteId, viewerRoaming });
+	const rdpTarget = resolveRdpTarget(device, { viewerSiteId, viewerRoaming, viewerLanIp });
 	const hasWallpaper = Boolean(device.wallpaperDataUrl);
 	const osFullLabel = device.osVersion || osLabel;
 	const isConsole = device.deviceType === 'console' || Boolean(device.consolePlatform);

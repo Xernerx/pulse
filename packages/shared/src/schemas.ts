@@ -213,17 +213,27 @@ export function normalizeRdpHostInput(raw?: string | null): { host: string; port
 	return { host: cleaned };
 }
 
+function isSameIpv4Slash24(ipA?: string | null, ipB?: string | null): boolean {
+	if (!ipA || !ipB) return true;
+	const a = ipA.trim().split('.');
+	const b = ipB.trim().split('.');
+	if (a.length !== 4 || b.length !== 4) return true;
+	return a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+}
+
 /**
  * Picks the smartest RDP target for a device:
- * - Same LAN (viewer is on the same site and not roaming) + lanIp -> direct LAN RDP (1ms)
- * - Remote / Roaming / Cloud Web -> per-device `rdpHost` (Cloudflare Access or Direct), else `tailscaleIp`, else `lanIp`
+ * - Same LAN (viewer & target are on the same site, neither is roaming, and their LAN IPs share the same /24 subnet) -> direct LAN RDP (1ms)
+ * - Remote / Roaming / Different subnet / Cloud Web -> per-device `rdpHost` (Cloudflare Access or Direct), else `tailscaleIp`, else `lanIp`
  */
 export function resolveRdpTarget(
-	device: Pick<Device, 'siteId' | 'lanIp' | 'tailscaleIp' | 'rdpHost' | 'rdpPort' | 'rdpMode'>,
-	options?: { viewerSiteId?: string | null; viewerRoaming?: boolean; preferRemote?: boolean }
+	device: Pick<Device, 'siteId' | 'lanIp' | 'tailscaleIp' | 'rdpHost' | 'rdpPort' | 'rdpMode' | 'roaming'>,
+	options?: { viewerSiteId?: string | null; viewerRoaming?: boolean; viewerLanIp?: string | null; preferRemote?: boolean }
 ): ResolvedRdpTarget | null {
 	const defaultPort = device.rdpPort || 3389;
-	const onSameLan = Boolean(!options?.preferRemote && options?.viewerSiteId && !options?.viewerRoaming && options.viewerSiteId === device.siteId);
+	const onSameLan = Boolean(
+		!options?.preferRemote && !options?.viewerRoaming && !device.roaming && options?.viewerSiteId && options.viewerSiteId === device.siteId && isSameIpv4Slash24(options?.viewerLanIp, device.lanIp)
+	);
 
 	if (onSameLan && device.lanIp) {
 		return {

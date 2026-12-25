@@ -113,11 +113,27 @@ describe('Device schemas and safety presets', () => {
 		expect(normalizeRdpHostInput('rdp://my-pc.example.com:3390')).toEqual({ host: 'my-pc.example.com', port: 3390 });
 
 		// Same LAN -> direct 1ms LAN IP
-		expect(resolveRdpTarget(pc, { viewerSiteId: 'site-home', viewerRoaming: false })).toEqual({
+		expect(resolveRdpTarget(pc, { viewerSiteId: 'site-home', viewerRoaming: false, viewerLanIp: '192.168.1.58' })).toEqual({
 			mode: 'lan',
 			host: '192.168.1.50',
 			port: 3389,
 			viaRemote: false,
+		});
+
+		// Same siteId in DB, but target is on a different subnet (e.g. hotspot/work 10.204.89.104 vs home 192.168.1.58) -> Cloudflare!
+		expect(resolveRdpTarget({ ...pc, lanIp: '10.204.89.104' }, { viewerSiteId: 'site-home', viewerRoaming: false, viewerLanIp: '192.168.1.58' })).toEqual({
+			mode: 'cloudflare',
+			host: 'rdp-pc.example.com',
+			port: 3389,
+			viaRemote: true,
+		});
+
+		// Target itself is roaming -> Cloudflare!
+		expect(resolveRdpTarget({ ...pc, roaming: true }, { viewerSiteId: 'site-home', viewerRoaming: false, viewerLanIp: '192.168.1.58' })).toEqual({
+			mode: 'cloudflare',
+			host: 'rdp-pc.example.com',
+			port: 3389,
+			viaRemote: true,
 		});
 
 		// Roaming or different network -> Cloudflare Access hostname

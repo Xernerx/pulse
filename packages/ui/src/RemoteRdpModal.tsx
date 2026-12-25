@@ -11,10 +11,11 @@ export interface RemoteRdpModalProps {
 	device: Device | null;
 	onClose: () => void;
 	onSave: (device: Device, values: { rdpHost: string; rdpPort: number; rdpMode: RdpMode }) => Promise<void> | void;
+	onTestRemote?: (target: { host: string; port: number; mode: RdpMode; deviceName: string }) => Promise<void> | void;
 	t: PulseTranslator;
 }
 
-export function RemoteRdpModal({ device, onClose, onSave, t }: RemoteRdpModalProps) {
+export function RemoteRdpModal({ device, onClose, onSave, onTestRemote, t }: RemoteRdpModalProps) {
 	const [mode, setMode] = useState<RdpMode>('cloudflare');
 	const [host, setHost] = useState('');
 	const [port, setPort] = useState('3389');
@@ -162,6 +163,25 @@ export function RemoteRdpModal({ device, onClose, onSave, t }: RemoteRdpModalPro
 							<div />
 						)}
 						<div className="flex items-center gap-2">
+							{onTestRemote && parsedPreview?.host && (
+								<Button
+									type="button"
+									variant="secondary"
+									size="sm"
+									disabled={saving}
+									onClick={() =>
+										void onTestRemote({
+											host: parsedPreview.host,
+											port: Math.min(65535, Math.max(1, Number(port) || parsedPreview.port || 3389)),
+											mode,
+											deviceName: device.name,
+										})
+									}
+								>
+									<Cloud className="h-3.5 w-3.5 text-(--accent)" />
+									<span>Test</span>
+								</Button>
+							)}
 							<Button type="button" variant="secondary" size="sm" disabled={saving} onClick={onClose}>
 								{t('common.cancel')}
 							</Button>

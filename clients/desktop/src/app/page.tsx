@@ -498,11 +498,13 @@ export default function DesktopAppPage() {
 	);
 
 	const handleLaunchRdp = useCallback(
-		async (device: Device) => {
+		async (device: Device, forceRemote = false) => {
 			const viewerSiteId = state.roaming ? null : state.siteId || (!user ? device.siteId : null);
 			const target = resolveRdpTarget(device, {
 				viewerSiteId,
 				viewerRoaming: Boolean(state.roaming),
+				viewerLanIp: systemInfo?.netInfo?.lanIp,
+				preferRemote: forceRemote,
 			});
 			if (!target) {
 				showToast('err', t('action.rdpFailed', { error: 'No IP or Remote RDP address configured' }));
@@ -547,7 +549,7 @@ export default function DesktopAppPage() {
 				showToast('err', t('action.rdpFailed', { error: err instanceof Error ? err.message : 'Unknown error' }));
 			}
 		},
-		[state.roaming, state.siteId, user, showToast, t]
+		[state.roaming, state.siteId, systemInfo?.netInfo?.lanIp, user, showToast, t]
 	);
 
 	const handleToggleDeviceNotify = useCallback(
@@ -2606,6 +2608,7 @@ export default function DesktopAppPage() {
 														showRdp={Boolean(window.pulseDesktop && (actionButtons.rdp || device.rdpHost))}
 														viewerSiteId={state.roaming ? null : state.siteId || (!user ? device.siteId : null)}
 														viewerRoaming={Boolean(state.roaming)}
+														viewerLanIp={systemInfo?.netInfo?.lanIp}
 														onWake={() => handleWake(device, isSameSite)}
 														onPing={window.pulseDesktop ? () => void handlePingDevice(device) : undefined}
 														onPower={(action) => requestPower(device, action)}
@@ -3667,7 +3670,33 @@ export default function DesktopAppPage() {
 				t={t}
 			/>
 
-			<RemoteRdpModal device={rdpConfigDevice} onClose={() => setRdpConfigDevice(null)} onSave={handleSaveRemoteRdp} t={t} />
+			<RemoteRdpModal
+				device={rdpConfigDevice}
+				onClose={() => setRdpConfigDevice(null)}
+				onSave={handleSaveRemoteRdp}
+				onTestRemote={
+					window.pulseDesktop
+						? async (target) => {
+								if (target.mode === 'cloudflare') {
+									showToast('pending', t('action.rdpOpeningCloudflare', { name: target.deviceName, host: target.host }));
+								} else {
+									showToast('ok', t('action.rdpOpening', { name: target.deviceName, host: target.host }));
+								}
+								const res = await window.pulseDesktop?.launchRdp({
+									host: target.host,
+									port: target.port,
+									mode: target.mode,
+								});
+								if (res && !res.ok) {
+									showToast('err', t('action.rdpFailed', { error: res.error || 'Unknown error' }));
+								} else if (target.mode === 'cloudflare') {
+									showToast('ok', t('action.rdpOpening', { name: target.deviceName, host: target.host }));
+								}
+							}
+						: undefined
+				}
+				t={t}
+			/>
 
 			{/* Setup Pop-up Wizard */}
 			{showWizard && systemInfo && (
