@@ -2,7 +2,8 @@
 
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertCircle, Check, CheckCircle2, ChevronDown, Loader2, Search, X } from 'lucide-react';
 import { applySystemTheme } from './theme';
 
@@ -98,27 +99,108 @@ export interface SelectorProps<T extends string = string> {
 
 export function Selector<T extends string = string>({ value, options, onChange, placeholder = 'Kies...', className = '', disabled = false, size = 'md' }: SelectorProps<T>) {
 	const [open, setOpen] = useState(false);
+	const [menuStyle, setMenuStyle] = useState<React.CSSProperties | null>(null);
 	const wrapRef = useRef<HTMLDivElement>(null);
+	const menuRef = useRef<HTMLDivElement>(null);
+
+	const updatePosition = useCallback(() => {
+		const el = wrapRef.current;
+		if (!el) return;
+		const rect = el.getBoundingClientRect();
+		const maxMenuHeight = 240;
+		const spaceBelow = window.innerHeight - rect.bottom - 12;
+		const openUpward = spaceBelow < 160 && rect.top > spaceBelow;
+		const width = Math.max(rect.width, 160);
+		const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - width - 8));
+
+		setMenuStyle(
+			openUpward
+				? {
+						position: 'fixed',
+						left,
+						bottom: window.innerHeight - rect.top + 6,
+						width,
+						maxHeight: Math.min(maxMenuHeight, rect.top - 12),
+						zIndex: 9999,
+					}
+				: {
+						position: 'fixed',
+						left,
+						top: rect.bottom + 6,
+						width,
+						maxHeight: Math.min(maxMenuHeight, Math.max(120, spaceBelow)),
+						zIndex: 9999,
+					}
+		);
+	}, []);
+
+	useLayoutEffect(() => {
+		if (!open) {
+			setMenuStyle(null);
+			return;
+		}
+		updatePosition();
+	}, [open, updatePosition]);
 
 	useEffect(() => {
 		if (!open) return;
 		const onClickOutside = (e: MouseEvent) => {
-			if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-				setOpen(false);
+			const target = e.target as Node;
+			if (wrapRef.current?.contains(target) || menuRef.current?.contains(target)) {
+				return;
 			}
+			setOpen(false);
 		};
 		const onEsc = (e: KeyboardEvent) => {
 			if (e.key === 'Escape') setOpen(false);
 		};
+		const onScrollOrResize = (e: Event) => {
+			if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) {
+				return;
+			}
+			updatePosition();
+		};
 		document.addEventListener('mousedown', onClickOutside);
 		window.addEventListener('keydown', onEsc);
+		window.addEventListener('resize', onScrollOrResize);
+		window.addEventListener('scroll', onScrollOrResize, true);
 		return () => {
 			document.removeEventListener('mousedown', onClickOutside);
 			window.removeEventListener('keydown', onEsc);
+			window.removeEventListener('resize', onScrollOrResize);
+			window.removeEventListener('scroll', onScrollOrResize, true);
 		};
-	}, [open]);
+	}, [open, updatePosition]);
 
 	const selected = options.find((o) => o.value === value);
+
+	const dropdownMenu =
+		open && menuStyle && typeof document !== 'undefined'
+			? createPortal(
+					<div ref={menuRef} style={menuStyle} className="overflow-y-auto rounded-2xl border border-(--border)/18 bg-(--foreground)/96 p-1.5 shadow-2xl backdrop-blur-xl">
+						{options.map((opt) => {
+							const active = opt.value === value;
+							return (
+								<button
+									key={opt.value}
+									type="button"
+									onClick={() => {
+										onChange(opt.value);
+										setOpen(false);
+									}}
+									className={`flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-left text-sm transition ${
+										active ? 'bg-(--accent)/15 font-semibold text-(--accent)' : 'text-(--text) hover:bg-(--background)/60'
+									}`}
+								>
+									<span className="truncate">{opt.label}</span>
+									{active && <Check className="h-4 w-4 shrink-0" />}
+								</button>
+							);
+						})}
+					</div>,
+					document.body
+				)
+			: null;
 
 	return (
 		<div ref={wrapRef} className={`relative ${className}`}>
@@ -134,29 +216,7 @@ export function Selector<T extends string = string>({ value, options, onChange, 
 				<ChevronDown className={`${size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4'} shrink-0 text-(--text-muted) transition ${open ? 'rotate-180' : ''}`} />
 			</button>
 
-			{open && (
-				<div className="absolute left-0 right-0 z-50 mt-1.5 max-h-60 overflow-y-auto rounded-2xl border border-(--border)/15 bg-(--foreground)/95 p-1.5 shadow-xl backdrop-blur-xl">
-					{options.map((opt) => {
-						const active = opt.value === value;
-						return (
-							<button
-								key={opt.value}
-								type="button"
-								onClick={() => {
-									onChange(opt.value);
-									setOpen(false);
-								}}
-								className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm transition ${
-									active ? 'bg-(--accent)/15 font-semibold text-(--accent)' : 'text-(--text) hover:bg-(--background)/60'
-								}`}
-							>
-								<span className="truncate">{opt.label}</span>
-								{active && <Check className="h-4 w-4 shrink-0" />}
-							</button>
-						);
-					})}
-				</div>
-			)}
+			{dropdownMenu}
 		</div>
 	);
 }

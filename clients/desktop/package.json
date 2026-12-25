@@ -1,7 +1,7 @@
 {
 	"name": "@xernerx/pulse-desktop",
 	"productName": "Xernerx Pulse",
-	"version": "0.1.32",
+	"version": "0.1.33",
 	"private": true,
 	"description": "Xernerx Pulse — Local-first Wake-on-LAN & Device Mesh",
 	"author": "Xernerx Studios",
