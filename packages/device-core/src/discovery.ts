@@ -188,12 +188,10 @@ export async function scanLocalNetwork(options?: { timeoutMs?: number; excludeMa
 	const timeoutMs = options?.timeoutMs ?? 2000;
 	const excludeMac = options?.excludeMac ? normalizeMacAddress(options.excludeMac) : null;
 
-	const [beaconDevices, arpOutput] = await Promise.all([
-		discoverBeaconDevices(Math.min(timeoutMs, 1800)),
-		execFileAsync('arp', ['-a'], { timeout: 3000 })
-			.then((res) => res.stdout)
-			.catch(() => ''),
-	]);
+	const [beaconDevices] = await Promise.all([discoverBeaconDevices(Math.min(timeoutMs, 1800)), warmSubnetArpCache(true)]);
+	const arpOutput = await execFileAsync('arp', ['-a'], { timeout: 3000, windowsHide: true })
+		.then((res) => res.stdout)
+		.catch(() => '');
 
 	const merged = new Map<string, DiscoveredLanDevice>();
 
@@ -232,15 +230,104 @@ export async function scanLocalNetwork(options?: { timeoutMs?: number; excludeMa
 
 export interface PingTarget {
 	deviceId: string;
-	ip: string;
+	ip?: string;
+	macAddress?: string;
 	ports?: number[];
+	forceSweep?: boolean;
 }
 
 export interface PingTargetResult {
 	deviceId: string;
-	ip: string;
+	ip?: string;
+	resolvedIp?: string;
 	online: boolean;
 	latencyMs?: number;
+}
+
+const SUBNET_SWEEP_COOLDOWN_MS = 60_000;
+let lastSubnetSweepAt = 0;
+
+async function readArpMap(): Promise<Map<string, string>> {
+	const arpOutput = await execFileAsync('arp', ['-a'], { timeout: 2500, windowsHide: true })
+		.then((res) => res.stdout)
+		.catch(() => '');
+	const map = new Map<string, string>();
+	for (const entry of parseArpTable(arpOutput)) {
+		map.set(entry.macAddress.toUpperCase(), entry.ip);
+	}
+	return map;
+}
+
+/**
+ * Sends lightweight 1-byte UDP probes across the local /24 subnet on a single socket
+ * so the OS kernel populates its ARP table for active hosts without spawning child processes.
+ */
+export async function warmSubnetArpCache(force = false): Promise<void> {
+	const now = Date.now();
+	if (!force && now - lastSubnetSweepAt < SUBNET_SWEEP_COOLDOWN_MS) return;
+
+	const netInfo = getPrimaryNetworkInfo();
+	if (!netInfo?.lanIp) return;
+	const parts = netInfo.lanIp.split('.');
+	if (parts.length !== 4) return;
+	const prefix = `${parts[0]}.${parts[1]}.${parts[2]}`;
+	lastSubnetSweepAt = now;
+
+	await new Promise<void>((resolve) => {
+		const socket = dgram.createSocket('udp4');
+		const payload = Buffer.from([0]);
+		const finish = () => {
+			try {
+				socket.close();
+			} catch {}
+			resolve();
+		};
+		socket.on('error', finish);
+		socket.bind(0, () => {
+			for (let octet = 1; octet <= 254; octet += 1) {
+				const host = `${prefix}.${octet}`;
+				if (host === netInfo.lanIp) continue;
+				try {
+					socket.send(payload, 9, host);
+				} catch {}
+			}
+			setTimeout(finish, 380);
+		});
+	});
+}
+
+export async function resolveMacToIpMap(macAddresses: string[], options?: { forceSweep?: boolean }): Promise<Record<string, string>> {
+	const wanted = new Set<string>();
+	for (const raw of macAddresses) {
+		if (!raw || !isValidMacAddress(raw)) continue;
+		wanted.add(normalizeMacAddress(raw).toUpperCase());
+	}
+	if (wanted.size === 0) return {};
+
+	let arp = await readArpMap();
+	const resolved: Record<string, string> = {};
+	const missing: string[] = [];
+	for (const mac of wanted) {
+		const foundIp = arp.get(mac);
+		if (foundIp) {
+			resolved[mac] = foundIp;
+		} else {
+			missing.push(mac);
+		}
+	}
+
+	if (missing.length > 0 || options?.forceSweep) {
+		await warmSubnetArpCache(Boolean(options?.forceSweep));
+		arp = await readArpMap();
+		for (const mac of wanted) {
+			const foundIp = arp.get(mac);
+			if (foundIp) {
+				resolved[mac] = foundIp;
+			}
+		}
+	}
+
+	return resolved;
 }
 
 async function icmpPing(ip: string): Promise<{ online: boolean; latencyMs?: number }> {
@@ -248,7 +335,7 @@ async function icmpPing(ip: string): Promise<{ online: boolean; latencyMs?: numb
 	const isWin = os.platform() === 'win32';
 	const args = isWin ? ['-n', '1', '-w', '800', ip] : ['-c', '1', '-W', '1', ip];
 	try {
-		const { stdout } = await execFileAsync('ping', args, { timeout: 1800 });
+		const { stdout } = await execFileAsync('ping', args, { timeout: 1800, windowsHide: true });
 		const out = String(stdout || '');
 		// On Windows, ping can exit 0 on "Destination host unreachable", so verify TTL= in reply
 		if (isWin && !/ttl=\d+/i.test(out)) {
@@ -289,33 +376,66 @@ async function tcpProbeAny(ip: string, ports: number[], timeoutMs = 450): Promis
 	});
 }
 
-export async function pingTargets(targets: PingTarget[]): Promise<PingTargetResult[]> {
-	return Promise.all(
-		targets.map(async (target) => {
-			const ports = target.ports && target.ports.length > 0 ? target.ports : [22, 80, 135, 443, 445, 3389, 5000, 8080];
+async function probeHost(ip: string, ports: number[]): Promise<{ online: boolean; latencyMs?: number }> {
+	const [icmp, tcp] = await Promise.all([icmpPing(ip), tcpProbeAny(ip, ports, 450)]);
+	if (icmp.online) return { online: true, latencyMs: icmp.latencyMs };
+	if (tcp.online) return { online: true, latencyMs: tcp.latencyMs };
+	return { online: false };
+}
 
-			const [icmp, tcp] = await Promise.all([icmpPing(target.ip), tcpProbeAny(target.ip, ports, 450)]);
-			if (icmp.online) {
-				return {
-					deviceId: target.deviceId,
-					ip: target.ip,
-					online: true,
-					latencyMs: icmp.latencyMs,
-				};
+export async function pingTargets(targets: PingTarget[]): Promise<PingTargetResult[]> {
+	const defaultPorts = [22, 80, 135, 443, 445, 3389, 5000, 8080];
+
+	const firstPass = await Promise.all(
+		targets.map(async (target): Promise<{ target: PingTarget; result: PingTargetResult }> => {
+			if (!target.ip) {
+				return { target, result: { deviceId: target.deviceId, online: false } };
 			}
-			if (tcp.online) {
-				return {
-					deviceId: target.deviceId,
-					ip: target.ip,
-					online: true,
-					latencyMs: tcp.latencyMs,
-				};
-			}
+			const ports = target.ports && target.ports.length > 0 ? target.ports : defaultPorts;
+			const probe = await probeHost(target.ip, ports);
 			return {
-				deviceId: target.deviceId,
-				ip: target.ip,
-				online: false,
+				target,
+				result: {
+					deviceId: target.deviceId,
+					ip: target.ip,
+					online: probe.online,
+					latencyMs: probe.latencyMs,
+				},
 			};
 		})
 	);
+
+	// DHCP fallback: if any target with a MAC failed on its stored IP (or had no IP), resolve its current IP via ARP
+	const unresolvedWithMac = firstPass.filter((entry) => !entry.result.online && entry.target.macAddress && isValidMacAddress(entry.target.macAddress));
+	if (unresolvedWithMac.length === 0) {
+		return firstPass.map((entry) => entry.result);
+	}
+
+	const forceSweep = unresolvedWithMac.some((entry) => Boolean(entry.target.forceSweep));
+	const macMap = await resolveMacToIpMap(
+		unresolvedWithMac.map((entry) => entry.target.macAddress!),
+		{ forceSweep }
+	);
+
+	await Promise.all(
+		unresolvedWithMac.map(async (entry) => {
+			const mac = normalizeMacAddress(entry.target.macAddress!).toUpperCase();
+			const candidateIp = macMap[mac];
+			if (!candidateIp || candidateIp === entry.target.ip) return;
+
+			const ports = entry.target.ports && entry.target.ports.length > 0 ? entry.target.ports : defaultPorts;
+			const probe = await probeHost(candidateIp, ports);
+			if (probe.online) {
+				entry.result = {
+					deviceId: entry.target.deviceId,
+					ip: candidateIp,
+					resolvedIp: candidateIp,
+					online: true,
+					latencyMs: probe.latencyMs,
+				};
+			}
+		})
+	);
+
+	return firstPass.map((entry) => entry.result);
 }

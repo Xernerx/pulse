@@ -221,6 +221,9 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 								online: p.online,
 								lastSeenAt: p.lastSeenAt,
 								telemetry: p.telemetry ?? d.telemetry,
+								lanIp: p.telemetry?.lanIp ?? d.lanIp,
+								tailscaleIp: p.telemetry?.tailscaleIp ?? d.tailscaleIp,
+								broadcastIp: p.telemetry?.broadcastIp ?? d.broadcastIp,
 							};
 						})
 					);
@@ -234,6 +237,9 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 										online: p.online,
 										lastSeenAt: p.lastSeenAt,
 										telemetry: p.telemetry ?? d.telemetry,
+										lanIp: p.telemetry?.lanIp ?? d.lanIp,
+										tailscaleIp: p.telemetry?.tailscaleIp ?? d.tailscaleIp,
+										broadcastIp: p.telemetry?.broadcastIp ?? d.broadcastIp,
 									}
 								: d
 						)

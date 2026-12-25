@@ -226,6 +226,9 @@ export default function PulseCloudDashboard() {
 								online: p.online,
 								lastSeenAt: p.lastSeenAt,
 								telemetry: p.telemetry ?? d.telemetry,
+								lanIp: p.telemetry?.lanIp ?? d.lanIp,
+								tailscaleIp: p.telemetry?.tailscaleIp ?? d.tailscaleIp,
+								broadcastIp: p.telemetry?.broadcastIp ?? d.broadcastIp,
 							};
 						})
 					);
@@ -239,6 +242,9 @@ export default function PulseCloudDashboard() {
 										online: p.online,
 										lastSeenAt: p.lastSeenAt,
 										telemetry: p.telemetry ?? d.telemetry,
+										lanIp: p.telemetry?.lanIp ?? d.lanIp,
+										tailscaleIp: p.telemetry?.tailscaleIp ?? d.tailscaleIp,
+										broadcastIp: p.telemetry?.broadcastIp ?? d.broadcastIp,
 									}
 								: d
 						)
@@ -404,6 +410,16 @@ export default function PulseCloudDashboard() {
 		try {
 			const res = await clientRef.current.scanSite(targetSite);
 			setScanResults(res.devices);
+			// Reflect any DHCP IP updates discovered by the remote bridge
+			const ipByMac = new Map(res.devices.filter((d) => d.ip).map((d) => [d.macAddress.toUpperCase(), d.ip]));
+			if (ipByMac.size > 0) {
+				setDevices((prev) =>
+					prev.map((d) => {
+						const freshIp = ipByMac.get(d.macAddress.toUpperCase());
+						return freshIp && freshIp !== d.lanIp ? { ...d, lanIp: freshIp } : d;
+					})
+				);
+			}
 		} catch (err) {
 			showToast('err', err instanceof Error ? err.message : 'Remote LAN scan failed');
 		} finally {

@@ -35,14 +35,26 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 		return NextResponse.json({ error: body.error || 'Remote LAN scan failed' }, { status: status >= 400 ? status : 502 });
 	}
 
-	const savedDevices = await DeviceModel.find({ userId: auth.userId }).select('macAddress');
-	const savedMacs = new Set(savedDevices.map((d) => d.macAddress.toUpperCase()));
+	const savedDevices = await DeviceModel.find({ userId: auth.userId }).select('_id macAddress lanIp');
+	const savedByMac = new Map(savedDevices.map((d) => [d.macAddress.toUpperCase(), d]));
 
 	const rawDevices = (body.data as { devices?: DiscoveredLanDevice[] } | undefined)?.devices ?? [];
 
+	// Auto-update stored LAN IP for any saved device whose MAC moved after a DHCP lease change
+	const ipUpdates: Array<Promise<unknown>> = [];
+	for (const discovered of rawDevices) {
+		const saved = savedByMac.get(discovered.macAddress.toUpperCase());
+		if (saved && discovered.ip && saved.lanIp !== discovered.ip) {
+			ipUpdates.push(DeviceModel.updateOne({ _id: saved._id }, { $set: { lanIp: discovered.ip } }).exec());
+		}
+	}
+	if (ipUpdates.length > 0) {
+		await Promise.allSettled(ipUpdates);
+	}
+
 	const devices: DiscoveredLanDevice[] = rawDevices.map((d) => ({
 		...d,
-		alreadySaved: savedMacs.has(d.macAddress.toUpperCase()),
+		alreadySaved: savedByMac.has(d.macAddress.toUpperCase()),
 	}));
 
 	return NextResponse.json({

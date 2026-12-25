@@ -324,7 +324,7 @@ export default function DesktopAppPage() {
 		const localMac = systemInfoRef.current?.netInfo?.macAddress?.toUpperCase();
 		const localIps = new Set([systemInfoRef.current?.netInfo?.lanIp].filter((x): x is string => Boolean(x)));
 
-		const targets: Array<{ deviceId: string; ip: string; ports?: number[] }> = [];
+		const targets: Array<{ deviceId: string; ip?: string; macAddress?: string; ports?: number[] }> = [];
 		const selfIds = new Set<string>();
 
 		for (const d of list) {
@@ -334,9 +334,9 @@ export default function DesktopAppPage() {
 				continue;
 			}
 			const ip = d.lanIp || d.tailscaleIp;
-			if (!ip) continue;
+			if (!ip && !d.macAddress) continue;
 			const ports = [d.sshPort || 22, d.rdpPort || 3389, 80, 135, 443, 445, 5000, 8080];
-			targets.push({ deviceId: d.id, ip, ports });
+			targets.push({ deviceId: d.id, ip, macAddress: d.macAddress, ports });
 		}
 
 		if (targets.length === 0 && selfIds.size === 0) return;
@@ -346,6 +346,7 @@ export default function DesktopAppPage() {
 			const results = targets.length > 0 ? await window.pulseDesktop.pingDevices(targets) : [];
 			const byId = new Map(results.map((r) => [r.deviceId, r]));
 			const now = new Date().toISOString();
+			const cloudIpSyncs: Array<{ id: string; lanIp: string }> = [];
 
 			setPingLatencies((prev) => {
 				const next = { ...prev };
@@ -358,16 +359,29 @@ export default function DesktopAppPage() {
 				let changed = false;
 				const updated = prev.map((d) => {
 					if (selfIds.has(d.id)) {
-						if (!d.online) changed = true;
-						return { ...d, online: true, lastSeenAt: now };
+						const localIp = systemInfoRef.current?.netInfo?.lanIp;
+						const ipChanged = Boolean(localIp && localIp !== d.lanIp);
+						if (!d.online || ipChanged) changed = true;
+						if (ipChanged && localIp && !d.id.startsWith('local_')) {
+							cloudIpSyncs.push({ id: d.id, lanIp: localIp });
+						}
+						return { ...d, online: true, lanIp: localIp || d.lanIp, lastSeenAt: now };
 					}
 					const res = byId.get(d.id);
 					if (!res) return d;
+					const nextLanIp = res.resolvedIp && res.resolvedIp !== d.lanIp ? res.resolvedIp : d.lanIp;
+					if (nextLanIp !== d.lanIp && nextLanIp) {
+						changed = true;
+						if (!d.id.startsWith('local_')) {
+							cloudIpSyncs.push({ id: d.id, lanIp: nextLanIp });
+						}
+					}
 					// For managed devices with live cloud relay presence, keep online=true if relay says online
 					const nextOnline = d.kind === 'managed' && d.online && !res.online ? true : res.online;
 					if (d.online !== nextOnline) changed = true;
 					return {
 						...d,
+						lanIp: nextLanIp,
 						online: nextOnline,
 						lastSeenAt: nextOnline ? now : d.lastSeenAt,
 					};
@@ -375,6 +389,12 @@ export default function DesktopAppPage() {
 				if (changed) persistLocalDevices(updated);
 				return updated;
 			});
+
+			if (cloudIpSyncs.length > 0 && clientRef.current.getToken()) {
+				for (const upd of cloudIpSyncs) {
+					void clientRef.current.updateDevice(upd.id, { lanIp: upd.lanIp }).catch(() => {});
+				}
+			}
 		} catch {
 			// ignore transient ping errors
 		} finally {
@@ -385,7 +405,7 @@ export default function DesktopAppPage() {
 	const handlePingDevice = useCallback(
 		async (device: Device) => {
 			const ip = device.lanIp || device.tailscaleIp;
-			if (!ip) {
+			if (!ip && !device.macAddress) {
 				showToast('err', t('toast.pingNoIp', { name: device.name }));
 				return;
 			}
@@ -394,19 +414,35 @@ export default function DesktopAppPage() {
 			setPingingIds((prev) => ({ ...prev, [device.id]: true }));
 			try {
 				const ports = [device.sshPort || 22, device.rdpPort || 3389, 80, 135, 443, 445, 5000, 8080];
-				const [res] = await window.pulseDesktop.pingDevices([{ deviceId: device.id, ip, ports }]);
+				const [res] = await window.pulseDesktop.pingDevices([{ deviceId: device.id, ip, macAddress: device.macAddress, ports, forceSweep: true }]);
 				const online = Boolean(res?.online);
+				const resolvedIp = res?.resolvedIp;
+				const ipUpdated = Boolean(resolvedIp && resolvedIp !== device.lanIp);
 				const now = new Date().toISOString();
 
 				setPingLatencies((prev) => ({ ...prev, [device.id]: online ? res?.latencyMs : undefined }));
 				setDevices((prev) => {
-					const next = prev.map((d) => (d.id === device.id ? { ...d, online, lastSeenAt: online ? now : d.lastSeenAt } : d));
+					const next = prev.map((d) =>
+						d.id === device.id
+							? {
+									...d,
+									lanIp: ipUpdated && resolvedIp ? resolvedIp : d.lanIp,
+									online,
+									lastSeenAt: online ? now : d.lastSeenAt,
+								}
+							: d
+					);
 					persistLocalDevices(next);
 					return next;
 				});
 
+				if (ipUpdated && resolvedIp && !device.id.startsWith('local_') && clientRef.current.getToken()) {
+					void clientRef.current.updateDevice(device.id, { lanIp: resolvedIp }).catch(() => {});
+				}
+
 				if (online) {
-					showToast('ok', typeof res?.latencyMs === 'number' ? t('toast.pingOnline', { name: device.name, ms: res.latencyMs }) : t('toast.pingOnlineNoMs', { name: device.name }));
+					const baseMsg = typeof res?.latencyMs === 'number' ? t('toast.pingOnline', { name: device.name, ms: res.latencyMs }) : t('toast.pingOnlineNoMs', { name: device.name });
+					showToast('ok', ipUpdated && resolvedIp ? `${baseMsg} • IP → ${resolvedIp}` : baseMsg);
 				} else {
 					showToast('err', t('toast.pingOffline', { name: device.name }));
 				}
@@ -623,12 +659,34 @@ export default function DesktopAppPage() {
 						prev.map((d) => {
 							const p = map.get(d.id);
 							if (!p) return d.kind === 'managed' ? { ...d, online: false } : d;
-							return { ...d, online: p.online, lastSeenAt: p.lastSeenAt, telemetry: p.telemetry ?? d.telemetry };
+							return {
+								...d,
+								online: p.online,
+								lastSeenAt: p.lastSeenAt,
+								telemetry: p.telemetry ?? d.telemetry,
+								lanIp: p.telemetry?.lanIp ?? d.lanIp,
+								tailscaleIp: p.telemetry?.tailscaleIp ?? d.tailscaleIp,
+								broadcastIp: p.telemetry?.broadcastIp ?? d.broadcastIp,
+							};
 						})
 					);
 				} else if (msg.type === 'presence:update') {
 					const p = msg.device;
-					setDevices((prev) => prev.map((d) => (d.id === p.deviceId ? { ...d, online: p.online, lastSeenAt: p.lastSeenAt, telemetry: p.telemetry ?? d.telemetry } : d)));
+					setDevices((prev) =>
+						prev.map((d) =>
+							d.id === p.deviceId
+								? {
+										...d,
+										online: p.online,
+										lastSeenAt: p.lastSeenAt,
+										telemetry: p.telemetry ?? d.telemetry,
+										lanIp: p.telemetry?.lanIp ?? d.lanIp,
+										tailscaleIp: p.telemetry?.tailscaleIp ?? d.tailscaleIp,
+										broadcastIp: p.telemetry?.broadcastIp ?? d.broadcastIp,
+									}
+								: d
+						)
+					);
 				}
 			},
 			undefined,
@@ -922,11 +980,17 @@ export default function DesktopAppPage() {
 	};
 
 	const handleWake = async (device: Device, preferLocal: boolean) => {
+		const schedulePostWakeResolve = () => {
+			if (!window.pulseDesktop) return;
+			setTimeout(() => void runPingBatch([device]), 10_000);
+			setTimeout(() => void runPingBatch([device]), 25_000);
+		};
 		try {
 			if (!user || preferLocal) {
 				if (window.pulseDesktop) {
 					await window.pulseDesktop.sendLocalWol(device.macAddress, device.broadcastIp);
 					showToast('ok', t('toast.wakeLocalSent', { name: device.name }));
+					schedulePostWakeResolve();
 					return;
 				}
 			}
@@ -936,6 +1000,7 @@ export default function DesktopAppPage() {
 			}
 			const res = await clientRef.current.wakeDevice(device, { preferLocal });
 			showToast('ok', res.route === 'local' ? t('toast.wakeLocalSent', { name: device.name }) : res.message || t('toast.wakeRelaySent', { name: device.name }));
+			schedulePostWakeResolve();
 		} catch (err) {
 			showToast('err', err instanceof Error ? err.message : 'Wake failed');
 		}
@@ -984,6 +1049,29 @@ export default function DesktopAppPage() {
 			}
 
 			setScanResults(found);
+
+			// Automatically refresh stored LAN IPs for any saved devices that moved after DHCP
+			const ipByMac = new Map(found.filter((item) => item.ip).map((item) => [item.macAddress.toUpperCase(), item.ip]));
+			if (ipByMac.size > 0) {
+				const cloudSyncs: Array<{ id: string; lanIp: string }> = [];
+				setDevices((prev) => {
+					let changed = false;
+					const next = prev.map((d) => {
+						const freshIp = ipByMac.get(d.macAddress.toUpperCase());
+						if (!freshIp || freshIp === d.lanIp) return d;
+						changed = true;
+						if (user && !d.id.startsWith('local_')) {
+							cloudSyncs.push({ id: d.id, lanIp: freshIp });
+						}
+						return { ...d, lanIp: freshIp };
+					});
+					if (changed) persistLocalDevices(next);
+					return changed ? next : prev;
+				});
+				for (const upd of cloudSyncs) {
+					void clientRef.current.updateDevice(upd.id, { lanIp: upd.lanIp }).catch(() => {});
+				}
+			}
 		} catch (err) {
 			showToast('err', err instanceof Error ? err.message : 'Scan failed');
 		} finally {
