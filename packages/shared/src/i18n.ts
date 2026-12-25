@@ -358,6 +358,26 @@ const en = {
 	'toast.mobileCloudWakeMsg': 'In Expo Go, remote Wake-on-LAN (via your Desktop WOL-Bridge) requires Xernerx Cloud Sync. Enable Cloud Sync?',
 	'toast.mobilePowerNeedsCloud': 'Enable Xernerx Cloud Sync to send remote power commands.',
 	'toast.mobileFillNameMac': 'Enter at least a name and valid MAC address.',
+
+	// Live Action Lifecycle
+	'action.wakePending': 'Starting {name}...',
+	'action.wakePill': 'Starting...',
+	'action.wakeDone': '{name} is online!',
+	'action.wakeTimeout': '{name} did not come online yet',
+	'action.shutdownPending': '{name} is shutting down...',
+	'action.shutdownPill': 'Shutting down...',
+	'action.shutdownDone': '{name} is powered off',
+	'action.sleepPending': '{name} is going to sleep...',
+	'action.sleepPill': 'Sleeping...',
+	'action.sleepDone': '{name} is asleep',
+	'action.restartPending': '{name} is restarting...',
+	'action.restartPill': 'Restarting...',
+	'action.restartRebooting': '{name} went offline, starting back up...',
+	'action.restartDone': '{name} has restarted!',
+	'action.sshOpening': 'Opening SSH to {name} ({host})...',
+	'action.vscodeOpening': 'Opening VS Code for {name} ({host})...',
+	'action.rdpOpening': 'Opening Remote Desktop to {name} ({host})...',
+	'action.pingPending': 'Pinging {name}...',
 } as const;
 
 export type PulseTranslationKey = keyof typeof en;
@@ -697,6 +717,26 @@ const nl: Record<PulseTranslationKey, string> = {
 	'toast.mobileCloudWakeMsg': 'In Expo Go vereist Wake-on-LAN op afstand (via je Desktop WOL-Bridge) Xernerx Cloud Sync. Wil je Cloud Sync aanzetten?',
 	'toast.mobilePowerNeedsCloud': 'Zet Xernerx Cloud Sync aan voor Power-commando’s.',
 	'toast.mobileFillNameMac': 'Vul minimaal een naam en geldig MAC-adres in.',
+
+	// Live Action Lifecycle
+	'action.wakePending': '{name} wordt opgestart...',
+	'action.wakePill': 'Start op...',
+	'action.wakeDone': '{name} is online!',
+	'action.wakeTimeout': '{name} reageert nog niet',
+	'action.shutdownPending': '{name} sluit af...',
+	'action.shutdownPill': 'Sluit af...',
+	'action.shutdownDone': '{name} is uit',
+	'action.sleepPending': '{name} gaat in slaapstand...',
+	'action.sleepPill': 'Slaapstand...',
+	'action.sleepDone': '{name} staat in slaapstand',
+	'action.restartPending': '{name} start opnieuw op...',
+	'action.restartPill': 'Herstart...',
+	'action.restartRebooting': '{name} is uit, start weer op...',
+	'action.restartDone': '{name} is opnieuw opgestart!',
+	'action.sshOpening': 'SSH openen naar {name} ({host})...',
+	'action.vscodeOpening': 'VS Code openen voor {name} ({host})...',
+	'action.rdpOpening': 'Remote Desktop openen naar {name} ({host})...',
+	'action.pingPending': 'Pingen naar {name}...',
 };
 
 export const PULSE_DICTIONARIES: Record<PulseLocale, Record<PulseTranslationKey, string>> = {

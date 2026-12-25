@@ -136,7 +136,9 @@ export default function PulseCloudDashboard() {
 	const [sites, setSites] = useState<NetworkSite[]>([]);
 	const [devices, setDevices] = useState<Device[]>([]);
 	const [loadingData, setLoadingData] = useState(false);
-	const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+	const [toast, setToast] = useState<{ type: 'ok' | 'err' | 'pending'; text: string } | null>(null);
+	const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const [pendingActions, setPendingActions] = useState<Record<string, { action: 'wake' | PowerAction; name: string; phase: 'starting' | 'rebooting'; startedAt: number }>>({});
 
 	// Confirm dialog (replaces window.confirm)
 	const [confirmDialog, setConfirmDialog] = useState<{
@@ -166,12 +168,97 @@ export default function PulseCloudDashboard() {
 	const [scanning, setScanning] = useState(false);
 	const [scanResults, setScanResults] = useState<DiscoveredLanDevice[]>([]);
 
-	const showToast = useCallback((type: 'ok' | 'err', text: string) => {
+	const showToast = useCallback((type: 'ok' | 'err' | 'pending', text: string) => {
+		if (toastTimerRef.current) {
+			clearTimeout(toastTimerRef.current);
+			toastTimerRef.current = null;
+		}
 		setToast({ type, text });
-		setTimeout(() => {
-			setToast((prev) => (prev?.text === text ? null : prev));
-		}, 4500);
+		if (type !== 'pending') {
+			toastTimerRef.current = setTimeout(() => {
+				setToast((prev) => (prev?.text === text ? null : prev));
+			}, 4500);
+		}
 	}, []);
+
+	const getPendingActionLabel = useCallback(
+		(deviceId: string): string | undefined => {
+			const entry = pendingActions[deviceId];
+			if (!entry) return undefined;
+			if (entry.action === 'wake') return t('action.wakePill');
+			if (entry.action === 'shutdown') return t('action.shutdownPill');
+			if (entry.action === 'sleep') return t('action.sleepPill');
+			return t('action.restartPill');
+		},
+		[pendingActions, t]
+	);
+
+	useEffect(() => {
+		const entries = Object.entries(pendingActions);
+		if (entries.length === 0) return;
+
+		const byId = new Map(devices.map((d) => [d.id, d]));
+		const nextMap: typeof pendingActions = { ...pendingActions };
+		let mutated = false;
+
+		for (const [id, entry] of entries) {
+			const dev = byId.get(id);
+			if (!dev) {
+				delete nextMap[id];
+				mutated = true;
+				continue;
+			}
+			if (entry.action === 'wake' && dev.online) {
+				delete nextMap[id];
+				mutated = true;
+				showToast('ok', t('action.wakeDone', { name: entry.name }));
+			} else if (entry.action === 'shutdown' && !dev.online) {
+				delete nextMap[id];
+				mutated = true;
+				showToast('ok', t('action.shutdownDone', { name: entry.name }));
+			} else if (entry.action === 'sleep' && !dev.online) {
+				delete nextMap[id];
+				mutated = true;
+				showToast('ok', t('action.sleepDone', { name: entry.name }));
+			} else if (entry.action === 'restart') {
+				if (entry.phase === 'starting' && !dev.online) {
+					nextMap[id] = { ...entry, phase: 'rebooting' };
+					mutated = true;
+					showToast('pending', t('action.restartRebooting', { name: entry.name }));
+				} else if (entry.phase === 'rebooting' && dev.online) {
+					delete nextMap[id];
+					mutated = true;
+					showToast('ok', t('action.restartDone', { name: entry.name }));
+				}
+			}
+		}
+
+		if (mutated) {
+			setPendingActions(nextMap);
+		}
+	}, [devices, pendingActions, showToast, t]);
+
+	useEffect(() => {
+		if (Object.keys(pendingActions).length === 0) return;
+		const timer = setInterval(() => {
+			const now = Date.now();
+			setPendingActions((prev) => {
+				let changed = false;
+				const next = { ...prev };
+				for (const [id, entry] of Object.entries(prev)) {
+					if (now - entry.startedAt > 90_000) {
+						delete next[id];
+						changed = true;
+						if (entry.action === 'wake') {
+							showToast('err', t('action.wakeTimeout', { name: entry.name }));
+						}
+					}
+				}
+				return changed ? next : prev;
+			});
+		}, 5000);
+		return () => clearInterval(timer);
+	}, [pendingActions, showToast, t]);
 
 	const refreshData = useCallback(async () => {
 		setLoadingData(true);
@@ -354,10 +441,19 @@ export default function PulseCloudDashboard() {
 	};
 
 	const handleWake = async (device: Device) => {
+		setPendingActions((prev) => ({
+			...prev,
+			[device.id]: { action: 'wake', name: device.name, phase: 'starting', startedAt: Date.now() },
+		}));
+		showToast('pending', t('action.wakePending', { name: device.name }));
 		try {
-			const res = await clientRef.current.wakeDevice(device);
-			showToast('ok', res.message || t('toast.wakeRelaySent', { name: device.name }));
+			await clientRef.current.wakeDevice(device);
 		} catch (err) {
+			setPendingActions((prev) => {
+				const next = { ...prev };
+				delete next[device.id];
+				return next;
+			});
 			showToast('err', err instanceof Error ? err.message : 'Wake-on-LAN failed');
 		}
 	};
@@ -370,10 +466,25 @@ export default function PulseCloudDashboard() {
 			danger: action === 'shutdown',
 			onConfirm: async () => {
 				setConfirmDialog(null);
+				const pendingMsg =
+					action === 'shutdown'
+						? t('action.shutdownPending', { name: device.name })
+						: action === 'sleep'
+							? t('action.sleepPending', { name: device.name })
+							: t('action.restartPending', { name: device.name });
+				setPendingActions((prev) => ({
+					...prev,
+					[device.id]: { action, name: device.name, phase: 'starting', startedAt: Date.now() },
+				}));
+				showToast('pending', pendingMsg);
 				try {
-					const res = await clientRef.current.sendPowerAction(device.id, action);
-					showToast('ok', res.message || t('toast.powerSent', { action, name: device.name }));
+					await clientRef.current.sendPowerAction(device.id, action);
 				} catch (err) {
+					setPendingActions((prev) => {
+						const next = { ...prev };
+						delete next[device.id];
+						return next;
+					});
 					showToast('err', err instanceof Error ? err.message : 'Power action failed');
 				}
 			},
@@ -795,6 +906,7 @@ export default function PulseCloudDashboard() {
 													osLabel={osLabels[device.os]}
 													deviceTypeLabel={deviceTypeLabels[device.deviceType]}
 													wakeLabel={t('devices.wakeCloud')}
+													pendingActionLabel={getPendingActionLabel(device.id)}
 													showPowerControls={device.kind === 'managed'}
 													showSsh
 													showVscode
@@ -802,12 +914,15 @@ export default function PulseCloudDashboard() {
 													onWake={() => handleWake(device)}
 													onPower={(action) => requestPower(device, action)}
 													onSsh={(host) => {
+														showToast('ok', t('action.sshOpening', { name: device.name, host }));
 														window.location.href = `ssh://${device.sshUser ? `${device.sshUser}@` : ''}${host}:${device.sshPort}`;
 													}}
 													onVscode={(host) => {
+														showToast('ok', t('action.vscodeOpening', { name: device.name, host }));
 														window.location.href = `vscode://vscode-remote/ssh-remote+${device.sshUser ? `${device.sshUser}@` : ''}${host}/`;
 													}}
 													onRdp={(host) => {
+														showToast('ok', t('action.rdpOpening', { name: device.name, host }));
 														window.location.href = `rdp://${host}:${device.rdpPort}`;
 													}}
 													onDelete={() => requestDeleteDevice(device)}

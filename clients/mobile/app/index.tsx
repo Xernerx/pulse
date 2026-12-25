@@ -1,6 +1,6 @@
 /** @format */
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
@@ -68,6 +68,7 @@ export default function MobileDashboardScreen() {
 	const [openInfoIds, setOpenInfoIds] = useState<Record<string, boolean>>({});
 	const [pingMsMap, setPingMsMap] = useState<Record<string, number | undefined>>({});
 	const [pingingMap, setPingingMap] = useState<Record<string, boolean>>({});
+	const [pendingActions, setPendingActions] = useState<Record<string, { action: 'wake' | PowerAction; name: string; phase: 'starting' | 'rebooting'; startedAt: number }>>({});
 
 	const [confirmModal, setConfirmModal] = useState<{
 		title: string;
@@ -86,6 +87,89 @@ export default function MobileDashboardScreen() {
 
 	const activeSiteName = selectedSiteId !== 'all' ? siteById.get(selectedSiteId)?.name : null;
 
+	const getPendingActionLabel = useCallback(
+		(deviceId: string): string | undefined => {
+			const entry = pendingActions[deviceId];
+			if (!entry) return undefined;
+			if (entry.action === 'wake') return t('action.wakePill');
+			if (entry.action === 'shutdown') return t('action.shutdownPill');
+			if (entry.action === 'sleep') return t('action.sleepPill');
+			return t('action.restartPill');
+		},
+		[pendingActions, t]
+	);
+
+	useEffect(() => {
+		const entries = Object.entries(pendingActions);
+		if (entries.length === 0) return;
+
+		const byId = new Map(devices.map((d) => [d.id, d]));
+		const nextMap: typeof pendingActions = { ...pendingActions };
+		let mutated = false;
+
+		for (const [id, entry] of entries) {
+			const dev = byId.get(id);
+			if (!dev) {
+				delete nextMap[id];
+				mutated = true;
+				continue;
+			}
+			if (entry.action === 'wake' && dev.online) {
+				delete nextMap[id];
+				mutated = true;
+				void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+				showToast('ok', t('action.wakeDone', { name: entry.name }));
+			} else if (entry.action === 'shutdown' && !dev.online) {
+				delete nextMap[id];
+				mutated = true;
+				void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+				showToast('ok', t('action.shutdownDone', { name: entry.name }));
+			} else if (entry.action === 'sleep' && !dev.online) {
+				delete nextMap[id];
+				mutated = true;
+				void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+				showToast('ok', t('action.sleepDone', { name: entry.name }));
+			} else if (entry.action === 'restart') {
+				if (entry.phase === 'starting' && !dev.online) {
+					nextMap[id] = { ...entry, phase: 'rebooting' };
+					mutated = true;
+					showToast('pending', t('action.restartRebooting', { name: entry.name }));
+				} else if (entry.phase === 'rebooting' && dev.online) {
+					delete nextMap[id];
+					mutated = true;
+					void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+					showToast('ok', t('action.restartDone', { name: entry.name }));
+				}
+			}
+		}
+
+		if (mutated) {
+			setPendingActions(nextMap);
+		}
+	}, [devices, pendingActions, showToast, t]);
+
+	useEffect(() => {
+		if (Object.keys(pendingActions).length === 0) return;
+		const timer = setInterval(() => {
+			const now = Date.now();
+			setPendingActions((prev) => {
+				let changed = false;
+				const next = { ...prev };
+				for (const [id, entry] of Object.entries(prev)) {
+					if (now - entry.startedAt > 90_000) {
+						delete next[id];
+						changed = true;
+						if (entry.action === 'wake') {
+							showToast('err', t('action.wakeTimeout', { name: entry.name }));
+						}
+					}
+				}
+				return changed ? next : prev;
+			});
+		}, 5000);
+		return () => clearInterval(timer);
+	}, [pendingActions, showToast, t]);
+
 	const toggleInfo = (deviceId: string) => {
 		void Haptics.selectionAsync().catch(() => {});
 		setOpenInfoIds((prev) => ({ ...prev, [deviceId]: !prev[deviceId] }));
@@ -98,6 +182,7 @@ export default function MobileDashboardScreen() {
 			return;
 		}
 		setPingingMap((prev) => ({ ...prev, [device.id]: true }));
+		showToast('pending', t('action.pingPending', { name: device.name }));
 		try {
 			const res = await quickProbeHost(host);
 			if (res.reachable) {
@@ -126,11 +211,19 @@ export default function MobileDashboardScreen() {
 			});
 			return;
 		}
+		setPendingActions((prev) => ({
+			...prev,
+			[device.id]: { action: 'wake', name: device.name, phase: 'starting', startedAt: Date.now() },
+		}));
+		showToast('pending', t('action.wakePending', { name: device.name }));
 		try {
-			const res = await client.wakeDevice(device);
-			await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-			showToast('ok', res.message || t('toast.wakeRelaySent', { name: device.name }));
+			await client.wakeDevice(device);
 		} catch (err) {
+			setPendingActions((prev) => {
+				const next = { ...prev };
+				delete next[device.id];
+				return next;
+			});
 			await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
 			showToast('err', err instanceof Error ? err.message : 'Wake failed');
 		}
@@ -148,11 +241,26 @@ export default function MobileDashboardScreen() {
 			danger: action === 'shutdown',
 			onConfirm: async () => {
 				setConfirmModal(null);
+				const pendingMsg =
+					action === 'shutdown'
+						? t('action.shutdownPending', { name: device.name })
+						: action === 'sleep'
+							? t('action.sleepPending', { name: device.name })
+							: t('action.restartPending', { name: device.name });
+				setPendingActions((prev) => ({
+					...prev,
+					[device.id]: { action, name: device.name, phase: 'starting', startedAt: Date.now() },
+				}));
+				showToast('pending', pendingMsg);
 				try {
 					await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
 					await client.sendPowerAction(device.id, action);
-					showToast('ok', t('toast.powerSent', { action, name: device.name }));
 				} catch (err) {
+					setPendingActions((prev) => {
+						const next = { ...prev };
+						delete next[device.id];
+						return next;
+					});
 					showToast('err', err instanceof Error ? err.message : 'Power failed');
 				}
 			},
@@ -243,11 +351,18 @@ export default function MobileDashboardScreen() {
 								{/* Floating Top Controls: Status Pill (left) + `i` Info & Delete (right) */}
 								<View style={styles.heroTopBar}>
 									<View style={styles.heroLeftPills}>
-										<View style={styles.statusPill}>
-											<View style={[styles.statusDot, { backgroundColor: isOnline ? palette.accentGreen : '#71717a' }]} />
-											<Text style={styles.statusPillText}>{isOnline ? t('common.online') : t('common.offline')}</Text>
-											{typeof pingMs === 'number' && <Text style={styles.pingBadgeText}>{pingMs} ms</Text>}
-										</View>
+										{getPendingActionLabel(device.id) ? (
+											<View style={[styles.statusPill, { borderColor: palette.accent }]}>
+												<ActivityIndicator size="small" color={palette.accent} style={{ transform: [{ scale: 0.65 }], marginHorizontal: -3 }} />
+												<Text style={styles.statusPillText}>{getPendingActionLabel(device.id)}</Text>
+											</View>
+										) : (
+											<View style={styles.statusPill}>
+												<View style={[styles.statusDot, { backgroundColor: isOnline ? palette.accentGreen : '#71717a' }]} />
+												<Text style={styles.statusPillText}>{isOnline ? t('common.online') : t('common.offline')}</Text>
+												{typeof pingMs === 'number' && <Text style={styles.pingBadgeText}>{pingMs} ms</Text>}
+											</View>
+										)}
 										{device.capabilities.wolBridge && (
 											<View style={styles.bridgePill}>
 												<Text style={styles.bridgePillText}>{t('devices.bridge')}</Text>
@@ -403,27 +518,28 @@ export default function MobileDashboardScreen() {
 											{host ? (
 												<>
 													<Pressable
-														onPress={() =>
-															Linking.openURL(`ssh://${device.sshUser ? `${device.sshUser}@` : ''}${host}:${device.sshPort}`).catch(() =>
-																showToast('ok', `SSH: ssh ${host}`)
-															)
-														}
+														onPress={() => {
+															showToast('ok', t('action.sshOpening', { name: device.name, host }));
+															void Linking.openURL(`ssh://${device.sshUser ? `${device.sshUser}@` : ''}${host}:${device.sshPort}`).catch(() => {});
+														}}
 														style={[styles.compactPill, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
 													>
 														<Text style={[styles.compactPillText, { color: palette.text }]}>SSH</Text>
 													</Pressable>
 													<Pressable
-														onPress={() =>
-															Linking.openURL(`vscode://vscode-remote/ssh-remote+${device.sshUser ? `${device.sshUser}@` : ''}${host}/`).catch(() =>
-																showToast('ok', `VS Code: ${host}`)
-															)
-														}
+														onPress={() => {
+															showToast('ok', t('action.vscodeOpening', { name: device.name, host }));
+															void Linking.openURL(`vscode://vscode-remote/ssh-remote+${device.sshUser ? `${device.sshUser}@` : ''}${host}/`).catch(() => {});
+														}}
 														style={[styles.compactPill, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
 													>
 														<Text style={[styles.compactPillText, { color: palette.text }]}>Code</Text>
 													</Pressable>
 													<Pressable
-														onPress={() => Linking.openURL(`rdp://${host}:${device.rdpPort}`).catch(() => showToast('ok', `RDP: ${host}:${device.rdpPort}`))}
+														onPress={() => {
+															showToast('ok', t('action.rdpOpening', { name: device.name, host }));
+															void Linking.openURL(`rdp://${host}:${device.rdpPort}`).catch(() => {});
+														}}
 														style={[styles.compactPill, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
 													>
 														<Text style={[styles.compactPillText, { color: palette.text }]}>RDP</Text>

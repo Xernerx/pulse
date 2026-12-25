@@ -3,7 +3,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Activity, Code2, Cpu, Globe, HardDrive, Info, Laptop, Lock, Monitor, Moon, Power, RotateCw, Server, Shield, Terminal, Trash2, X, Zap } from 'lucide-react';
+import { Activity, Code2, Cpu, Globe, HardDrive, Info, Laptop, Loader2, Lock, Monitor, Moon, Power, RotateCw, Server, Shield, Terminal, Trash2, X, Zap } from 'lucide-react';
 import type { Device, PowerAction, PulseTranslator } from '@xernerx/pulse-shared';
 
 export interface DeviceTileProps {
@@ -15,6 +15,7 @@ export interface DeviceTileProps {
 	showPowerControls?: boolean;
 	pingMs?: number;
 	isPinging?: boolean;
+	pendingActionLabel?: string;
 	showSsh?: boolean;
 	showVscode?: boolean;
 	showRdp?: boolean;
@@ -99,6 +100,7 @@ export function DeviceTile({
 	showPowerControls = false,
 	pingMs,
 	isPinging = false,
+	pendingActionLabel,
 	showSsh = false,
 	showVscode = false,
 	showRdp = false,
@@ -172,11 +174,18 @@ export function DeviceTile({
 				{/* Floating Top Bar: Status Pill (Left) + Info & Delete (Right) */}
 				<div className="absolute inset-x-3 top-3 z-20 flex items-center justify-between gap-2">
 					<div className="flex min-w-0 items-center gap-1.5">
-						<span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/55 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-md">
-							<span className={`h-2 w-2 rounded-full ${device.online ? 'bg-[var(--accent-green)] shadow-[0_0_8px_var(--accent-green)]' : 'bg-zinc-500'}`} />
-							<span>{device.online ? t('common.online') : t('common.offline')}</span>
-							{typeof pingMs === 'number' && device.online && <span className="font-mono text-[10px] text-emerald-300">{pingMs} ms</span>}
-						</span>
+						{pendingActionLabel ? (
+							<span className="inline-flex items-center gap-1.5 rounded-full border border-(--accent)/55 bg-black/70 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-md">
+								<Loader2 className="h-3 w-3 animate-spin text-(--accent)" />
+								<span>{pendingActionLabel}</span>
+							</span>
+						) : (
+							<span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/55 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-md">
+								<span className={`h-2 w-2 rounded-full ${device.online ? 'bg-[var(--accent-green)] shadow-[0_0_8px_var(--accent-green)]' : 'bg-zinc-500'}`} />
+								<span>{device.online ? t('common.online') : t('common.offline')}</span>
+								{typeof pingMs === 'number' && device.online && <span className="font-mono text-[10px] text-emerald-300">{pingMs} ms</span>}
+							</span>
+						)}
 
 						{device.capabilities.wolBridge && (
 							<span

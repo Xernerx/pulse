@@ -3,7 +3,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Search, X } from 'lucide-react';
+import { AlertCircle, Check, CheckCircle2, ChevronDown, Loader2, Search, X } from 'lucide-react';
 import { applySystemTheme } from './theme';
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
@@ -288,18 +288,28 @@ export function ConfirmModal({
 	);
 }
 
-export function ToastBanner({ toast }: { toast: { type: 'ok' | 'err'; text: string } | null }) {
+export type ToastVariant = 'ok' | 'err' | 'pending';
+
+export function ToastBanner({ toast }: { toast: { type: ToastVariant; text: string } | null }) {
 	if (!toast) return null;
+	const variantClasses =
+		toast.type === 'pending'
+			? 'border-(--accent)/45 bg-(--foreground)/95 text-(--text)'
+			: toast.type === 'ok'
+				? 'border-[var(--accent-green)]/40 bg-(--foreground)/95 text-[var(--accent-green)]'
+				: 'border-[var(--accent-red)]/40 bg-(--foreground)/95 text-[var(--accent-red)]';
+
 	return (
 		<div className="fixed bottom-5 right-5 z-[60]">
-			<div
-				className={`rounded-2xl border px-4 py-3 text-sm font-semibold shadow-2xl backdrop-blur-xl ${
-					toast.type === 'ok'
-						? 'border-[var(--accent-green)]/40 bg-(--foreground)/95 text-[var(--accent-green)]'
-						: 'border-[var(--accent-red)]/40 bg-(--foreground)/95 text-[var(--accent-red)]'
-				}`}
-			>
-				{toast.text}
+			<div className={`flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-sm font-semibold shadow-2xl backdrop-blur-xl ${variantClasses}`}>
+				{toast.type === 'pending' ? (
+					<Loader2 className="h-4 w-4 shrink-0 animate-spin text-(--accent)" />
+				) : toast.type === 'ok' ? (
+					<CheckCircle2 className="h-4 w-4 shrink-0" />
+				) : (
+					<AlertCircle className="h-4 w-4 shrink-0" />
+				)}
+				<span>{toast.text}</span>
 			</div>
 		</div>
 	);

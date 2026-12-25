@@ -1,7 +1,7 @@
 /** @format */
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { usePathname, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -25,7 +25,7 @@ interface PulseSidebarContextValue {
 	openCommandPalette: () => void;
 	openAddDevice: () => void;
 	openAddSite: () => void;
-	showToast: (type: 'ok' | 'err', text: string) => void;
+	showToast: (type: 'ok' | 'err' | 'pending', text: string) => void;
 }
 
 const PulseSidebarContext = createContext<PulseSidebarContextValue | null>(null);
@@ -235,13 +235,22 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 	const [commandOpen, setCommandOpen] = useState(false);
 	const [addDeviceOpen, setAddDeviceOpen] = useState(false);
 	const [addSiteOpen, setAddSiteOpen] = useState(false);
-	const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+	const [toast, setToast] = useState<{ type: 'ok' | 'err' | 'pending'; text: string } | null>(null);
 	const [cloudWakePrompt, setCloudWakePrompt] = useState(false);
 	const progress = useRef(new Animated.Value(0)).current;
+	const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-	const showToast = useCallback((type: 'ok' | 'err', text: string) => {
+	const showToast = useCallback((type: 'ok' | 'err' | 'pending', text: string) => {
+		if (toastTimerRef.current) {
+			clearTimeout(toastTimerRef.current);
+			toastTimerRef.current = null;
+		}
 		setToast({ type, text });
-		setTimeout(() => setToast((prev) => (prev?.text === text ? null : prev)), 4000);
+		if (type !== 'pending') {
+			toastTimerRef.current = setTimeout(() => {
+				setToast((prev) => (prev?.text === text ? null : prev));
+			}, 4500);
+		}
 	}, []);
 
 	const open = useCallback(() => {
@@ -680,11 +689,15 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 							styles.globalToast,
 							{
 								backgroundColor: palette.foreground,
-								borderColor: toast.type === 'ok' ? palette.accentGreen : palette.accentRed,
+								borderColor: toast.type === 'pending' ? palette.accent : toast.type === 'ok' ? palette.accentGreen : palette.accentRed,
+								flexDirection: 'row',
+								alignItems: 'center',
+								gap: 8,
 							},
 						]}
 					>
-						<Text style={[styles.globalToastText, { color: toast.type === 'ok' ? palette.accentGreen : palette.accentRed }]}>{toast.text}</Text>
+						{toast.type === 'pending' && <ActivityIndicator size="small" color={palette.accent} />}
+						<Text style={[styles.globalToastText, { color: toast.type === 'pending' ? palette.text : toast.type === 'ok' ? palette.accentGreen : palette.accentRed }]}>{toast.text}</Text>
 					</View>
 				</View>
 			)}

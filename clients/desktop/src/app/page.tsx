@@ -250,7 +250,9 @@ export default function DesktopAppPage() {
 	const [searchQuery, setSearchQuery] = useState('');
 	const [selectedSiteId, setSelectedSiteId] = useState<string>('all');
 	const [showWizard, setShowWizard] = useState(false);
-	const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+	const [toast, setToast] = useState<{ type: 'ok' | 'err' | 'pending'; text: string } | null>(null);
+	const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const [pendingActions, setPendingActions] = useState<Record<string, { action: 'wake' | PowerAction; name: string; phase: 'starting' | 'rebooting'; startedAt: number }>>({});
 
 	const [confirmDialog, setConfirmDialog] = useState<{
 		title: string;
@@ -303,12 +305,99 @@ export default function DesktopAppPage() {
 		})
 	);
 
-	const showToast = useCallback((type: 'ok' | 'err', text: string) => {
+	const showToast = useCallback((type: 'ok' | 'err' | 'pending', text: string) => {
+		if (toastTimerRef.current) {
+			clearTimeout(toastTimerRef.current);
+			toastTimerRef.current = null;
+		}
 		setToast({ type, text });
-		setTimeout(() => {
-			setToast((prev) => (prev?.text === text ? null : prev));
-		}, 4500);
+		if (type !== 'pending') {
+			toastTimerRef.current = setTimeout(() => {
+				setToast((prev) => (prev?.text === text ? null : prev));
+			}, 4500);
+		}
 	}, []);
+
+	const getPendingActionLabel = useCallback(
+		(deviceId: string): string | undefined => {
+			const entry = pendingActions[deviceId];
+			if (!entry) return undefined;
+			if (entry.action === 'wake') return t('action.wakePill');
+			if (entry.action === 'shutdown') return t('action.shutdownPill');
+			if (entry.action === 'sleep') return t('action.sleepPill');
+			return t('action.restartPill');
+		},
+		[pendingActions, t]
+	);
+
+	// Track live device online transitions to advance action toasts (e.g. "sluit af..." -> "is uit")
+	useEffect(() => {
+		const entries = Object.entries(pendingActions);
+		if (entries.length === 0) return;
+
+		const byId = new Map(devices.map((d) => [d.id, d]));
+		const nextMap: typeof pendingActions = { ...pendingActions };
+		let mutated = false;
+
+		for (const [id, entry] of entries) {
+			const dev = byId.get(id);
+			if (!dev) {
+				delete nextMap[id];
+				mutated = true;
+				continue;
+			}
+			if (entry.action === 'wake' && dev.online) {
+				delete nextMap[id];
+				mutated = true;
+				showToast('ok', t('action.wakeDone', { name: entry.name }));
+			} else if (entry.action === 'shutdown' && !dev.online) {
+				delete nextMap[id];
+				mutated = true;
+				showToast('ok', t('action.shutdownDone', { name: entry.name }));
+			} else if (entry.action === 'sleep' && !dev.online) {
+				delete nextMap[id];
+				mutated = true;
+				showToast('ok', t('action.sleepDone', { name: entry.name }));
+			} else if (entry.action === 'restart') {
+				if (entry.phase === 'starting' && !dev.online) {
+					nextMap[id] = { ...entry, phase: 'rebooting' };
+					mutated = true;
+					showToast('pending', t('action.restartRebooting', { name: entry.name }));
+				} else if (entry.phase === 'rebooting' && dev.online) {
+					delete nextMap[id];
+					mutated = true;
+					showToast('ok', t('action.restartDone', { name: entry.name }));
+				}
+			}
+		}
+
+		if (mutated) {
+			setPendingActions(nextMap);
+		}
+	}, [devices, pendingActions, showToast, t]);
+
+	// Safety cleanup after 90s if a device never transitions
+	useEffect(() => {
+		if (Object.keys(pendingActions).length === 0) return;
+		const timer = setInterval(() => {
+			const now = Date.now();
+			setPendingActions((prev) => {
+				let changed = false;
+				const next = { ...prev };
+				for (const [id, entry] of Object.entries(prev)) {
+					if (now - entry.startedAt > 90_000) {
+						delete next[id];
+						changed = true;
+						if (entry.action === 'wake') {
+							showToast('err', t('action.wakeTimeout', { name: entry.name }));
+						}
+					}
+				}
+				return changed ? next : prev;
+			});
+		}, 5000);
+		return () => clearInterval(timer);
+	}, [pendingActions, showToast, t]);
 
 	useEffect(() => {
 		devicesRef.current = devices;
@@ -412,6 +501,7 @@ export default function DesktopAppPage() {
 			if (!window.pulseDesktop?.pingDevices) return;
 
 			setPingingIds((prev) => ({ ...prev, [device.id]: true }));
+			showToast('pending', t('action.pingPending', { name: device.name }));
 			try {
 				const ports = [device.sshPort || 22, device.rdpPort || 3389, 80, 135, 443, 445, 5000, 8080];
 				const [res] = await window.pulseDesktop.pingDevices([{ deviceId: device.id, ip, macAddress: device.macAddress, ports, forceSweep: true }]);
@@ -455,14 +545,18 @@ export default function DesktopAppPage() {
 		[showToast, t]
 	);
 
+	const hasPendingActions = Object.keys(pendingActions).length > 0;
 	useEffect(() => {
 		if (booting) return;
 		void runPingBatch();
-		const timer = setInterval(() => {
-			void runPingBatch();
-		}, 15000);
+		const timer = setInterval(
+			() => {
+				void runPingBatch();
+			},
+			hasPendingActions ? 3000 : 15000
+		);
 		return () => clearInterval(timer);
-	}, [booting, devices.length, runPingBatch]);
+	}, [booting, devices.length, hasPendingActions, runPingBatch]);
 
 	const refreshCloudData = useCallback(async () => {
 		const [sitesRes, devicesRes] = await Promise.all([clientRef.current.listSites(), clientRef.current.listDevices()]);
@@ -980,17 +1074,21 @@ export default function DesktopAppPage() {
 	};
 
 	const handleWake = async (device: Device, preferLocal: boolean) => {
-		const schedulePostWakeResolve = () => {
+		const startWakeTracking = () => {
+			setPendingActions((prev) => ({
+				...prev,
+				[device.id]: { action: 'wake', name: device.name, phase: 'starting', startedAt: Date.now() },
+			}));
+			showToast('pending', t('action.wakePending', { name: device.name }));
 			if (!window.pulseDesktop) return;
-			setTimeout(() => void runPingBatch([device]), 10_000);
-			setTimeout(() => void runPingBatch([device]), 25_000);
+			setTimeout(() => void runPingBatch([device]), 6_000);
+			setTimeout(() => void runPingBatch([device]), 16_000);
 		};
 		try {
 			if (!user || preferLocal) {
 				if (window.pulseDesktop) {
 					await window.pulseDesktop.sendLocalWol(device.macAddress, device.broadcastIp);
-					showToast('ok', t('toast.wakeLocalSent', { name: device.name }));
-					schedulePostWakeResolve();
+					startWakeTracking();
 					return;
 				}
 			}
@@ -998,9 +1096,8 @@ export default function DesktopAppPage() {
 				showToast('err', t('toast.wakeNeedsElectron'));
 				return;
 			}
-			const res = await clientRef.current.wakeDevice(device, { preferLocal });
-			showToast('ok', res.route === 'local' ? t('toast.wakeLocalSent', { name: device.name }) : res.message || t('toast.wakeRelaySent', { name: device.name }));
-			schedulePostWakeResolve();
+			await clientRef.current.wakeDevice(device, { preferLocal });
+			startWakeTracking();
 		} catch (err) {
 			showToast('err', err instanceof Error ? err.message : 'Wake failed');
 		}
@@ -1018,10 +1115,25 @@ export default function DesktopAppPage() {
 			danger: action === 'shutdown',
 			onConfirm: async () => {
 				setConfirmDialog(null);
+				const pendingMsg =
+					action === 'shutdown'
+						? t('action.shutdownPending', { name: device.name })
+						: action === 'sleep'
+							? t('action.sleepPending', { name: device.name })
+							: t('action.restartPending', { name: device.name });
+				setPendingActions((prev) => ({
+					...prev,
+					[device.id]: { action, name: device.name, phase: 'starting', startedAt: Date.now() },
+				}));
+				showToast('pending', pendingMsg);
 				try {
 					await clientRef.current.sendPowerAction(device.id, action);
-					showToast('ok', t('toast.powerSent', { action, name: device.name }));
 				} catch (err) {
+					setPendingActions((prev) => {
+						const next = { ...prev };
+						delete next[device.id];
+						return next;
+					});
 					showToast('err', err instanceof Error ? err.message : 'Power error');
 				}
 			},
@@ -1587,31 +1699,35 @@ export default function DesktopAppPage() {
 														showPowerControls={device.kind === 'managed' && Boolean(user)}
 														pingMs={pingLatencies[device.id]}
 														isPinging={Boolean(pingingIds[device.id])}
+														pendingActionLabel={getPendingActionLabel(device.id)}
 														showSsh={Boolean(window.pulseDesktop && actionButtons.ssh)}
 														showVscode={Boolean(window.pulseDesktop && actionButtons.vscode)}
 														showRdp={Boolean(window.pulseDesktop && actionButtons.rdp)}
 														onWake={() => handleWake(device, isSameSite)}
 														onPing={window.pulseDesktop ? () => void handlePingDevice(device) : undefined}
 														onPower={(action) => requestPower(device, action)}
-														onSsh={(host) =>
-															window.pulseDesktop?.launchSsh({
+														onSsh={(host) => {
+															showToast('ok', t('action.sshOpening', { name: device.name, host }));
+															void window.pulseDesktop?.launchSsh({
 																host,
 																user: device.sshUser,
 																port: device.sshPort,
-															})
-														}
-														onVscode={(host) =>
-															window.pulseDesktop?.launchVscode({
+															});
+														}}
+														onVscode={(host) => {
+															showToast('ok', t('action.vscodeOpening', { name: device.name, host }));
+															void window.pulseDesktop?.launchVscode({
 																host,
 																user: device.sshUser,
-															})
-														}
-														onRdp={(host) =>
-															window.pulseDesktop?.launchRdp({
+															});
+														}}
+														onRdp={(host) => {
+															showToast('ok', t('action.rdpOpening', { name: device.name, host }));
+															void window.pulseDesktop?.launchRdp({
 																host,
 																port: device.rdpPort,
-															})
-														}
+															});
+														}}
 														onDelete={() => requestDeleteDevice(device)}
 														t={t}
 													/>
