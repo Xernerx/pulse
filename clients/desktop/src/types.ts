@@ -55,6 +55,7 @@ export interface SystemInfoSnapshot {
 	autostartEnabled: boolean;
 	startHidden: boolean;
 	platform: string;
+	appVersion?: string;
 }
 
 export interface AgentStatusSnapshot {

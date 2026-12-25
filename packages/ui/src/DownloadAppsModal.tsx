@@ -52,14 +52,36 @@ function formatMb(bytes?: number): string {
 	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+export function isNewerSemver(latest?: string | null, current?: string | null): boolean {
+	if (!latest || !current) return false;
+	const a = latest
+		.replace(/^v/i, '')
+		.split('.')
+		.map((n) => Number.parseInt(n, 10) || 0);
+	const b = current
+		.replace(/^v/i, '')
+		.split('.')
+		.map((n) => Number.parseInt(n, 10) || 0);
+	const len = Math.max(a.length, b.length, 3);
+	for (let i = 0; i < len; i += 1) {
+		const av = a[i] ?? 0;
+		const bv = b[i] ?? 0;
+		if (av > bv) return true;
+		if (av < bv) return false;
+	}
+	return false;
+}
+
 export interface DownloadAppsModalProps {
 	open: boolean;
 	onClose: () => void;
 	apiBaseUrl?: string;
+	currentDesktopVersion?: string;
+	currentMobileVersion?: string;
 	t: PulseTranslator;
 }
 
-export function DownloadAppsModal({ open, onClose, apiBaseUrl = '', t }: DownloadAppsModalProps) {
+export function DownloadAppsModal({ open, onClose, apiBaseUrl = '', currentDesktopVersion, currentMobileVersion, t }: DownloadAppsModalProps) {
 	const [loading, setLoading] = useState(false);
 	const [data, setData] = useState<LatestReleasesPayload | null>(null);
 	const detectedOs = detectHostOs();
@@ -95,6 +117,8 @@ export function DownloadAppsModal({ open, onClose, apiBaseUrl = '', t }: Downloa
 	const desktop = data?.desktop;
 	const mobile = data?.mobile;
 	const releasesUrl = data?.releasesUrl || DEFAULT_RELEASES_URL;
+	const desktopUpdateAvailable = isNewerSemver(desktop?.version, currentDesktopVersion);
+	const mobileUpdateAvailable = isNewerSemver(mobile?.version, currentMobileVersion);
 
 	const osLabels: Record<'windows' | 'macos' | 'linux', string> = {
 		windows: 'Windows (.exe)',
@@ -124,9 +148,14 @@ export function DownloadAppsModal({ open, onClose, apiBaseUrl = '', t }: Downloa
 									<Monitor className="h-5 w-5" />
 								</div>
 								<div>
-									<div className="flex items-center gap-2">
+									<div className="flex flex-wrap items-center gap-2">
 										<h3 className="text-sm font-bold text-(--text)">{t('download.desktopTitle')}</h3>
-										{desktop?.version && <Badge variant="accent">v{desktop.version}</Badge>}
+										{desktop?.version && <Badge variant={desktopUpdateAvailable ? 'green' : 'accent'}>v{desktop.version}</Badge>}
+										{desktopUpdateAvailable ? (
+											<Badge variant="green">{t('update.available', { version: desktop!.version })}</Badge>
+										) : currentDesktopVersion && desktop?.version ? (
+											<Badge variant="muted">{t('update.upToDate')}</Badge>
+										) : null}
 									</div>
 									<p className="mt-0.5 text-xs text-(--text-muted)">{t('download.desktopSub')}</p>
 								</div>
@@ -175,9 +204,10 @@ export function DownloadAppsModal({ open, onClose, apiBaseUrl = '', t }: Downloa
 									<Smartphone className="h-5 w-5" />
 								</div>
 								<div>
-									<div className="flex items-center gap-2">
+									<div className="flex flex-wrap items-center gap-2">
 										<h3 className="text-sm font-bold text-(--text)">{t('download.mobileTitle')}</h3>
 										{mobile?.version && <Badge variant="green">v{mobile.version}</Badge>}
+										{mobileUpdateAvailable && <Badge variant="accent">{t('update.available', { version: mobile!.version })}</Badge>}
 									</div>
 									<p className="mt-0.5 text-xs text-(--text-muted)">{t('download.mobileSub')}</p>
 								</div>

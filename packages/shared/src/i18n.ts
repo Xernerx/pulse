@@ -397,6 +397,19 @@ const en = {
 	'download.allReleases': 'View all releases on GitHub',
 	'download.loading': 'Fetching latest releases...',
 	'download.unavailable': 'Open GitHub Releases',
+
+	// Updates
+	'update.title': 'App Updates',
+	'update.subtitle': 'Check for the latest Xernerx Pulse release on GitHub.',
+	'update.current': 'Installed',
+	'update.latest': 'Latest',
+	'update.upToDate': 'Up to date',
+	'update.available': 'Update available (v{version})',
+	'update.checkBtn': 'Check for updates',
+	'update.checking': 'Checking...',
+	'update.updateNow': 'Update to v{version}',
+	'update.downloading': 'Opening v{version} download...',
+	'update.alreadyLatest': 'You are already on the latest version (v{version}).',
 } as const;
 
 export type PulseTranslationKey = keyof typeof en;
@@ -775,6 +788,19 @@ const nl: Record<PulseTranslationKey, string> = {
 	'download.allReleases': 'Bekijk alle releases op GitHub',
 	'download.loading': 'Laatste releases ophalen...',
 	'download.unavailable': 'Open GitHub Releases',
+
+	// Updates
+	'update.title': 'App Updates',
+	'update.subtitle': 'Controleer op de laatste nieuwe Xernerx Pulse release op GitHub.',
+	'update.current': 'Geïnstalleerd',
+	'update.latest': 'Nieuwste',
+	'update.upToDate': 'Up-to-date',
+	'update.available': 'Update beschikbaar (v{version})',
+	'update.checkBtn': 'Controleer op updates',
+	'update.checking': 'Controleren...',
+	'update.updateNow': 'Update naar v{version}',
+	'update.downloading': 'Download voor v{version} openen...',
+	'update.alreadyLatest': 'Je draait al de nieuwste versie (v{version}).',
 };
 
 export const PULSE_DICTIONARIES: Record<PulseLocale, Record<PulseTranslationKey, string>> = {

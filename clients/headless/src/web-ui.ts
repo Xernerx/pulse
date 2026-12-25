@@ -1,9 +1,113 @@
 /** @format */
 
+import { execFile, spawn } from 'node:child_process';
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { collectTelemetry, detectCurrentNetworkFingerprint, detectOsInfo, getPrimaryNetworkInfo, type DeviceAgentStatus } from '@xernerx/pulse-device-core';
 import { createWolClient, getDefaultPowerPolicy, type DeviceCapabilities, type DeviceType, type NetworkSite, type PowerPolicy, type UserProfile } from '@xernerx/pulse-shared';
 import { DEFAULT_CLOUD_API_URL, DEFAULT_RELAY_WS_URL, getConfigFilePath, isEnrolledConfig, type HeadlessConfig } from './config.js';
+
+const execFileAsync = promisify(execFile);
+
+function findRepoRoot(): string | null {
+	const startDirs = [path.dirname(fileURLToPath(import.meta.url)), process.cwd()];
+	for (const start of startDirs) {
+		let dir = path.resolve(start);
+		for (let i = 0; i < 8; i += 1) {
+			if (fs.existsSync(path.join(dir, '.git'))) return dir;
+			const parent = path.dirname(dir);
+			if (parent === dir) break;
+			dir = parent;
+		}
+	}
+	return null;
+}
+
+function readHeadlessPackageVersion(): string {
+	try {
+		const pkgPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../package.json');
+		const raw = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
+		return raw.version || '0.1.0';
+	} catch {
+		return '0.1.0';
+	}
+}
+
+async function checkHeadlessUpdateStatus(): Promise<{
+	version: string;
+	localCommit: string | null;
+	remoteCommit: string | null;
+	updateAvailable: boolean;
+	canSelfUpdate: boolean;
+	repoRoot: string | null;
+}> {
+	const version = readHeadlessPackageVersion();
+	const repoRoot = findRepoRoot();
+	let localCommit: string | null = null;
+	let remoteCommit: string | null = null;
+
+	if (repoRoot) {
+		try {
+			const { stdout } = await execFileAsync('git', ['rev-parse', '--short', 'HEAD'], { cwd: repoRoot, timeout: 5000 });
+			localCommit = stdout.trim() || null;
+		} catch {}
+		try {
+			const { stdout } = await execFileAsync('git', ['ls-remote', 'origin', 'refs/heads/main'], { cwd: repoRoot, timeout: 8000 });
+			const sha = stdout.trim().split(/\s+/)[0];
+			if (sha) remoteCommit = sha.slice(0, 7);
+		} catch {}
+	}
+
+	if (!remoteCommit) {
+		try {
+			const res = await fetch('https://api.github.com/repos/Xernerx/pulse/commits/main', {
+				headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Xernerx-Pulse-Headless' },
+			});
+			if (res.ok) {
+				const json = (await res.json()) as { sha?: string };
+				if (json.sha) remoteCommit = json.sha.slice(0, 7);
+			}
+		} catch {}
+	}
+
+	return {
+		version,
+		localCommit,
+		remoteCommit,
+		updateAvailable: Boolean(localCommit && remoteCommit && localCommit !== remoteCommit),
+		canSelfUpdate: Boolean(repoRoot),
+		repoRoot,
+	};
+}
+
+async function runHeadlessSelfUpdate(repoRoot: string): Promise<{ fromCommit: string | null; toCommit: string | null }> {
+	const fromCommit = await execFileAsync('git', ['rev-parse', '--short', 'HEAD'], { cwd: repoRoot, timeout: 5000 })
+		.then((r) => r.stdout.trim() || null)
+		.catch(() => null);
+
+	await execFileAsync('git', ['fetch', 'origin', 'main'], { cwd: repoRoot, timeout: 60_000 });
+	await execFileAsync('git', ['reset', '--hard', 'origin/main'], { cwd: repoRoot, timeout: 30_000 });
+
+	const pnpmBin = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+	try {
+		await execFileAsync(pnpmBin, ['install', '--frozen-lockfile'], { cwd: repoRoot, timeout: 180_000 });
+	} catch {
+		await execFileAsync(pnpmBin, ['install'], { cwd: repoRoot, timeout: 180_000 });
+	}
+
+	await execFileAsync(pnpmBin, ['--filter', '@xernerx/pulse-shared', 'build'], { cwd: repoRoot, timeout: 120_000 });
+	await execFileAsync(pnpmBin, ['--filter', '@xernerx/pulse-device-core', 'build'], { cwd: repoRoot, timeout: 120_000 });
+	await execFileAsync(pnpmBin, ['--filter', '@xernerx/pulse-headless', 'build'], { cwd: repoRoot, timeout: 120_000 });
+
+	const toCommit = await execFileAsync('git', ['rev-parse', '--short', 'HEAD'], { cwd: repoRoot, timeout: 5000 })
+		.then((r) => r.stdout.trim() || null)
+		.catch(() => null);
+
+	return { fromCommit, toCommit };
+}
 
 export interface HeadlessWebController {
 	getConfig: () => HeadlessConfig;
@@ -347,13 +451,22 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 	<!-- System Snapshot -->
 	<div class="card">
-		<h2>This Machine</h2>
-		<p class="sub">Detected hardware and network identity for this headless node.</p>
+		<div class="row" style="justify-content:space-between;align-items:flex-start;margin-bottom:8px;">
+			<div>
+				<h2>This Machine</h2>
+				<p class="sub" style="margin-bottom:0;">Detected hardware and network identity for this headless node.</p>
+			</div>
+			<div class="row" style="gap:8px;">
+				<button type="button" id="checkUpdateBtn" class="secondary" style="height:34px;padding:0 13px;font-size:12px;">Check Updates</button>
+				<button type="button" id="runUpdateBtn" class="primary hidden" style="height:34px;padding:0 14px;font-size:12px;">Update Now</button>
+			</div>
+		</div>
 		<div class="kv">
 			<div class="kv-row"><span class="kv-k">Hostname</span><span id="sysHostname" class="kv-v">-</span></div>
 			<div class="kv-row"><span class="kv-k">OS</span><span id="sysOs" class="kv-v">-</span></div>
 			<div class="kv-row"><span class="kv-k">LAN IP / MAC</span><span id="sysNet" class="kv-v mono">-</span></div>
 			<div class="kv-row hidden" id="telemetryRow"><span class="kv-k">Live CPU / RAM</span><span id="sysTelemetry" class="kv-v mono">-</span></div>
+			<div class="kv-row"><span class="kv-k">Version</span><span id="sysVersion" class="kv-v mono">-</span></div>
 		</div>
 	</div>
 
@@ -768,7 +881,69 @@ $('resetBtn').addEventListener('click', async () => {
 	}
 });
 
+let updateInfo = null;
+async function checkForUpdates(verbose = false) {
+	const checkBtn = $('checkUpdateBtn');
+	const runBtn = $('runUpdateBtn');
+	if (verbose) {
+		checkBtn.disabled = true;
+		checkBtn.textContent = 'Checking...';
+	}
+	try {
+		updateInfo = await api('/api/update/check');
+		const localLabel = 'v' + (updateInfo.version || '0.1.0') + (updateInfo.localCommit ? ' (' + updateInfo.localCommit + ')' : '');
+		if (updateInfo.updateAvailable) {
+			$('sysVersion').textContent = localLabel + ' → ' + updateInfo.remoteCommit + ' available';
+			runBtn.classList.remove('hidden');
+			runBtn.textContent = 'Update (' + updateInfo.remoteCommit + ')';
+			if (verbose) showToast('ok', 'Update available (' + updateInfo.remoteCommit + ')!');
+		} else {
+			$('sysVersion').textContent = localLabel + ' • Up to date';
+			runBtn.classList.add('hidden');
+			if (verbose) showToast('ok', 'Already running the latest version (' + localLabel + ').');
+		}
+	} catch (err) {
+		if (verbose) showToast('err', err.message);
+	} finally {
+		checkBtn.disabled = false;
+		checkBtn.textContent = 'Check Updates';
+	}
+}
+
+$('checkUpdateBtn').addEventListener('click', () => {
+	void checkForUpdates(true);
+});
+
+$('runUpdateBtn').addEventListener('click', async () => {
+	const btn = $('runUpdateBtn');
+	const checkBtn = $('checkUpdateBtn');
+	btn.disabled = true;
+	checkBtn.disabled = true;
+	btn.textContent = 'Updating...';
+	showToast('ok', 'Pulling latest code & rebuilding headless node...');
+	try {
+		const res = await api('/api/update', { method: 'POST' });
+		showToast('ok', 'Updated to ' + (res.toCommit || 'latest') + '! Restarting node...');
+		btn.textContent = 'Restarting...';
+		const waitReload = setInterval(async () => {
+			try {
+				const ping = await fetch('/api/status');
+				if (ping.ok) {
+					clearInterval(waitReload);
+					window.location.reload();
+				}
+			} catch {}
+		}, 2000);
+	} catch (err) {
+		showToast('err', err.message);
+		btn.disabled = false;
+		checkBtn.disabled = false;
+		btn.textContent = 'Update Now';
+	}
+});
+
 loadStatus();
+checkForUpdates(false);
 setInterval(() => { if (state && state.enrolled) loadStatus(); }, 5000);
 </script>
 </body>
@@ -987,6 +1162,37 @@ export function startHeadlessWebUi(controller: HeadlessWebController, options: {
 				setupSession = null;
 				controller.resetConfig();
 				sendJson(res, 200, { ok: true });
+				return;
+			}
+
+			if (req.method === 'GET' && url.pathname === '/api/update/check') {
+				const status = await checkHeadlessUpdateStatus();
+				sendJson(res, 200, status);
+				return;
+			}
+
+			if (req.method === 'POST' && url.pathname === '/api/update') {
+				const repoRoot = findRepoRoot();
+				if (!repoRoot) {
+					sendJson(res, 400, { error: 'Self-update requires a git checkout of Xernerx Pulse.' });
+					return;
+				}
+				const result = await runHeadlessSelfUpdate(repoRoot);
+				sendJson(res, 200, { ok: true, restarting: true, ...result });
+				// Give HTTP response time to flush, then restart cleanly (systemd respawns or detached re-exec)
+				setTimeout(() => {
+					const underSystemd = Boolean(process.env.INVOCATION_ID || process.env.JOURNAL_STREAM);
+					if (!underSystemd) {
+						try {
+							spawn(process.execPath, process.argv.slice(1), {
+								cwd: process.cwd(),
+								detached: true,
+								stdio: 'ignore',
+							}).unref();
+						} catch {}
+					}
+					process.exit(0);
+				}, 700);
 				return;
 			}
 

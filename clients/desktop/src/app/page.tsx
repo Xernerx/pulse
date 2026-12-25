@@ -58,7 +58,7 @@ import {
 	type PulseLocalePreference,
 	type UserProfile,
 } from '@xernerx/pulse-shared';
-import { Badge, Button, ConfirmModal, DeviceTile, DownloadAppsModal, HeaderSearch, Input, Modal, NetworkMesh, Selector, ToastBanner, Toggle, XernerxLogo } from '@xernerx/pulse-ui';
+import { Badge, Button, ConfirmModal, DeviceTile, DownloadAppsModal, HeaderSearch, Input, isNewerSemver, Modal, NetworkMesh, Selector, ToastBanner, Toggle, XernerxLogo } from '@xernerx/pulse-ui';
 import { PermissionWizard, type WizardCompletionPayload } from '@/components/PermissionWizard';
 import type { AgentStatusSnapshot, DesktopPersistedState, SystemInfoSnapshot } from '@/types';
 
@@ -255,6 +255,12 @@ export default function DesktopAppPage() {
 	const [selectedSiteId, setSelectedSiteId] = useState<string>('all');
 	const [showWizard, setShowWizard] = useState(false);
 	const [showDownloads, setShowDownloads] = useState(false);
+	const [updateInfo, setUpdateInfo] = useState<{
+		checking: boolean;
+		latestVersion?: string;
+		downloadUrl?: string;
+		updateAvailable: boolean;
+	}>({ checking: false, updateAvailable: false });
 	const [toast, setToast] = useState<{ type: 'ok' | 'err' | 'pending'; text: string } | null>(null);
 	const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const [pendingActions, setPendingActions] = useState<Record<string, { action: 'wake' | PowerAction; name: string; phase: 'starting' | 'rebooting'; startedAt: number }>>({});
@@ -1569,6 +1575,54 @@ export default function DesktopAppPage() {
 		});
 	}, [devices, selectedSiteId, searchQuery, siteById]);
 
+	const checkForAppUpdates = useCallback(
+		async (verbose = false) => {
+			setUpdateInfo((prev) => ({ ...prev, checking: true }));
+			try {
+				const base = (state.apiBaseUrl || DEFAULT_CLOUD_API).replace(/\/+$/, '');
+				const res = await fetch(`${base}/api/releases/latest`);
+				if (!res.ok) throw new Error('Could not check releases');
+				const payload = (await res.json()) as {
+					desktop?: {
+						version?: string;
+						htmlUrl?: string;
+						assets?: {
+							windows?: { url: string } | null;
+							macos?: { url: string } | null;
+							linux?: { url: string } | null;
+						};
+					} | null;
+					releasesUrl?: string;
+				};
+				const latestVersion = payload.desktop?.version;
+				const currentVersion = systemInfoRef.current?.appVersion;
+				const platform = systemInfoRef.current?.platform;
+				const assetUrl = platform === 'darwin' ? payload.desktop?.assets?.macos?.url : platform === 'linux' ? payload.desktop?.assets?.linux?.url : payload.desktop?.assets?.windows?.url;
+				const downloadUrl = assetUrl || payload.desktop?.htmlUrl || payload.releasesUrl || 'https://github.com/Xernerx/pulse/releases';
+				const updateAvailable = isNewerSemver(latestVersion, currentVersion);
+				setUpdateInfo({ checking: false, latestVersion, downloadUrl, updateAvailable });
+				if (verbose) {
+					if (updateAvailable && latestVersion) {
+						showToast('ok', t('update.available', { version: latestVersion }));
+					} else {
+						showToast('ok', t('update.alreadyLatest', { version: currentVersion || latestVersion || '0.1.0' }));
+					}
+				}
+			} catch {
+				setUpdateInfo((prev) => ({ ...prev, checking: false }));
+				if (verbose) {
+					setShowDownloads(true);
+				}
+			}
+		},
+		[state.apiBaseUrl, showToast, t]
+	);
+
+	useEffect(() => {
+		if (booting || !systemInfo?.appVersion) return;
+		void checkForAppUpdates(false);
+	}, [booting, systemInfo?.appVersion, checkForAppUpdates]);
+
 	const handleToggleMaximize = async () => {
 		if (!window.pulseDesktop?.windowMaximize) return;
 		const next = await window.pulseDesktop.windowMaximize();
@@ -1656,8 +1710,15 @@ export default function DesktopAppPage() {
 						}}
 						t={t}
 					/>
-					<button type="button" title={t('header.downloadApps')} aria-label={t('header.downloadApps')} onClick={() => setShowDownloads(true)} className={headerIconBtn}>
+					<button
+						type="button"
+						title={updateInfo.updateAvailable && updateInfo.latestVersion ? t('update.available', { version: updateInfo.latestVersion }) : t('header.downloadApps')}
+						aria-label={t('header.downloadApps')}
+						onClick={() => setShowDownloads(true)}
+						className={`relative ${headerIconBtn} ${updateInfo.updateAvailable ? 'border-[var(--accent-green)]/50 text-[var(--accent-green)]' : ''}`}
+					>
 						<Download className="h-3.5 w-3.5" />
+						{updateInfo.updateAvailable && <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-(--background) bg-[var(--accent-green)]" />}
 					</button>
 					<button
 						type="button"
@@ -2494,6 +2555,41 @@ export default function DesktopAppPage() {
 												))}
 											</div>
 										</div>
+
+										<div className="space-y-3 rounded-3xl border border-(--border)/10 bg-(--foreground)/30 p-5 backdrop-blur-md">
+											<div className="flex flex-wrap items-start justify-between gap-3">
+												<div>
+													<div className="flex flex-wrap items-center gap-2">
+														<h3 className="text-sm font-bold text-(--text)">{t('update.title')}</h3>
+														{systemInfo?.appVersion && <Badge variant="muted">v{systemInfo.appVersion}</Badge>}
+														{updateInfo.updateAvailable && updateInfo.latestVersion ? (
+															<Badge variant="green">{t('update.available', { version: updateInfo.latestVersion })}</Badge>
+														) : updateInfo.latestVersion ? (
+															<Badge variant="muted">{t('update.upToDate')}</Badge>
+														) : null}
+													</div>
+													<p className="mt-0.5 text-xs text-(--text-muted)">{t('update.subtitle')}</p>
+												</div>
+												<div className="flex shrink-0 items-center gap-2">
+													<Button size="sm" variant="secondary" loading={updateInfo.checking} onClick={() => void checkForAppUpdates(true)}>
+														<RefreshCw className={`h-3.5 w-3.5 ${updateInfo.checking ? 'animate-spin' : ''}`} />
+														<span>{updateInfo.checking ? t('update.checking') : t('update.checkBtn')}</span>
+													</Button>
+													{updateInfo.updateAvailable && updateInfo.latestVersion && updateInfo.downloadUrl && (
+														<Button
+															size="sm"
+															onClick={() => {
+																showToast('ok', t('update.downloading', { version: updateInfo.latestVersion! }));
+																window.open(updateInfo.downloadUrl!, '_blank', 'noopener,noreferrer');
+															}}
+														>
+															<Download className="h-3.5 w-3.5" />
+															<span>{t('update.updateNow', { version: updateInfo.latestVersion })}</span>
+														</Button>
+													)}
+												</div>
+											</div>
+										</div>
 									</div>
 
 									{/* Right Column: Permissions & Card Shortcut Toggles */}
@@ -2741,7 +2837,7 @@ export default function DesktopAppPage() {
 				onCancel={() => setConfirmDialog(null)}
 			/>
 
-			<DownloadAppsModal open={showDownloads} onClose={() => setShowDownloads(false)} apiBaseUrl={state.apiBaseUrl || DEFAULT_CLOUD_API} t={t} />
+			<DownloadAppsModal open={showDownloads} onClose={() => setShowDownloads(false)} apiBaseUrl={state.apiBaseUrl || DEFAULT_CLOUD_API} currentDesktopVersion={systemInfo?.appVersion} t={t} />
 
 			{/* Setup Pop-up Wizard */}
 			{showWizard && systemInfo && (

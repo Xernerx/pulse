@@ -563,6 +563,7 @@ function registerIpcHandlers() {
 			autostartEnabled: autostartConfig.enabled,
 			startHidden: autostartConfig.startHidden,
 			platform: process.platform,
+			appVersion: app.getVersion(),
 		};
 	});
 

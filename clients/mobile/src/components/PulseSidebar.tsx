@@ -2,6 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, Linking, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import Constants from 'expo-constants';
 import * as Haptics from 'expo-haptics';
 import { usePathname, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -336,9 +337,60 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 		[close, pathname, router]
 	);
 
+	const currentAppVersion = Constants.expoConfig?.version || '0.1.8';
+	const [mobileUpdate, setMobileUpdate] = useState<{ latestVersion?: string; downloadUrl?: string; available: boolean }>({ available: false });
+
+	const isNewerVersion = useCallback((latest?: string | null, current?: string | null): boolean => {
+		if (!latest || !current) return false;
+		const a = latest
+			.replace(/^v/i, '')
+			.split('.')
+			.map((n) => Number.parseInt(n, 10) || 0);
+		const b = current
+			.replace(/^v/i, '')
+			.split('.')
+			.map((n) => Number.parseInt(n, 10) || 0);
+		for (let i = 0; i < Math.max(a.length, b.length, 3); i += 1) {
+			const av = a[i] ?? 0;
+			const bv = b[i] ?? 0;
+			if (av > bv) return true;
+			if (av < bv) return false;
+		}
+		return false;
+	}, []);
+
+	useEffect(() => {
+		let cancelled = false;
+		const base = (apiBaseUrl || 'https://pulse.xernerx.com').replace(/\/+$/, '');
+		fetch(`${base}/api/releases/latest`)
+			.then((r) => (r.ok ? r.json() : null))
+			.then(
+				(
+					data: {
+						mobile?: { version?: string; htmlUrl?: string; assets?: { android?: { url?: string } | null } } | null;
+						releasesUrl?: string;
+					} | null
+				) => {
+					if (cancelled || !data?.mobile?.version) return;
+					const available = isNewerVersion(data.mobile.version, currentAppVersion);
+					const downloadUrl = data.mobile.assets?.android?.url || data.mobile.htmlUrl || data.releasesUrl;
+					setMobileUpdate({ latestVersion: data.mobile.version, downloadUrl, available });
+				}
+			)
+			.catch(() => {});
+		return () => {
+			cancelled = true;
+		};
+	}, [apiBaseUrl, currentAppVersion, isNewerVersion]);
+
 	const handleDownloadLatestApk = useCallback(async () => {
 		const fallbackUrl = 'https://github.com/Xernerx/pulse/releases';
-		showToast('pending', t('download.loading'));
+		if (mobileUpdate.available && mobileUpdate.downloadUrl && mobileUpdate.latestVersion) {
+			showToast('ok', t('update.downloading', { version: mobileUpdate.latestVersion }));
+			await Linking.openURL(mobileUpdate.downloadUrl).catch(() => {});
+			return;
+		}
+		showToast('pending', t('update.checking'));
 		try {
 			const base = (apiBaseUrl || 'https://pulse.xernerx.com').replace(/\/+$/, '');
 			const res = await fetch(`${base}/api/releases/latest`);
@@ -347,15 +399,22 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 					mobile?: { version?: string; htmlUrl?: string; assets?: { android?: { url?: string } | null } } | null;
 					releasesUrl?: string;
 				};
+				const latestVer = data.mobile?.version;
 				const targetUrl = data.mobile?.assets?.android?.url || data.mobile?.htmlUrl || data.releasesUrl || fallbackUrl;
-				showToast('ok', data.mobile?.version ? `Android v${data.mobile.version}` : t('download.downloadApk'));
-				await Linking.openURL(targetUrl);
+				const available = isNewerVersion(latestVer, currentAppVersion);
+				setMobileUpdate({ latestVersion: latestVer, downloadUrl: targetUrl, available });
+				if (available && latestVer) {
+					showToast('ok', t('update.downloading', { version: latestVer }));
+					await Linking.openURL(targetUrl);
+				} else {
+					showToast('ok', t('update.alreadyLatest', { version: currentAppVersion }));
+				}
 				return;
 			}
 		} catch {}
 		showToast('ok', t('download.unavailable'));
 		await Linking.openURL(fallbackUrl).catch(() => {});
-	}, [apiBaseUrl, showToast, t]);
+	}, [apiBaseUrl, currentAppVersion, isNewerVersion, mobileUpdate, showToast, t]);
 
 	const handleLogout = useCallback(async () => {
 		void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
@@ -652,9 +711,18 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 									close();
 									void handleDownloadLatestApk();
 								}}
-								style={[styles.footerBtn, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
+								style={[
+									styles.footerBtn,
+									mobileUpdate.available
+										? { backgroundColor: palette.accent, borderColor: palette.accent }
+										: { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle },
+								]}
 							>
-								<Text style={[styles.footerBtnText, { color: palette.text }]}>↓ {t('download.downloadApk')}</Text>
+								<Text style={[styles.footerBtnText, { color: mobileUpdate.available ? palette.accentContrast : palette.text }]}>
+									{mobileUpdate.available && mobileUpdate.latestVersion
+										? `↓ ${t('update.updateNow', { version: mobileUpdate.latestVersion })}`
+										: `↻ ${t('update.checkBtn')} (v${currentAppVersion})`}
+								</Text>
 							</Pressable>
 							{user ? (
 								<Pressable onPress={handleLogout} style={[styles.footerBtn, { backgroundColor: palette.accentRedSoft, borderColor: palette.accentRed }]}>
