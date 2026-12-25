@@ -390,22 +390,26 @@ export async function setWindowsBootService(
 
 		// Use well-known Windows SIDs (*S-1-5-18 SYSTEM, *S-1-5-32-544 Administrators, *S-1-5-32-545 Users, *S-1-5-11 Authenticated Users)
 		// so icacls works identically on English, Dutch, and all other Windows locales.
-		// Reset ownership/permissions BEFORE Copy-Item so files previously written by NT AUTHORITY\SYSTEM are always overwritable.
+		// IMPORTANT: Never combine `/inheritance:r` with `/T` and `(OI)(CI)` on directories containing files — Windows ignores
+		// (OI)(CI) on files, leaving them with an EMPTY DACL (Access Denied even for Administrators!).
+		// Instead, set the directory ACL without `/T` and run `icacls <dir>\* /reset /C` so children cleanly inherit it.
 		const cmdArg = `/d /c "${targetLauncher}"`;
 		const elevatedBody = [
 			`New-Item -ItemType Directory -Force -Path ${psSingleQuote(binDir)} | Out-Null`,
 			`New-Item -ItemType Directory -Force -Path ${psSingleQuote(stateDir)} | Out-Null`,
 			stopRunningBootAgentSnippet,
 			`icacls ${psSingleQuote(baseDir)} /grant '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-11:(OI)(CI)RX' | Out-Null`,
-			`icacls ${psSingleQuote(binDir)} /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' '*S-1-5-11:(OI)(CI)RX' /T /C | Out-Null`,
-			`icacls ${psSingleQuote(stateDir)} /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)M' '*S-1-5-11:(OI)(CI)M' /T /C | Out-Null`,
+			`icacls ${psSingleQuote(binDir)} /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' '*S-1-5-11:(OI)(CI)RX' | Out-Null`,
+			`icacls ${psSingleQuote(stateDir)} /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)M' '*S-1-5-11:(OI)(CI)M' | Out-Null`,
+			`icacls ${psSingleQuote(path.join(binDir, '*'))} /reset /C 2>$null | Out-Null`,
+			`icacls ${psSingleQuote(path.join(stateDir, '*'))} /reset /C 2>$null | Out-Null`,
 			`Remove-Item -Force -ErrorAction SilentlyContinue ${psSingleQuote(targetStatus)}, ${psSingleQuote(targetScript)}, ${psSingleQuote(targetLauncher)}, ${psSingleQuote(targetConfig)}, ${psSingleQuote(targetInstalled)}`,
 			`Copy-Item -Force -Path ${psSingleQuote(stageScript)} -Destination ${psSingleQuote(targetScript)}`,
 			`Copy-Item -Force -Path ${psSingleQuote(stageLauncher)} -Destination ${psSingleQuote(targetLauncher)}`,
 			`Copy-Item -Force -Path ${psSingleQuote(stageConfig)} -Destination ${psSingleQuote(targetConfig)}`,
 			`Copy-Item -Force -Path ${psSingleQuote(stageInstalled)} -Destination ${psSingleQuote(targetInstalled)}`,
-			`icacls ${psSingleQuote(binDir)} /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' '*S-1-5-11:(OI)(CI)RX' /T /C | Out-Null`,
-			`icacls ${psSingleQuote(stateDir)} /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)M' '*S-1-5-11:(OI)(CI)M' /T /C | Out-Null`,
+			`icacls ${psSingleQuote(path.join(binDir, '*'))} /reset /C 2>$null | Out-Null`,
+			`icacls ${psSingleQuote(path.join(stateDir, '*'))} /reset /C 2>$null | Out-Null`,
 			`$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument ${psSingleQuote(cmdArg)} -WorkingDirectory ${psSingleQuote(baseDir)}`,
 			`$trigger = New-ScheduledTaskTrigger -AtStartup`,
 			`$principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\\SYSTEM' -LogonType ServiceAccount -RunLevel Highest`,
