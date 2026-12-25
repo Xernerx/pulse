@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import { NextResponse } from 'next/server';
-import { EnrollDeviceInputSchema, getDefaultPowerPolicy } from '@xernerx/pulse-shared';
+import { EnrollDeviceInputSchema, getDefaultPowerPolicy, mergeNetworkFingerprint } from '@xernerx/pulse-shared';
 import { authenticateRequest, generateDeviceToken, hashDeviceToken } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/db';
 import { getPublicRelayWsUrl } from '@/lib/relay';
@@ -77,6 +77,8 @@ export async function POST(request: Request) {
 			device.capabilities = capabilities;
 			device.powerPolicy = mergedPolicy;
 			device.deviceTokenHash = deviceTokenHash;
+			if (data.autoSiteSwitch !== undefined) device.autoSiteSwitch = data.autoSiteSwitch;
+			if (data.roaming !== undefined) device.roaming = data.roaming;
 			if (data.wallpaperDataUrl !== undefined) device.wallpaperDataUrl = data.wallpaperDataUrl;
 			device.lastSeenAt = new Date();
 			await device.save();
@@ -99,10 +101,21 @@ export async function POST(request: Request) {
 				rdpPort: data.rdpPort,
 				capabilities,
 				powerPolicy: mergedPolicy,
+				autoSiteSwitch: data.autoSiteSwitch ?? data.deviceType === 'laptop',
+				roaming: data.roaming ?? false,
 				deviceTokenHash,
 				wallpaperDataUrl: data.wallpaperDataUrl,
 				lastSeenAt: new Date(),
 			});
+		}
+
+		// Automatically learn this site's network fingerprint (Gateway MAC / SSID / Subnet)
+		if (data.networkFingerprint && !data.roaming) {
+			site.fingerprints = mergeNetworkFingerprint(site.fingerprints, data.networkFingerprint);
+			if (!site.subnetCidr && data.networkFingerprint.subnetCidr) {
+				site.subnetCidr = data.networkFingerprint.subnetCidr;
+			}
+			await site.save();
 		}
 
 		return NextResponse.json({

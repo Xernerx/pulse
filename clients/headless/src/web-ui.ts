@@ -1,7 +1,7 @@
 /** @format */
 
 import http from 'node:http';
-import { collectTelemetry, detectOsInfo, getPrimaryNetworkInfo, type DeviceAgentStatus } from '@xernerx/pulse-device-core';
+import { collectTelemetry, detectCurrentNetworkFingerprint, detectOsInfo, getPrimaryNetworkInfo, type DeviceAgentStatus } from '@xernerx/pulse-device-core';
 import { createWolClient, getDefaultPowerPolicy, type DeviceCapabilities, type DeviceType, type NetworkSite, type PowerPolicy, type UserProfile } from '@xernerx/pulse-shared';
 import { DEFAULT_CLOUD_API_URL, DEFAULT_RELAY_WS_URL, getConfigFilePath, isEnrolledConfig, type HeadlessConfig } from './config.js';
 
@@ -914,6 +914,7 @@ export function startHeadlessWebUi(controller: HeadlessWebController, options: {
 					allowShutdown: body.powerPolicy?.allowShutdown ?? defaultPolicy.allowShutdown,
 				};
 
+				const networkFingerprint = await detectCurrentNetworkFingerprint(true).catch(() => undefined);
 				const client = createWolClient({ apiBaseUrl: session.apiBaseUrl, relayWsUrl: session.relayWsUrl, token: session.token });
 				const enrolled = await client.enrollDevice({
 					siteId: body.siteId,
@@ -929,6 +930,7 @@ export function startHeadlessWebUi(controller: HeadlessWebController, options: {
 					rdpPort: 3389,
 					capabilities,
 					powerPolicy,
+					networkFingerprint,
 				});
 
 				const nextConfig: HeadlessConfig = {

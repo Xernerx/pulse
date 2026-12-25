@@ -22,6 +22,7 @@ export function serializeSite(site: INetworkSite): NetworkSite {
 		subnetCidr: site.subnetCidr,
 		broadcastIp: site.broadcastIp,
 		description: site.description,
+		fingerprints: site.fingerprints ?? [],
 		createdAt: site.createdAt.toISOString(),
 		updatedAt: site.updatedAt.toISOString(),
 	};
@@ -58,6 +59,8 @@ export function serializeDevice(device: IDevice, presence?: RelayDevicePresence)
 			allowShutdown: device.powerPolicy?.allowShutdown ?? true,
 		},
 		online: Boolean(presence?.online),
+		autoSiteSwitch: Boolean(device.autoSiteSwitch),
+		roaming: Boolean(presence?.roaming ?? presence?.telemetry?.roaming ?? device.roaming),
 		lastSeenAt: presence?.lastSeenAt ?? device.lastSeenAt?.toISOString() ?? null,
 		telemetry: presence?.telemetry ?? null,
 		wallpaperDataUrl: device.wallpaperDataUrl,

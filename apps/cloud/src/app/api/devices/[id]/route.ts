@@ -94,6 +94,12 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 		if (data.wallpaperDataUrl !== undefined) {
 			device.wallpaperDataUrl = data.wallpaperDataUrl;
 		}
+		if (data.autoSiteSwitch !== undefined) {
+			device.autoSiteSwitch = data.autoSiteSwitch;
+		}
+		if (data.roaming !== undefined) {
+			device.roaming = data.roaming;
+		}
 
 		await device.save();
 		return NextResponse.json({ device: serializeDevice(device) });

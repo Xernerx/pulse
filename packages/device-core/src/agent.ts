@@ -23,6 +23,7 @@ export interface DeviceAgentConfig {
 	deviceToken?: string;
 	capabilities: DeviceCapabilities;
 	powerPolicy: PowerPolicy;
+	roaming?: boolean;
 	heartbeatIntervalMs?: number;
 	enableBeacon?: boolean;
 	dryRunPower?: boolean;
@@ -75,6 +76,14 @@ export function createDeviceAgent(initialConfig: DeviceAgentConfig) {
 	const sendHello = () => {
 		const osInfo = detectOsInfo();
 		const netInfo = getPrimaryNetworkInfo();
+		const isRoaming = Boolean(config.roaming);
+		const effectiveCapabilities: DeviceCapabilities = isRoaming
+			? {
+					...config.capabilities,
+					wolBridge: false,
+					lanScanner: false,
+				}
+			: config.capabilities;
 		const hello: RelayDeviceHello = {
 			type: 'device:hello',
 			userId: config.userId,
@@ -85,8 +94,9 @@ export function createDeviceAgent(initialConfig: DeviceAgentConfig) {
 			os: osInfo.os as DeviceOs,
 			osVersion: osInfo.osVersion,
 			macAddress: netInfo?.macAddress ?? '00:00:00:00:00:00',
-			capabilities: config.capabilities,
+			capabilities: effectiveCapabilities,
 			powerPolicy: config.powerPolicy,
+			roaming: isRoaming,
 			deviceToken: config.deviceToken,
 		};
 		sendJson(hello);
@@ -98,7 +108,10 @@ export function createDeviceAgent(initialConfig: DeviceAgentConfig) {
 			const telemetry = await collectTelemetry();
 			sendJson({
 				type: 'device:telemetry',
-				telemetry,
+				telemetry: {
+					...telemetry,
+					roaming: Boolean(config.roaming),
+				},
 			});
 			status.lastHeartbeatAt = telemetry.timestamp;
 			emitStatus();

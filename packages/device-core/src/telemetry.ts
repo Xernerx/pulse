@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import { promisify } from 'node:util';
-import { computeBroadcastIp, isValidMacAddress, normalizeMacAddress, type DeviceOs, type DeviceTelemetry, type DeviceType } from '@xernerx/pulse-shared';
+import { computeBroadcastIp, isValidMacAddress, normalizeMacAddress, type DeviceOs, type DeviceTelemetry, type DeviceType, type NetworkFingerprint } from '@xernerx/pulse-shared';
 
 const execFileAsync = promisify(execFile);
 
@@ -219,6 +219,157 @@ function sampleStorageInfo(): { storagePercent?: number; storageUsedGb?: number;
 	}
 }
 
+let cachedFingerprint: { value: NetworkFingerprint; expiresAt: number } | null = null;
+
+function computeSubnetCidr(ip?: string, netmask?: string): string | undefined {
+	if (!ip || !netmask) return undefined;
+	const ipParts = ip.split('.').map(Number);
+	const maskParts = netmask.split('.').map(Number);
+	if (ipParts.length !== 4 || maskParts.length !== 4) return undefined;
+	if (ipParts.some((n) => Number.isNaN(n)) || maskParts.some((n) => Number.isNaN(n))) return undefined;
+	const net = ipParts.map((p, i) => p & maskParts[i]!);
+	let bits = 0;
+	for (const m of maskParts) {
+		let v = m;
+		while (v > 0) {
+			bits += v & 1;
+			v >>= 1;
+		}
+	}
+	return `${net.join('.')}/${bits}`;
+}
+
+async function detectGatewayWindows(): Promise<{ gatewayIp?: string; gatewayMac?: string }> {
+	try {
+		const { stdout: routeOut } = await execFileAsync('route.exe', ['print', '0.0.0.0'], { timeout: 2500, windowsHide: true });
+		const match = routeOut.match(/0\.0\.0\.0\s+0\.0\.0\.0\s+(\d{1,3}(?:\.\d{1,3}){3})/);
+		const gatewayIp = match?.[1];
+		if (!gatewayIp) return {};
+
+		const { stdout: arpOut } = await execFileAsync('arp.exe', ['-a', gatewayIp], { timeout: 2000, windowsHide: true });
+		const macMatch = arpOut.match(new RegExp(`${gatewayIp.replace(/\./g, '\\.')}\\s+([0-9a-f]{2}(?:[-:][0-9a-f]{2}){5})`, 'i'));
+		const rawMac = macMatch?.[1];
+		return {
+			gatewayIp,
+			gatewayMac: rawMac && isValidMacAddress(rawMac) ? normalizeMacAddress(rawMac) : undefined,
+		};
+	} catch {
+		return {};
+	}
+}
+
+async function detectSsidWindows(): Promise<string | undefined> {
+	try {
+		const { stdout } = await execFileAsync('netsh.exe', ['wlan', 'show', 'interfaces'], { timeout: 2000, windowsHide: true });
+		const match = stdout.match(/^\s*SSID\s*:\s*(.+)$/im);
+		const ssid = match?.[1]?.trim();
+		return ssid && ssid.length > 0 ? ssid : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function detectGatewayLinux(): { gatewayIp?: string; gatewayMac?: string } {
+	try {
+		const routeRaw = fs.readFileSync('/proc/net/route', 'utf8');
+		let gatewayIp: string | undefined;
+		for (const line of routeRaw.split('\n').slice(1)) {
+			const cols = line.trim().split(/\s+/);
+			if (cols.length >= 3 && cols[1] === '00000000' && cols[2] && cols[2].length === 8) {
+				const hex = cols[2];
+				const octets = [parseInt(hex.slice(6, 8), 16), parseInt(hex.slice(4, 6), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(0, 2), 16)];
+				if (octets.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) {
+					gatewayIp = octets.join('.');
+					break;
+				}
+			}
+		}
+		if (!gatewayIp) return {};
+
+		const arpRaw = fs.readFileSync('/proc/net/arp', 'utf8');
+		for (const line of arpRaw.split('\n').slice(1)) {
+			const cols = line.trim().split(/\s+/);
+			if (cols[0] === gatewayIp && cols[3] && isValidMacAddress(cols[3])) {
+				return { gatewayIp, gatewayMac: normalizeMacAddress(cols[3]) };
+			}
+		}
+		return { gatewayIp };
+	} catch {
+		return {};
+	}
+}
+
+async function detectSsidLinux(): Promise<string | undefined> {
+	try {
+		const { stdout } = await execFileAsync('iwgetid', ['-r'], { timeout: 1500 });
+		const ssid = stdout.trim();
+		return ssid || undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+async function detectGatewayMacOs(): Promise<{ gatewayIp?: string; gatewayMac?: string }> {
+	try {
+		const { stdout: routeOut } = await execFileAsync('route', ['-n', 'get', 'default'], { timeout: 2000 });
+		const gwMatch = routeOut.match(/gateway:\s*(\d{1,3}(?:\.\d{1,3}){3})/i);
+		const gatewayIp = gwMatch?.[1];
+		if (!gatewayIp) return {};
+		const { stdout: arpOut } = await execFileAsync('arp', ['-n', gatewayIp], { timeout: 2000 });
+		const macMatch = arpOut.match(/at\s+([0-9a-f]{1,2}(?::[0-9a-f]{1,2}){5})/i);
+		const rawMac = macMatch?.[1]
+			?.split(':')
+			.map((p) => p.padStart(2, '0'))
+			.join(':');
+		return {
+			gatewayIp,
+			gatewayMac: rawMac && isValidMacAddress(rawMac) ? normalizeMacAddress(rawMac) : undefined,
+		};
+	} catch {
+		return {};
+	}
+}
+
+export async function detectCurrentNetworkFingerprint(forceRefresh = false): Promise<NetworkFingerprint> {
+	if (!forceRefresh && cachedFingerprint && Date.now() < cachedFingerprint.expiresAt) {
+		return cachedFingerprint.value;
+	}
+
+	const netInfo = getPrimaryNetworkInfo();
+	const subnetCidr = computeSubnetCidr(netInfo?.lanIp, netInfo?.netmask);
+	const platform = os.platform();
+
+	let gatewayIp: string | undefined;
+	let gatewayMac: string | undefined;
+	let ssid: string | undefined;
+
+	if (platform === 'win32') {
+		const [gw, wifiSsid] = await Promise.all([detectGatewayWindows(), detectSsidWindows()]);
+		gatewayIp = gw.gatewayIp;
+		gatewayMac = gw.gatewayMac;
+		ssid = wifiSsid;
+	} else if (platform === 'linux') {
+		const gw = detectGatewayLinux();
+		gatewayIp = gw.gatewayIp;
+		gatewayMac = gw.gatewayMac;
+		ssid = await detectSsidLinux();
+	} else if (platform === 'darwin') {
+		const gw = await detectGatewayMacOs();
+		gatewayIp = gw.gatewayIp;
+		gatewayMac = gw.gatewayMac;
+	}
+
+	const value: NetworkFingerprint = {
+		...(gatewayMac ? { gatewayMac } : {}),
+		...(gatewayIp ? { gatewayIp } : {}),
+		...(ssid ? { ssid } : {}),
+		...(subnetCidr ? { subnetCidr } : {}),
+	};
+
+	cachedFingerprint = { value, expiresAt: Date.now() + 10_000 };
+	return value;
+}
+
 export async function collectTelemetry(): Promise<DeviceTelemetry> {
 	const osInfo = detectOsInfo();
 	const netInfo = getPrimaryNetworkInfo();
@@ -228,7 +379,7 @@ export async function collectTelemetry(): Promise<DeviceTelemetry> {
 	const ramPercent = totalMem > 0 ? Math.round((usedMem / totalMem) * 1000) / 10 : 0;
 	const storage = sampleStorageInfo();
 
-	const [tailscaleIp, sshOpen, rdpOpen] = await Promise.all([detectTailscaleIp(), checkTcpPort('127.0.0.1', 22, 350), checkTcpPort('127.0.0.1', 3389, 350)]);
+	const [tailscaleIp, sshOpen, rdpOpen, fp] = await Promise.all([detectTailscaleIp(), checkTcpPort('127.0.0.1', 22, 350), checkTcpPort('127.0.0.1', 3389, 350), detectCurrentNetworkFingerprint()]);
 
 	return {
 		cpuPercent: sampleCpuPercent(),
@@ -241,6 +392,9 @@ export async function collectTelemetry(): Promise<DeviceTelemetry> {
 		macAddress: netInfo?.macAddress,
 		broadcastIp: netInfo?.broadcastIp,
 		tailscaleIp,
+		gatewayMac: fp.gatewayMac,
+		ssid: fp.ssid,
+		subnetCidr: fp.subnetCidr,
 		sshOpen,
 		rdpOpen,
 		os: osInfo.os,

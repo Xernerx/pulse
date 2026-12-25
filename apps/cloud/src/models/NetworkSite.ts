@@ -1,4 +1,5 @@
 import mongoose, { Schema, type Document, type Model } from 'mongoose';
+import type { NetworkFingerprint } from '@xernerx/pulse-shared';
 
 export interface INetworkSite extends Document {
 	_id: mongoose.Types.ObjectId;
@@ -8,9 +9,20 @@ export interface INetworkSite extends Document {
 	subnetCidr?: string;
 	broadcastIp?: string;
 	description?: string;
+	fingerprints?: NetworkFingerprint[];
 	createdAt: Date;
 	updatedAt: Date;
 }
+
+const NetworkFingerprintSubSchema = new Schema<NetworkFingerprint>(
+	{
+		gatewayMac: { type: String, uppercase: true, trim: true },
+		gatewayIp: { type: String, trim: true },
+		ssid: { type: String, trim: true },
+		subnetCidr: { type: String, trim: true },
+	},
+	{ _id: false }
+);
 
 const NetworkSiteSchema = new Schema<INetworkSite>(
 	{
@@ -20,6 +32,7 @@ const NetworkSiteSchema = new Schema<INetworkSite>(
 		subnetCidr: { type: String, trim: true },
 		broadcastIp: { type: String, trim: true },
 		description: { type: String, trim: true },
+		fingerprints: { type: [NetworkFingerprintSubSchema], default: [] },
 	},
 	{ timestamps: true }
 );

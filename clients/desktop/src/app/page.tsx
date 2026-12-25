@@ -44,12 +44,15 @@ import {
 	detectSystemLocale,
 	getDefaultPowerPolicy,
 	getPasswordChecks,
+	matchSiteByFingerprint,
+	mergeNetworkFingerprint,
 	normalizeMacAddress,
 	resolveLocale,
 	type Device,
 	type DeviceOs,
 	type DeviceType,
 	type DiscoveredLanDevice,
+	type NetworkFingerprint,
 	type NetworkSite,
 	type PowerAction,
 	type PulseLocalePreference,
@@ -292,7 +295,9 @@ export default function DesktopAppPage() {
 	const [pingingIds, setPingingIds] = useState<Record<string, boolean>>({});
 	const [pingingAll, setPingingAll] = useState(false);
 	const [localWallpaper, setLocalWallpaper] = useState<string | null>(null);
+	const [currentNetworkFp, setCurrentNetworkFp] = useState<NetworkFingerprint | null>(null);
 	const syncedWallpaperRef = useRef<string | null>(null);
+	const autoLearnedFpRef = useRef<string | null>(null);
 	const devicesRef = useRef<Device[]>([]);
 	const systemInfoRef = useRef<SystemInfoSnapshot | null>(null);
 
@@ -697,6 +702,12 @@ export default function DesktopAppPage() {
 						if (wp) setLocalWallpaper(wp);
 					})
 					.catch(() => {});
+				void window.pulseDesktop
+					.getNetworkFingerprint?.(true)
+					.then((fp) => {
+						if (fp) setCurrentNetworkFp(fp);
+					})
+					.catch(() => {});
 
 				if (loaded.authToken) {
 					clientRef.current.setToken(loaded.authToken);
@@ -746,6 +757,92 @@ export default function DesktopAppPage() {
 	}, [localWallpaper, systemInfo?.netInfo?.macAddress, state.deviceId, user, devices.length]);
 
 	useEffect(() => {
+		if (!window.pulseDesktop?.getNetworkFingerprint) return;
+		const pollNetwork = () => {
+			void window.pulseDesktop
+				?.getNetworkFingerprint?.(true)
+				.then((fp) => {
+					if (fp) setCurrentNetworkFp(fp);
+				})
+				.catch(() => {});
+		};
+		const timer = setInterval(pollNetwork, 15_000);
+		window.addEventListener('online', pollNetwork);
+		return () => {
+			clearInterval(timer);
+			window.removeEventListener('online', pollNetwork);
+		};
+	}, []);
+
+	// Automatic site switching & Roaming mode (especially for laptops moving between Home, Work, and outside Wi-Fi)
+	useEffect(() => {
+		if (!currentNetworkFp || sites.length === 0) return;
+		const hasFingerprintData = Boolean(currentNetworkFp.gatewayMac || currentNetworkFp.ssid || currentNetworkFp.subnetCidr);
+		if (!hasFingerprintData) return;
+
+		const autoEnabled = Boolean(state.autoSiteSwitch);
+
+		// For pinned PCs (not roaming, autoSiteSwitch off), automatically teach the pinned site our Gateway MAC once
+		if (!autoEnabled && user && state.siteId && !state.roaming) {
+			const pinnedSite = sites.find((s) => s.id === state.siteId);
+			const gwMac = currentNetworkFp.gatewayMac?.toUpperCase();
+			const alreadyKnown = pinnedSite && gwMac && (pinnedSite.fingerprints || []).some((f) => f.gatewayMac?.toUpperCase() === gwMac);
+			const learnKey = `${state.siteId}:${gwMac || currentNetworkFp.ssid || ''}`;
+			if (pinnedSite && !alreadyKnown && gwMac && autoLearnedFpRef.current !== learnKey) {
+				autoLearnedFpRef.current = learnKey;
+				void clientRef.current
+					.updateSite(pinnedSite.id, { addFingerprint: currentNetworkFp })
+					.then(({ site }) => {
+						setSites((prev) => {
+							const next = prev.map((s) => (s.id === site.id ? site : s));
+							persistLocalSites(next);
+							return next;
+						});
+					})
+					.catch(() => {});
+			}
+			return;
+		}
+
+		if (!autoEnabled) return;
+
+		const matchedSite = matchSiteByFingerprint(sites, currentNetworkFp);
+		if (matchedSite) {
+			if (state.siteId !== matchedSite.id || state.roaming) {
+				void (async () => {
+					try {
+						if (user && state.deviceId) {
+							await clientRef.current.updateDevice(state.deviceId, { siteId: matchedSite.id, roaming: false });
+						}
+						if (window.pulseDesktop) {
+							const saved = await window.pulseDesktop.saveState({ siteId: matchedSite.id, roaming: false });
+							setState(saved);
+						} else {
+							setState((prev) => ({ ...prev, siteId: matchedSite.id, roaming: false }));
+						}
+						setDevices((prev) => prev.map((d) => (state.deviceId && d.id === state.deviceId ? { ...d, siteId: matchedSite.id, roaming: false } : d)));
+					} catch {}
+				})();
+			}
+		} else if (!state.roaming) {
+			void (async () => {
+				try {
+					if (user && state.deviceId) {
+						await clientRef.current.updateDevice(state.deviceId, { roaming: true });
+					}
+					if (window.pulseDesktop) {
+						const saved = await window.pulseDesktop.saveState({ roaming: true });
+						setState(saved);
+					} else {
+						setState((prev) => ({ ...prev, roaming: true }));
+					}
+					setDevices((prev) => prev.map((d) => (state.deviceId && d.id === state.deviceId ? { ...d, roaming: true } : d)));
+				} catch {}
+			})();
+		}
+	}, [currentNetworkFp, sites, state.autoSiteSwitch, state.siteId, state.roaming, state.deviceId, user]);
+
+	useEffect(() => {
 		if (!user || !state.relayWsUrl) return;
 		return clientRef.current.connectRealtime(
 			(msg) => {
@@ -757,7 +854,9 @@ export default function DesktopAppPage() {
 							if (!p) return d.kind === 'managed' ? { ...d, online: false } : d;
 							return {
 								...d,
+								siteId: p.siteId || d.siteId,
 								online: p.online,
+								roaming: Boolean(p.roaming ?? p.telemetry?.roaming),
 								lastSeenAt: p.lastSeenAt,
 								telemetry: p.telemetry ?? d.telemetry,
 								lanIp: p.telemetry?.lanIp ?? d.lanIp,
@@ -773,7 +872,9 @@ export default function DesktopAppPage() {
 							d.id === p.deviceId
 								? {
 										...d,
+										siteId: p.siteId || d.siteId,
 										online: p.online,
+										roaming: Boolean(p.roaming ?? p.telemetry?.roaming),
 										lastSeenAt: p.lastSeenAt,
 										telemetry: p.telemetry ?? d.telemetry,
 										lanIp: p.telemetry?.lanIp ?? d.lanIp,
@@ -894,6 +995,60 @@ export default function DesktopAppPage() {
 		}
 	};
 
+	const handleLearnCurrentNetwork = async (siteId: string) => {
+		const fp = (await window.pulseDesktop?.getNetworkFingerprint?.(true).catch(() => null)) || currentNetworkFp;
+		if (!fp || (!fp.gatewayMac && !fp.ssid && !fp.subnetCidr)) {
+			showToast('err', 'Could not detect current router/Wi-Fi fingerprint');
+			return;
+		}
+		setCurrentNetworkFp(fp);
+		try {
+			if (user && !siteId.startsWith('local_')) {
+				const { site } = await clientRef.current.updateSite(siteId, { addFingerprint: fp });
+				setSites((prev) => {
+					const next = prev.map((s) => (s.id === siteId ? site : s));
+					persistLocalSites(next);
+					return next;
+				});
+			} else {
+				setSites((prev) => {
+					const next = prev.map((s) => (s.id === siteId ? { ...s, fingerprints: mergeNetworkFingerprint(s.fingerprints, fp) } : s));
+					persistLocalSites(next);
+					return next;
+				});
+			}
+			if (state.roaming || state.siteId !== siteId) {
+				if (user && state.deviceId) {
+					await clientRef.current.updateDevice(state.deviceId, { siteId, roaming: false }).catch(() => {});
+				}
+				if (window.pulseDesktop) {
+					const saved = await window.pulseDesktop.saveState({ siteId, roaming: false });
+					setState(saved);
+				}
+			}
+			showToast('ok', t('toast.settingSaved'));
+		} catch (err) {
+			showToast('err', err instanceof Error ? err.message : 'Failed to link network');
+		}
+	};
+
+	const handleToggleAutoSiteSwitch = async (nextVal: boolean) => {
+		setState((prev) => ({ ...prev, autoSiteSwitch: nextVal, ...(!nextVal ? { roaming: false } : {}) }));
+		try {
+			const tasks: Array<Promise<unknown>> = [];
+			if (user && state.deviceId) {
+				tasks.push(clientRef.current.updateDevice(state.deviceId, { autoSiteSwitch: nextVal, ...(!nextVal ? { roaming: false } : {}) }));
+			}
+			if (window.pulseDesktop) {
+				tasks.push(window.pulseDesktop.saveState({ autoSiteSwitch: nextVal, ...(!nextVal ? { roaming: false } : {}) }).then((saved) => setState(saved)));
+			}
+			await Promise.all(tasks);
+			showToast('ok', t('toast.settingSaved'));
+		} catch (err) {
+			showToast('err', err instanceof Error ? err.message : 'Update failed');
+		}
+	};
+
 	const handleSaveDevice = async (input: {
 		siteId: string;
 		name: string;
@@ -1010,6 +1165,8 @@ export default function DesktopAppPage() {
 				rdpPort: 3389,
 				capabilities: payload.capabilities,
 				powerPolicy: payload.powerPolicy,
+				autoSiteSwitch: payload.deviceType === 'laptop',
+				networkFingerprint: currentNetworkFp || undefined,
 				wallpaperDataUrl: localWallpaper || undefined,
 			});
 
@@ -1023,6 +1180,8 @@ export default function DesktopAppPage() {
 						deviceType: enrolled.device.deviceType,
 						capabilities: enrolled.device.capabilities,
 						powerPolicy: enrolled.device.powerPolicy,
+						autoSiteSwitch: payload.deviceType === 'laptop',
+						roaming: false,
 						relayWsUrl: nextRelay,
 						startHidden: payload.startHidden,
 						wizardCompleted: true,
@@ -1804,6 +1963,33 @@ export default function DesktopAppPage() {
 															</button>
 														</div>
 
+														{(() => {
+															const matched = matchSiteByFingerprint(sites, currentNetworkFp);
+															const currentSite = matched || sites.find((s) => s.id === state.siteId);
+															if (state.roaming) {
+																return (
+																	<Badge variant="accent">
+																		<Cloud className="h-3 w-3" />
+																		<span>Via Cloud • Roaming</span>
+																	</Badge>
+																);
+															}
+															if (currentSite) {
+																return (
+																	<Badge variant="green">
+																		<Wifi className="h-3 w-3" />
+																		<span>On network: {currentSite.name}</span>
+																	</Badge>
+																);
+															}
+															return (
+																<Badge variant="accent">
+																	<Cloud className="h-3 w-3" />
+																	<span>{user ? 'Via Cloud' : t('common.local')}</span>
+																</Badge>
+															);
+														})()}
+
 														<Badge variant={onlineBridgesCount > 0 ? 'green' : 'muted'}>
 															<Shield className="h-3 w-3" />
 															<span>{onlineBridgesCount === 1 ? t('networks.bridgeOnlineSingle') : t('networks.bridgeOnlinePlural', { count: onlineBridgesCount })}</span>
@@ -1833,11 +2019,13 @@ export default function DesktopAppPage() {
 														isCloudConnected={Boolean(user)}
 														relayLive={agentStatus.connected}
 														cloudUsername={user?.displayName || user?.username}
+														viewerMode={state.roaming ? 'roaming' : 'local-site'}
+														viewerSiteName={(matchSiteByFingerprint(sites, currentNetworkFp) || sites.find((s) => s.id === state.siteId))?.name}
 														localMac={systemInfo?.netInfo?.macAddress}
 														thisDeviceId={state.deviceId}
 														thisPcWolBridge={state.capabilities?.wolBridge}
 														onWakeDevice={(d) => {
-															const isSameSite = !user || Boolean(state.siteId && d.siteId === state.siteId);
+															const isSameSite = !state.roaming && (!user || Boolean(state.siteId && d.siteId === state.siteId));
 															void handleWake(d, isSameSite);
 														}}
 														onPowerDevice={user ? (d, action) => requestPower(d, action) : undefined}
@@ -1845,6 +2033,7 @@ export default function DesktopAppPage() {
 														onVscodeDevice={window.pulseDesktop ? (d, host) => window.pulseDesktop?.launchVscode({ host, user: d.sshUser }) : undefined}
 														onRdpDevice={window.pulseDesktop ? (d, host) => window.pulseDesktop?.launchRdp({ host, port: d.rdpPort }) : undefined}
 														onRenameSite={handleRenameSite}
+														onLearnCurrentNetwork={window.pulseDesktop ? handleLearnCurrentNetwork : undefined}
 														onScanSite={(siteId) => {
 															setScanSiteId(siteId);
 															setActiveTab('scanner');
@@ -2200,7 +2389,43 @@ export default function DesktopAppPage() {
 															{systemInfo.netInfo?.lanIp || '-'} • {systemInfo.netInfo?.broadcastIp || '-'}
 														</span>
 													</div>
+													{currentNetworkFp && (currentNetworkFp.gatewayMac || currentNetworkFp.ssid) && (
+														<div className="flex items-center justify-between gap-3 py-2.5">
+															<span className="shrink-0 text-(--text-muted)">{t('machine.detectedNetwork')}</span>
+															<span className="truncate font-mono text-(--text)">
+																{[currentNetworkFp.ssid, currentNetworkFp.gatewayMac ? `GW ${currentNetworkFp.gatewayMac}` : null].filter(Boolean).join(' • ')}
+															</span>
+														</div>
+													)}
 												</div>
+
+												{currentNetworkFp && sites.length > 0 && (
+													<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+														{(() => {
+															const matched = matchSiteByFingerprint(sites, currentNetworkFp);
+															if (matched) {
+																return (
+																	<Badge variant="green">
+																		<Wifi className="h-3 w-3" />
+																		<span>{matched.name}</span>
+																	</Badge>
+																);
+															}
+															return (
+																<>
+																	<Badge variant="accent">{t('machine.roamingOutside')}</Badge>
+																	<div className="flex flex-wrap gap-1.5">
+																		{sites.map((s) => (
+																			<Button key={s.id} size="sm" variant="secondary" onClick={() => void handleLearnCurrentNetwork(s.id)}>
+																				{t('machine.linkNetworkBtn', { site: s.name })}
+																			</Button>
+																		))}
+																	</div>
+																</>
+															);
+														})()}
+													</div>
+												)}
 
 												{systemInfo.wolStatus.supported && (
 													<div className="flex flex-wrap items-center gap-2 pt-0.5">
@@ -2301,6 +2526,12 @@ export default function DesktopAppPage() {
 												onChange={(v) => handleToggleSilentLaunch(v)}
 												label={t('machine.permSilentLaunchLabel')}
 												description={t('machine.permSilentLaunchDesc')}
+											/>
+											<Toggle
+												checked={Boolean(state.autoSiteSwitch)}
+												onChange={(v) => void handleToggleAutoSiteSwitch(v)}
+												label={t('machine.permAutoNetworkLabel')}
+												description={t('machine.permAutoNetworkDesc')}
 											/>
 										</div>
 

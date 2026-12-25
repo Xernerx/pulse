@@ -37,6 +37,7 @@ interface ConnectedDevice {
 	macAddress: string;
 	capabilities: DeviceCapabilities;
 	powerPolicy: PowerPolicy;
+	roaming: boolean;
 	socket: WebSocket;
 	lastSeenAt: string;
 	telemetry?: DeviceTelemetry;
@@ -79,6 +80,7 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 		deviceId: dev.deviceId,
 		siteId: dev.siteId,
 		online,
+		roaming: dev.roaming,
 		lastSeenAt: dev.lastSeenAt,
 		capabilities: dev.capabilities,
 		powerPolicy: dev.powerPolicy,
@@ -182,6 +184,7 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 					macAddress: msg.macAddress,
 					capabilities: msg.capabilities,
 					powerPolicy: msg.powerPolicy,
+					roaming: Boolean(msg.roaming),
 					socket,
 					lastSeenAt: now,
 					telemetry: existing?.telemetry,
@@ -209,6 +212,9 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 				const dev = devices.get(registeredDeviceId);
 				if (!dev) return;
 				dev.telemetry = msg.telemetry;
+				if (typeof msg.telemetry.roaming === 'boolean') {
+					dev.roaming = msg.telemetry.roaming;
+				}
 				dev.lastSeenAt = new Date().toISOString();
 				sendToUserClients(dev.userId, {
 					type: 'presence:update',
@@ -327,7 +333,7 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 
 		if (payload.command === 'wake') {
 			const candidates = Array.from(devices.values()).filter(
-				(d) => d.userId === payload.userId && d.siteId === payload.siteId && d.capabilities.wolBridge && d.deviceId !== payload.targetDeviceId
+				(d) => d.userId === payload.userId && d.siteId === payload.siteId && !d.roaming && d.capabilities.wolBridge && d.deviceId !== payload.targetDeviceId
 			);
 
 			if (payload.preferredBridgeDeviceId) {
@@ -436,7 +442,9 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 		}
 
 		if (payload.command === 'scan') {
-			const candidates = Array.from(devices.values()).filter((d) => d.userId === payload.userId && d.siteId === payload.siteId && (d.capabilities.lanScanner || d.capabilities.wolBridge));
+			const candidates = Array.from(devices.values()).filter(
+				(d) => d.userId === payload.userId && d.siteId === payload.siteId && !d.roaming && (d.capabilities.lanScanner || d.capabilities.wolBridge)
+			);
 
 			if (payload.preferredBridgeDeviceId) {
 				candidates.sort((a, b) => {

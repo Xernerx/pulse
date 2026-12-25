@@ -5,7 +5,7 @@ import { ActivityIndicator, Image, Linking, Pressable, RefreshControl, ScrollVie
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import type { Device, PowerAction } from '@xernerx/pulse-shared';
-import { CloseIcon, GlobeIcon, MonitorIcon, OsIcon } from '../src/components/PulseIcons';
+import { CloseIcon, DeviceTypeIcon, GlobeIcon, MonitorIcon, OsIcon } from '../src/components/PulseIcons';
 import { usePulseSidebar } from '../src/components/PulseSidebar';
 import { PulseConfirmModal } from '../src/components/PulseUi';
 import { usePulseI18n } from '../src/i18n';
@@ -339,7 +339,7 @@ export default function MobileDashboardScreen() {
 									<View style={StyleSheet.absoluteFill}>
 										<View style={[styles.fallbackGlow, { backgroundColor: fallback.glow }]} />
 										<View style={styles.fallbackWatermark}>
-											<MonitorIcon size={92} color="rgba(255,255,255,0.06)" />
+											<DeviceTypeIcon type={device.deviceType} size={92} color="rgba(255,255,255,0.06)" />
 										</View>
 									</View>
 								)}
@@ -406,7 +406,7 @@ export default function MobileDashboardScreen() {
 									<View style={styles.heroBottomBar}>
 										<View style={styles.heroIdentity}>
 											<View style={styles.heroDeviceIcon}>
-												<MonitorIcon size={15} color="#ffffff" />
+												<DeviceTypeIcon type={device.deviceType} size={15} color="#ffffff" />
 											</View>
 											<Text numberOfLines={1} style={[styles.deviceName, { flex: 1 }]}>
 												{device.name}

@@ -187,7 +187,14 @@ export function DeviceTile({
 							</span>
 						)}
 
-						{device.capabilities.wolBridge && (
+						{device.roaming ? (
+							<span
+								title="Roaming"
+								className="inline-flex items-center gap-1 rounded-full border border-sky-400/35 bg-sky-500/20 px-2 py-0.5 text-[10px] font-bold text-sky-200 backdrop-blur-md"
+							>
+								Roaming
+							</span>
+						) : device.capabilities.wolBridge ? (
 							<span
 								title={t('devices.bridge')}
 								className="group/bridge relative inline-flex h-6 w-6 items-center justify-center rounded-full border border-emerald-400/30 bg-emerald-500/20 text-emerald-200 backdrop-blur-md"
@@ -197,7 +204,7 @@ export function DeviceTile({
 									{t('devices.bridge')}
 								</span>
 							</span>
-						)}
+						) : null}
 					</div>
 
 					<div className="flex items-center gap-1.5">
@@ -244,7 +251,7 @@ export function DeviceTile({
 						</div>
 
 						<div className="flex shrink-0 items-center gap-1.5">
-							<HoverIconChip label={siteName}>
+							<HoverIconChip label={device.roaming ? 'Roaming' : siteName}>
 								<Globe className="h-3.5 w-3.5" />
 							</HoverIconChip>
 							<HoverIconChip label={osFullLabel}>

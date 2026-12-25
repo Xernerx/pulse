@@ -2,7 +2,7 @@
 
 import mongoose from 'mongoose';
 import { NextResponse } from 'next/server';
-import { UpdateSiteInputSchema } from '@xernerx/pulse-shared';
+import { mergeNetworkFingerprint, UpdateSiteInputSchema } from '@xernerx/pulse-shared';
 import { authenticateRequest } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/db';
 import { serializeSite } from '@/lib/serializers';
@@ -50,6 +50,15 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 		if (data.subnetCidr !== undefined) site.subnetCidr = data.subnetCidr;
 		if (data.broadcastIp !== undefined) site.broadcastIp = data.broadcastIp;
 		if (data.description !== undefined) site.description = data.description;
+		if (data.fingerprints !== undefined) {
+			site.fingerprints = data.fingerprints;
+		}
+		if (data.addFingerprint) {
+			site.fingerprints = mergeNetworkFingerprint(site.fingerprints, data.addFingerprint);
+			if (!site.subnetCidr && data.addFingerprint.subnetCidr) {
+				site.subnetCidr = data.addFingerprint.subnetCidr;
+			}
+		}
 
 		await site.save();
 		return NextResponse.json({ site: serializeSite(site) });

@@ -51,6 +51,7 @@ export async function POST(request: Request) {
 			subnetCidr: parsed.data.subnetCidr,
 			broadcastIp: parsed.data.broadcastIp,
 			description: parsed.data.description,
+			fingerprints: parsed.data.fingerprints ?? [],
 		});
 
 		return NextResponse.json({ site: serializeSite(site) }, { status: 201 });

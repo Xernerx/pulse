@@ -41,6 +41,7 @@ interface MeshDeviceNode {
 	x: number;
 	y: number;
 	isBridge: boolean;
+	isRoaming: boolean;
 	isOnline: boolean;
 	isThisPc: boolean;
 	siteId: string;
@@ -61,6 +62,8 @@ export interface NetworkMeshProps {
 	isCloudConnected: boolean;
 	relayLive: boolean;
 	cloudUsername?: string;
+	viewerMode?: 'cloud' | 'local-site' | 'roaming';
+	viewerSiteName?: string;
 	localMac?: string;
 	thisDeviceId?: string;
 	thisPcWolBridge?: boolean;
@@ -70,6 +73,7 @@ export interface NetworkMeshProps {
 	onVscodeDevice?: (device: Device, host: string) => void;
 	onRdpDevice?: (device: Device, host: string) => void;
 	onRenameSite?: (siteId: string, newName: string) => Promise<void>;
+	onLearnCurrentNetwork?: (siteId: string) => Promise<void>;
 	onScanSite: (siteId: string) => void;
 	onViewSiteDevices: (siteId: string) => void;
 	onSetupBridge?: (siteId: string) => void;
@@ -97,6 +101,57 @@ function formatLastSeen(iso?: string | null): string {
 	return new Date(iso).toLocaleDateString();
 }
 
+function SvgDeviceNodeIcon({ type, color, scale = 1 }: { type: Device['deviceType']; color: string; scale?: number }) {
+	const t = `scale(${scale}) translate(-12, -12)`;
+	if (type === 'server') {
+		return (
+			<g transform={t} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+				<rect x="3" y="4" width="18" height="6" rx="1.5" />
+				<rect x="3" y="14" width="18" height="6" rx="1.5" />
+				<circle cx="7" cy="7" r="0.7" fill={color} />
+				<circle cx="7" cy="17" r="0.7" fill={color} />
+				<line x1="11" y1="7" x2="17" y2="7" />
+				<line x1="11" y1="17" x2="17" y2="17" />
+			</g>
+		);
+	}
+	if (type === 'laptop') {
+		return (
+			<g transform={t} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+				<rect x="4" y="5" width="16" height="11" rx="1.5" />
+				<line x1="2" y1="19" x2="22" y2="19" />
+			</g>
+		);
+	}
+	if (type === 'nas') {
+		return (
+			<g transform={t} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+				<rect x="4" y="5" width="16" height="14" rx="2" />
+				<line x1="4" y1="14" x2="20" y2="14" />
+				<circle cx="8" cy="16.5" r="0.7" fill={color} />
+				<circle cx="11.5" cy="16.5" r="0.7" fill={color} />
+			</g>
+		);
+	}
+	return (
+		<g transform={t} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+			<rect x="3" y="4" width="18" height="12" rx="2" />
+			<line x1="8" y1="20" x2="16" y2="20" />
+			<line x1="12" y1="16" x2="12" y2="20" />
+		</g>
+	);
+}
+
+function SvgGlobeIcon({ color }: { color: string }) {
+	return (
+		<g transform="scale(0.85) translate(-12, -12)" fill="none" stroke={color} strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+			<circle cx="12" cy="12" r="9" />
+			<ellipse cx="12" cy="12" rx="4" ry="9" />
+			<line x1="3" y1="12" x2="21" y2="12" />
+		</g>
+	);
+}
+
 function DeviceKindIcon({ type, className = 'h-5 w-5' }: { type: Device['deviceType']; className?: string }) {
 	if (type === 'server') return <Server className={className} />;
 	if (type === 'laptop') return <Laptop className={className} />;
@@ -110,6 +165,8 @@ export function NetworkMesh({
 	isCloudConnected,
 	relayLive,
 	cloudUsername,
+	viewerMode,
+	viewerSiteName,
 	localMac,
 	thisDeviceId,
 	thisPcWolBridge,
@@ -119,6 +176,7 @@ export function NetworkMesh({
 	onVscodeDevice,
 	onRdpDevice,
 	onRenameSite,
+	onLearnCurrentNetwork,
 	onScanSite,
 	onViewSiteDevices,
 	onSetupBridge,
@@ -134,7 +192,7 @@ export function NetworkMesh({
 	const [renameInput, setRenameInput] = useState('');
 	const [renamingBusy, setRenamingBusy] = useState(false);
 
-	const { hub, siteNodes, allDeviceNodes } = useMemo(() => {
+	const { hub, siteNodes, roamingNodes, allDeviceNodes } = useMemo(() => {
 		const normalizedLocalMac = localMac?.toUpperCase();
 		const singleSite = sites.length === 1;
 		const hubPos: MeshPoint = singleSite ? { x: 220, y: 270 } : { x: 500, y: 270 };
@@ -160,7 +218,7 @@ export function NetworkMesh({
 				sy = hubPos.y + Math.sin(angle) * ry;
 			}
 
-			const siteDevicesRaw = devices.filter((d) => d.siteId === site.id);
+			const siteDevicesRaw = devices.filter((d) => d.siteId === site.id && !d.roaming);
 			const isDeviceBridge = (d: Device) => {
 				const isThisPc = Boolean(normalizedLocalMac && d.macAddress.toUpperCase() === normalizedLocalMac) || Boolean(thisDeviceId && d.id === thisDeviceId);
 				return Boolean(d.capabilities.wolBridge || (isThisPc && thisPcWolBridge));
@@ -169,10 +227,10 @@ export function NetworkMesh({
 			const bridgesRaw = siteDevicesRaw.filter(isDeviceBridge);
 			const targetsRaw = siteDevicesRaw.filter((d) => !isDeviceBridge(d));
 
-			const makeNode = (d: Device, x: number, y: number, isBridge: boolean): MeshDeviceNode => {
+			const makeNode = (d: Device, x: number, y: number, isBridge: boolean, isRoaming = false): MeshDeviceNode => {
 				const isThisPc = Boolean(normalizedLocalMac && d.macAddress.toUpperCase() === normalizedLocalMac) || Boolean(thisDeviceId && d.id === thisDeviceId);
 				const isOnline = d.online || (isThisPc && (Boolean(thisPcWolBridge) || !isCloudConnected));
-				return { device: d, x, y, isBridge, isOnline, isThisPc, siteId: site.id };
+				return { device: d, x, y, isBridge, isRoaming, isOnline, isThisPc, siteId: site.id };
 			};
 
 			// Position bridges in a gateway arc facing the hub
@@ -184,7 +242,7 @@ export function NetworkMesh({
 				const a = dirToHub + spread;
 				const bx = Math.max(55, Math.min(945, sx + Math.cos(a) * r));
 				const by = Math.max(55, Math.min(480, sy + Math.sin(a) * r));
-				return makeNode(d, bx, by, true);
+				return makeNode(d, bx, by, true, false);
 			});
 
 			// Position non-bridge devices fanning outward away from the hub
@@ -197,7 +255,7 @@ export function NetworkMesh({
 				const r = singleSite ? 165 + (tIdx % 2) * 34 : sites.length === 2 ? 112 + (tIdx % 2) * 24 : 96 + (tIdx % 2) * 22;
 				const nx = Math.max(55, Math.min(945, sx + Math.cos(a) * r));
 				const ny = Math.max(55, Math.min(480, sy + Math.sin(a) * r));
-				return makeNode(d, nx, ny, false);
+				return makeNode(d, nx, ny, false, false);
 			});
 
 			const combined = [...bridgeNodes, ...targetNodes];
@@ -211,8 +269,27 @@ export function NetworkMesh({
 			};
 		});
 
-		const flatDevices = computedSites.flatMap((s) => s.devices);
-		return { hub: hubPos, siteNodes: computedSites, allDeviceNodes: flatDevices };
+		// Roaming devices orbit directly off the central Pulse Hub (outside Home/Work site clusters)
+		const roamingRaw = devices.filter((d) => Boolean(d.roaming));
+		const computedRoaming: MeshDeviceNode[] = roamingRaw.map((d, rIdx) => {
+			const isThisPc = Boolean(normalizedLocalMac && d.macAddress.toUpperCase() === normalizedLocalMac) || Boolean(thisDeviceId && d.id === thisDeviceId);
+			const spread = roamingRaw.length === 1 ? 0 : (rIdx - (roamingRaw.length - 1) / 2) * 0.72;
+			const a = -Math.PI / 2 + spread;
+			const r = 135;
+			return {
+				device: d,
+				x: Math.max(60, Math.min(940, hubPos.x + Math.cos(a) * r)),
+				y: Math.max(55, Math.min(480, hubPos.y + Math.sin(a) * r)),
+				isBridge: false,
+				isRoaming: true,
+				isOnline: d.online || isThisPc,
+				isThisPc,
+				siteId: d.siteId,
+			};
+		});
+
+		const flatDevices = [...computedSites.flatMap((s) => s.devices), ...computedRoaming];
+		return { hub: hubPos, siteNodes: computedSites, roamingNodes: computedRoaming, allDeviceNodes: flatDevices };
 	}, [sites, devices, localMac, thisDeviceId, thisPcWolBridge, isCloudConnected]);
 
 	const activeSelectedSite =
@@ -259,6 +336,22 @@ export function NetworkMesh({
 			{/* Mesh Canvas */}
 			<div className="relative overflow-hidden rounded-3xl border border-(--border)/10 bg-(--background)/45 backdrop-blur-md">
 				<div className="pointer-events-none absolute left-4 top-4 z-10 flex flex-wrap items-center gap-2">
+					{viewerMode === 'local-site' ? (
+						<Badge variant="green">
+							<Wifi className="h-3 w-3" />
+							<span>{viewerSiteName ? `On network: ${viewerSiteName}` : 'On local network'}</span>
+						</Badge>
+					) : viewerMode === 'roaming' ? (
+						<Badge variant="accent">
+							<Cloud className="h-3 w-3" />
+							<span>Via Cloud • Roaming</span>
+						</Badge>
+					) : viewerMode === 'cloud' ? (
+						<Badge variant="accent">
+							<Cloud className="h-3 w-3" />
+							<span>Via Cloud</span>
+						</Badge>
+					) : null}
 					<Badge variant={totalOnlineBridges > 0 ? 'green' : 'muted'}>
 						<span className={`h-1.5 w-1.5 rounded-full ${totalOnlineBridges > 0 ? 'bg-[var(--accent-green)]' : 'bg-(--text-muted)'}`} />
 						<span>{totalOnlineBridges === 1 ? t('networks.bridgeActiveSingle') : t('networks.bridgeActivePlural', { count: totalOnlineBridges })}</span>
@@ -483,6 +576,22 @@ export function NetworkMesh({
 						))
 					)}
 
+					{/* LAYER 4.5: Hub <-> Roaming Devices Links */}
+					{roamingNodes.map((rn) => {
+						const dStr = `M ${rn.x} ${rn.y} L ${hub.x} ${hub.y}`;
+						const highlighted = hoveredId === rn.device.id || activeSelectedDevice?.device.id === rn.device.id;
+						return (
+							<g key={`roam-link-${rn.device.id}`}>
+								<path d={dStr} fill="none" stroke="#38bdf8" strokeOpacity={highlighted ? 0.95 : 0.65} strokeWidth={highlighted ? 2.4 : 1.7} strokeDasharray="5 4" />
+								{rn.isOnline && (
+									<circle r="3" fill="#38bdf8" filter="url(#meshGlow)">
+										<animateMotion dur="2.4s" repeatCount="indefinite" path={dStr} />
+									</circle>
+								)}
+							</g>
+						);
+					})}
+
 					{/* LAYER 5: Site Center Anchor Nodes */}
 					{siteNodes.map((sn) => {
 						const isSelected = selected?.kind === 'site' && selected.id === sn.site.id;
@@ -501,11 +610,11 @@ export function NetworkMesh({
 							>
 								<circle
 									r={22}
-									fill="var(--foreground)"
-									stroke={isSelected ? 'var(--accent)' : hasOnline ? 'var(--accent-green)' : 'color-mix(in srgb, var(--border) 35%, transparent)'}
+									fill={isSelected ? 'var(--accent)' : 'var(--foreground)'}
+									stroke={isSelected ? 'var(--text)' : hasOnline ? 'var(--accent-green)' : 'color-mix(in srgb, var(--border) 35%, transparent)'}
 									strokeWidth={isSelected ? 2.5 : 1.8}
 								/>
-								<circle r={5} fill={hasOnline ? 'var(--accent-green)' : 'var(--accent)'} />
+								<SvgGlobeIcon color={isSelected ? '#ffffff' : hasOnline ? 'var(--accent-green)' : 'var(--accent)'} />
 								<text y={36} textAnchor="middle" fill="var(--text)" fontSize="12" fontWeight="700">
 									{sn.site.name}
 								</text>
@@ -520,7 +629,9 @@ export function NetworkMesh({
 					{allDeviceNodes.map((node) => {
 						const isSelected = selected?.kind === 'device' && selected.id === node.device.id;
 						const isWaking = wakingDeviceId === node.device.id;
-						const r = node.isBridge ? 18 : 13;
+						const r = node.isBridge ? 20 : 16;
+						const iconColor = isSelected ? '#ffffff' : node.isRoaming ? '#38bdf8' : node.isOnline ? 'var(--text)' : 'var(--text-muted)';
+						const statusColor = node.isRoaming ? '#38bdf8' : node.isOnline ? 'var(--accent-green)' : node.isBridge ? 'var(--accent-orange)' : 'var(--text-muted)';
 
 						return (
 							<g
@@ -531,7 +642,7 @@ export function NetworkMesh({
 								onMouseLeave={() => setHoveredId(null)}
 								className="cursor-pointer"
 							>
-								{node.isBridge && node.isOnline && <circle r={30} fill="url(#pulseBridgeGlow)" />}
+								{node.isBridge && node.isOnline && <circle r={32} fill="url(#pulseBridgeGlow)" />}
 								{isWaking && (
 									<circle r={r + 8} fill="none" stroke="var(--accent)" strokeWidth="2" strokeOpacity="0.8">
 										<animate attributeName="r" from={r} to={r + 18} dur="0.9s" repeatCount="indefinite" />
@@ -544,26 +655,31 @@ export function NetworkMesh({
 									stroke={
 										isSelected
 											? 'var(--text)'
-											: node.isBridge
-												? node.isOnline
-													? 'var(--accent-green)'
-													: 'var(--accent-orange)'
-												: node.isOnline
-													? 'var(--accent-green)'
-													: 'color-mix(in srgb, var(--border) 35%, transparent)'
+											: node.isRoaming
+												? '#38bdf8'
+												: node.isBridge
+													? node.isOnline
+														? 'var(--accent-green)'
+														: 'var(--accent-orange)'
+													: node.isOnline
+														? 'var(--accent-green)'
+														: 'color-mix(in srgb, var(--border) 35%, transparent)'
 									}
-									strokeWidth={node.isBridge ? 2.4 : 1.6}
+									strokeWidth={node.isBridge || node.isRoaming ? 2.4 : 1.7}
 								/>
-								<circle
-									r={node.isBridge ? 5 : 3.5}
-									fill={isSelected ? '#ffffff' : node.isOnline ? 'var(--accent-green)' : node.isBridge ? 'var(--accent-orange)' : 'var(--text-muted)'}
-								/>
+								<SvgDeviceNodeIcon type={node.device.deviceType} color={iconColor} scale={node.isBridge ? 0.78 : 0.66} />
+								<circle cx={r * 0.72} cy={-r * 0.72} r={4.2} fill={statusColor} stroke="var(--background)" strokeWidth="1.6" />
 								<text y={r + 14} textAnchor="middle" fill="var(--text)" fontSize={node.isBridge ? '11' : '10'} fontWeight={node.isBridge ? '700' : '600'}>
 									{node.device.name.length > 16 ? `${node.device.name.slice(0, 15)}…` : node.device.name}
 								</text>
 								{node.isBridge && (
 									<text y={r + 26} textAnchor="middle" fill={node.isOnline ? 'var(--accent-green)' : 'var(--text-muted)'} fontSize="9" fontWeight="700">
 										{node.isThisPc ? `BRIDGE • ${t('networks.thisPc').toUpperCase()}` : 'BRIDGE'}
+									</text>
+								)}
+								{node.isRoaming && (
+									<text y={r + 26} textAnchor="middle" fill="#38bdf8" fontSize="9" fontWeight="700">
+										{node.isThisPc ? `ROAMING • ${t('networks.thisPc').toUpperCase()}` : 'ROAMING'}
 									</text>
 								)}
 							</g>
@@ -594,15 +710,18 @@ export function NetworkMesh({
 			</div>
 
 			{/* RICH DETAIL INSPECTOR VIEW */}
-			{activeSelectedDevice && activeSelectedSite ? (
+			{activeSelectedDevice ? (
 				(() => {
 					const d = activeSelectedDevice.device;
 					const host = d.tailscaleIp || d.lanIp;
 					const ramUsedGb = d.telemetry ? (d.telemetry.ramUsedMb / 1024).toFixed(1) : null;
 					const ramTotalGb = d.telemetry ? (d.telemetry.ramTotalMb / 1024).toFixed(0) : null;
-					const connectedPeers = activeSelectedDevice.isBridge
-						? activeSelectedSite.devices.filter((peer) => peer.device.id !== d.id)
-						: activeSelectedSite.bridges.filter((peer) => peer.device.id !== d.id);
+					const connectedPeers =
+						activeSelectedDevice.isRoaming || !activeSelectedSite
+							? []
+							: activeSelectedDevice.isBridge
+								? activeSelectedSite.devices.filter((peer) => peer.device.id !== d.id)
+								: activeSelectedSite.bridges.filter((peer) => peer.device.id !== d.id);
 
 					return (
 						<div className="space-y-4 rounded-3xl border border-(--border)/12 bg-(--foreground)/40 p-5 backdrop-blur-md">
@@ -623,15 +742,17 @@ export function NetworkMesh({
 												<span className={`h-1.5 w-1.5 rounded-full ${activeSelectedDevice.isOnline ? 'bg-[var(--accent-green)]' : 'bg-(--text-muted)'}`} />
 												<span>{activeSelectedDevice.isOnline ? t('common.online') : t('common.offline')}</span>
 											</Badge>
-											{activeSelectedDevice.isBridge && (
+											{activeSelectedDevice.isRoaming ? (
+												<Badge variant="accent">Roaming</Badge>
+											) : activeSelectedDevice.isBridge ? (
 												<Badge variant="accent">
 													<Shield className="h-3 w-3" /> WOL-Bridge
 												</Badge>
-											)}
+											) : null}
 											{activeSelectedDevice.isThisPc && <Badge variant="muted">{t('networks.thisPc')}</Badge>}
 										</div>
 										<p className="mt-0.5 text-xs text-(--text-muted)">
-											{activeSelectedSite.site.name} • {d.deviceType} • {d.osVersion || d.os}
+											{activeSelectedDevice.isRoaming ? 'Roaming' : activeSelectedSite?.site.name || '-'} • {d.deviceType} • {d.osVersion || d.os}
 										</p>
 									</div>
 								</div>
@@ -717,13 +838,17 @@ export function NetworkMesh({
 									<div className="divide-y divide-(--border)/10">
 										<div className="flex justify-between py-1.5">
 											<span className="text-(--text-muted)">Site</span>
-											<button
-												type="button"
-												onClick={() => setSelected({ kind: 'site', id: activeSelectedSite.site.id })}
-												className="cursor-pointer font-semibold text-(--accent) hover:underline"
-											>
-												{activeSelectedSite.site.name}
-											</button>
+											{activeSelectedDevice.isRoaming || !activeSelectedSite ? (
+												<span className="font-semibold text-sky-400">Roaming</span>
+											) : (
+												<button
+													type="button"
+													onClick={() => setSelected({ kind: 'site', id: activeSelectedSite.site.id })}
+													className="cursor-pointer font-semibold text-(--accent) hover:underline"
+												>
+													{activeSelectedSite.site.name}
+												</button>
+											)}
 										</div>
 										<div className="flex justify-between py-1.5">
 											<span className="text-(--text-muted)">Hostname</span>
@@ -940,6 +1065,12 @@ export function NetworkMesh({
 						</div>
 
 						<div className="flex flex-wrap items-center gap-2">
+							{onLearnCurrentNetwork && (
+								<Button size="sm" variant="secondary" onClick={() => void onLearnCurrentNetwork(activeSelectedSite.site.id)} className="rounded-xl">
+									<Wifi className="h-3.5 w-3.5 text-(--accent)" />
+									<span>{t('machine.linkNetworkBtn', { site: activeSelectedSite.site.name })}</span>
+								</Button>
+							)}
 							{activeSelectedSite.bridges.length === 0 && onSetupBridge && (
 								<Button size="sm" onClick={() => onSetupBridge(activeSelectedSite.site.id)} className="rounded-xl">
 									<Shield className="h-3.5 w-3.5" />
@@ -964,6 +1095,18 @@ export function NetworkMesh({
 							</button>
 						</div>
 					</div>
+
+					{/* Learned Network Fingerprints (Gateway MAC / Wi-Fi SSID / Subnet) */}
+					{(activeSelectedSite.site.fingerprints || []).length > 0 && (
+						<div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+							<span className="text-[10px] font-bold tracking-wider uppercase text-(--text-muted)">Auto-detect:</span>
+							{(activeSelectedSite.site.fingerprints || []).map((fp, i) => (
+								<Badge key={`${fp.gatewayMac || fp.ssid || fp.subnetCidr || i}`} variant="muted">
+									<span className="font-mono">{[fp.ssid, fp.gatewayMac ? `GW ${fp.gatewayMac}` : null, fp.subnetCidr].filter(Boolean).join(' • ')}</span>
+								</Badge>
+							))}
+						</div>
+					)}
 
 					{/* Clickable Devices in this Network */}
 					{activeSelectedSite.devices.length > 0 && (

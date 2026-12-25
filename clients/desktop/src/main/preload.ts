@@ -15,6 +15,7 @@ const pulseDesktopApi = {
 	clearAuth: () => ipcRenderer.invoke('pulse:clearAuth'),
 	getSystemInfo: (opts?: { includeWol?: boolean }) => ipcRenderer.invoke('pulse:getSystemInfo', opts),
 	getWallpaper: () => ipcRenderer.invoke('pulse:getWallpaper'),
+	getNetworkFingerprint: (forceRefresh?: boolean) => ipcRenderer.invoke('pulse:getNetworkFingerprint', forceRefresh),
 	configureWindowsWol: () => ipcRenderer.invoke('pulse:configureWindowsWol'),
 	setAutostart: (enabled: boolean, startHidden?: boolean) => ipcRenderer.invoke('pulse:setAutostart', enabled, startHidden),
 	getAgentStatus: () => ipcRenderer.invoke('pulse:getAgentStatus'),

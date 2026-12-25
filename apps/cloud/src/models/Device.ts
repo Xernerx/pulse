@@ -21,6 +21,8 @@ export interface IDevice extends Document {
 	capabilities: DeviceCapabilities;
 	powerPolicy: PowerPolicy;
 	deviceTokenHash?: string;
+	autoSiteSwitch?: boolean;
+	roaming?: boolean;
 	wallpaperDataUrl?: string;
 	lastSeenAt?: Date | null;
 	createdAt: Date;
@@ -67,6 +69,8 @@ const DeviceSchema = new Schema<IDevice>(
 			allowShutdown: { type: Boolean, default: true },
 		},
 		deviceTokenHash: { type: String },
+		autoSiteSwitch: { type: Boolean, default: false },
+		roaming: { type: Boolean, default: false },
 		wallpaperDataUrl: { type: String },
 		lastSeenAt: { type: Date, default: null },
 	},

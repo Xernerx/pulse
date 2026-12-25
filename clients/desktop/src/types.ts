@@ -1,4 +1,4 @@
-import type { DeviceCapabilities, DeviceOs, DeviceType, DiscoveredLanDevice, PowerPolicy, PulseLocalePreference } from '@xernerx/pulse-shared';
+import type { DeviceCapabilities, DeviceOs, DeviceType, DiscoveredLanDevice, NetworkFingerprint, PowerPolicy, PulseLocalePreference } from '@xernerx/pulse-shared';
 
 export interface DesktopPersistedState {
 	apiBaseUrl: string;
@@ -16,6 +16,8 @@ export interface DesktopPersistedState {
 	wizardCompleted?: boolean;
 	localServerEnabled?: boolean;
 	startHidden?: boolean;
+	autoSiteSwitch?: boolean;
+	roaming?: boolean;
 	locale?: PulseLocalePreference;
 	actionButtons?: {
 		ssh: boolean;
@@ -73,6 +75,7 @@ export interface PulseDesktopBridge {
 	clearAuth: () => Promise<DesktopPersistedState>;
 	getSystemInfo: (opts?: { includeWol?: boolean }) => Promise<SystemInfoSnapshot>;
 	getWallpaper: () => Promise<string | null>;
+	getNetworkFingerprint: (forceRefresh?: boolean) => Promise<NetworkFingerprint>;
 	configureWindowsWol: () => Promise<{
 		ok: boolean;
 		status: SystemInfoSnapshot['wolStatus'];

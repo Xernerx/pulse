@@ -331,6 +331,60 @@ export function OsIcon({ os, size = 12, color }: IconProps & { os: string }) {
 	return <MonitorIcon size={size} color={color} />;
 }
 
+export function ServerIcon({ size = 16, color }: IconProps) {
+	const w = Math.round(size * 0.84);
+	const h = Math.max(4, Math.round(size * 0.3));
+	const stroke = Math.max(1.3, size * 0.09);
+
+	return (
+		<View style={[styles.box, { width: size, height: size, gap: 2.5 }]}>
+			<View style={{ width: w, height: h, borderRadius: 2.5, borderWidth: stroke, borderColor: color, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 2.5 }}>
+				<View style={{ width: 2, height: 2, borderRadius: 1, backgroundColor: color }} />
+			</View>
+			<View style={{ width: w, height: h, borderRadius: 2.5, borderWidth: stroke, borderColor: color, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 2.5 }}>
+				<View style={{ width: 2, height: 2, borderRadius: 1, backgroundColor: color }} />
+			</View>
+		</View>
+	);
+}
+
+export function LaptopIcon({ size = 16, color }: IconProps) {
+	const screenW = Math.round(size * 0.78);
+	const screenH = Math.round(size * 0.54);
+	const stroke = Math.max(1.4, size * 0.095);
+
+	return (
+		<View style={[styles.box, { width: size, height: size, gap: 1.5 }]}>
+			<View style={{ width: screenW, height: screenH, borderRadius: 2.5, borderWidth: stroke, borderColor: color }} />
+			<View style={{ width: Math.round(size * 0.94), height: stroke, borderRadius: stroke, backgroundColor: color }} />
+		</View>
+	);
+}
+
+export function NasIcon({ size = 16, color }: IconProps) {
+	const box = Math.round(size * 0.8);
+	const stroke = Math.max(1.4, size * 0.095);
+
+	return (
+		<View style={[styles.box, { width: size, height: size }]}>
+			<View style={{ width: box, height: box, borderRadius: 3, borderWidth: stroke, borderColor: color, justifyContent: 'flex-end', paddingBottom: 2, paddingHorizontal: 2.5, gap: 2 }}>
+				<View style={{ width: '100%', height: stroke * 0.8, backgroundColor: color, opacity: 0.5 }} />
+				<View style={{ flexDirection: 'row', gap: 2 }}>
+					<View style={{ width: 2, height: 2, borderRadius: 1, backgroundColor: color }} />
+					<View style={{ width: 2, height: 2, borderRadius: 1, backgroundColor: color }} />
+				</View>
+			</View>
+		</View>
+	);
+}
+
+export function DeviceTypeIcon({ type, size = 16, color }: IconProps & { type?: string }) {
+	if (type === 'server') return <ServerIcon size={size} color={color} />;
+	if (type === 'laptop') return <LaptopIcon size={size} color={color} />;
+	if (type === 'nas') return <NasIcon size={size} color={color} />;
+	return <MonitorIcon size={size} color={color} />;
+}
+
 const styles = StyleSheet.create({
 	box: {
 		alignItems: 'center',

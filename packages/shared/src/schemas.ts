@@ -56,6 +56,14 @@ export const DeviceCapabilitiesSchema = z.object({
 });
 export type DeviceCapabilities = z.infer<typeof DeviceCapabilitiesSchema>;
 
+export const NetworkFingerprintSchema = z.object({
+	gatewayMac: MacAddressSchema.optional(),
+	gatewayIp: z.string().trim().max(64).optional(),
+	ssid: z.string().trim().max(128).optional(),
+	subnetCidr: z.string().trim().max(64).optional(),
+});
+export type NetworkFingerprint = z.infer<typeof NetworkFingerprintSchema>;
+
 export const DeviceTelemetrySchema = z.object({
 	cpuPercent: z.number().min(0).max(100),
 	ramPercent: z.number().min(0).max(100),
@@ -69,6 +77,10 @@ export const DeviceTelemetrySchema = z.object({
 	macAddress: z.string().optional(),
 	broadcastIp: z.string().optional(),
 	tailscaleIp: z.string().optional(),
+	gatewayMac: z.string().optional(),
+	ssid: z.string().optional(),
+	subnetCidr: z.string().optional(),
+	roaming: z.boolean().optional(),
 	sshOpen: z.boolean().optional(),
 	rdpOpen: z.boolean().optional(),
 	os: DeviceOsSchema.default('unknown'),
@@ -94,6 +106,7 @@ export const NetworkSiteSchema = z.object({
 	subnetCidr: z.string().max(64).optional(),
 	broadcastIp: z.string().max(64).optional(),
 	description: z.string().max(255).optional(),
+	fingerprints: z.array(NetworkFingerprintSchema).default([]).optional(),
 	createdAt: z.string(),
 	updatedAt: z.string(),
 });
@@ -129,6 +142,8 @@ export const DeviceSchema = z.object({
 		allowShutdown: true,
 	}),
 	online: z.boolean().default(false),
+	autoSiteSwitch: z.boolean().default(false).optional(),
+	roaming: z.boolean().default(false).optional(),
 	lastSeenAt: z.string().nullable().optional(),
 	telemetry: DeviceTelemetrySchema.nullable().optional(),
 	wallpaperDataUrl: z.string().max(160_000).optional(),
@@ -136,6 +151,69 @@ export const DeviceSchema = z.object({
 	updatedAt: z.string(),
 });
 export type Device = z.infer<typeof DeviceSchema>;
+
+export function mergeNetworkFingerprint(existing: NetworkFingerprint[] | undefined, incoming: NetworkFingerprint): NetworkFingerprint[] {
+	const list = Array.isArray(existing) ? existing.map((f) => ({ ...f })) : [];
+	const gwMac = incoming.gatewayMac?.trim().toUpperCase();
+	const ssid = incoming.ssid?.trim();
+	const subnet = incoming.subnetCidr?.trim();
+	const gwIp = incoming.gatewayIp?.trim();
+
+	if (!gwMac && !ssid && !subnet) return list;
+
+	const idx = list.findIndex((item) => {
+		if (gwMac && item.gatewayMac?.toUpperCase() === gwMac) return true;
+		if (!gwMac && ssid && item.ssid?.toLowerCase() === ssid.toLowerCase()) return true;
+		return false;
+	});
+
+	if (idx >= 0) {
+		list[idx] = {
+			gatewayMac: gwMac || list[idx]!.gatewayMac,
+			gatewayIp: gwIp || list[idx]!.gatewayIp,
+			ssid: ssid || list[idx]!.ssid,
+			subnetCidr: subnet || list[idx]!.subnetCidr,
+		};
+		return list;
+	}
+
+	return [
+		...list.slice(-11),
+		{
+			...(gwMac ? { gatewayMac: gwMac } : {}),
+			...(gwIp ? { gatewayIp: gwIp } : {}),
+			...(ssid ? { ssid } : {}),
+			...(subnet ? { subnetCidr: subnet } : {}),
+		},
+	];
+}
+
+export function matchSiteByFingerprint(sites: NetworkSite[], current: NetworkFingerprint | null | undefined): NetworkSite | null {
+	if (!current || sites.length === 0) return null;
+	const gwMac = current.gatewayMac?.trim().toUpperCase();
+	const ssid = current.ssid?.trim().toLowerCase();
+	const subnet = current.subnetCidr?.trim();
+
+	// 1. Highest confidence: exact Router / Default Gateway MAC match
+	if (gwMac) {
+		const byMac = sites.find((s) => (s.fingerprints || []).some((f) => f.gatewayMac?.toUpperCase() === gwMac));
+		if (byMac) return byMac;
+	}
+
+	// 2. High confidence: Wi-Fi SSID match
+	if (ssid) {
+		const bySsid = sites.find((s) => (s.fingerprints || []).some((f) => f.ssid?.trim().toLowerCase() === ssid));
+		if (bySsid) return bySsid;
+	}
+
+	// 3. Fallback: Subnet CIDR match ONLY when unique across all sites
+	if (subnet) {
+		const subnetMatches = sites.filter((s) => s.subnetCidr === subnet || (s.fingerprints || []).some((f) => f.subnetCidr === subnet));
+		if (subnetMatches.length === 1) return subnetMatches[0]!;
+	}
+
+	return null;
+}
 
 // --- Password Policy Helpers ---
 
@@ -188,6 +266,7 @@ export const CreateSiteInputSchema = z.object({
 	subnetCidr: z.string().trim().max(64).optional(),
 	broadcastIp: z.string().trim().max(64).optional(),
 	description: z.string().trim().max(255).optional(),
+	fingerprints: z.array(NetworkFingerprintSchema).optional(),
 });
 export type CreateSiteInput = z.infer<typeof CreateSiteInputSchema>;
 
@@ -196,6 +275,8 @@ export const UpdateSiteInputSchema = z.object({
 	subnetCidr: z.string().trim().max(64).optional(),
 	broadcastIp: z.string().trim().max(64).optional(),
 	description: z.string().trim().max(255).optional(),
+	fingerprints: z.array(NetworkFingerprintSchema).optional(),
+	addFingerprint: NetworkFingerprintSchema.optional(),
 });
 export type UpdateSiteInput = z.infer<typeof UpdateSiteInputSchema>;
 
@@ -236,6 +317,8 @@ export const UpdateDeviceInputSchema = z.object({
 	rdpPort: z.number().int().min(1).max(65535).optional(),
 	capabilities: DeviceCapabilitiesSchema.partial().optional(),
 	powerPolicy: PowerPolicySchema.partial().optional(),
+	autoSiteSwitch: z.boolean().optional(),
+	roaming: z.boolean().optional(),
 	wallpaperDataUrl: z.string().max(160_000).optional(),
 });
 export type UpdateDeviceInput = z.infer<typeof UpdateDeviceInputSchema>;
@@ -257,6 +340,9 @@ export const EnrollDeviceInputSchema = z.object({
 	rdpPort: z.number().int().min(1).max(65535).default(3389),
 	capabilities: DeviceCapabilitiesSchema.partial().optional(),
 	powerPolicy: PowerPolicySchema.partial().optional(),
+	autoSiteSwitch: z.boolean().optional(),
+	roaming: z.boolean().optional(),
+	networkFingerprint: NetworkFingerprintSchema.optional(),
 	wallpaperDataUrl: z.string().max(160_000).optional(),
 });
 export type EnrollDeviceInput = z.infer<typeof EnrollDeviceInputSchema>;
@@ -298,6 +384,7 @@ export const RelayDeviceHelloSchema = z.object({
 	macAddress: MacAddressSchema,
 	capabilities: DeviceCapabilitiesSchema,
 	powerPolicy: PowerPolicySchema,
+	roaming: z.boolean().optional(),
 	deviceToken: z.string().optional(),
 });
 export type RelayDeviceHello = z.infer<typeof RelayDeviceHelloSchema>;
@@ -360,6 +447,7 @@ export const RelayDevicePresenceSchema = z.object({
 	deviceId: z.string(),
 	siteId: z.string(),
 	online: z.boolean(),
+	roaming: z.boolean().optional(),
 	lastSeenAt: z.string(),
 	capabilities: DeviceCapabilitiesSchema.optional(),
 	powerPolicy: PowerPolicySchema.optional(),
