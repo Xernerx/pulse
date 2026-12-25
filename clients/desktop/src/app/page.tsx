@@ -115,8 +115,8 @@ function persistLocalActionButtons(prefs: ActionButtonsPrefs) {
 		window.localStorage.setItem(LOCAL_ACTION_BUTTONS_KEY, JSON.stringify(prefs));
 	} catch {}
 }
-const DEFAULT_CLOUD_API = process.env.NEXT_PUBLIC_CLOUD_API_URL || 'http://localhost:4000';
-const DEFAULT_CLOUD_RELAY = process.env.NEXT_PUBLIC_RELAY_WS_URL || 'ws://localhost:5000';
+const DEFAULT_CLOUD_API = process.env.NEXT_PUBLIC_CLOUD_API_URL || 'https://pulse.xernerx.com';
+const DEFAULT_CLOUD_RELAY = process.env.NEXT_PUBLIC_RELAY_WS_URL || 'wss://relay.pulse.xernerx.com';
 
 const DEVICE_TYPE_OPTIONS: Array<{ value: DeviceType; label: string }> = [
 	{ value: 'workstation', label: 'Workstation' },

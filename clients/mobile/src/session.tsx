@@ -15,8 +15,8 @@ function getLocalStoreFile(): File | null {
 	}
 }
 
-export const DEFAULT_CLOUD_API_URL = 'http://192.168.1.58:4000';
-export const DEFAULT_CLOUD_RELAY_URL = 'ws://192.168.1.58:5000';
+export const DEFAULT_CLOUD_API_URL = process.env.EXPO_PUBLIC_CLOUD_API_URL || 'https://pulse.xernerx.com';
+export const DEFAULT_CLOUD_RELAY_URL = process.env.EXPO_PUBLIC_RELAY_WS_URL || 'wss://relay.pulse.xernerx.com';
 
 interface LocalStoreSnapshot {
 	sites: NetworkSite[];
@@ -179,8 +179,10 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 			try {
 				const [savedToken, savedApi, savedRelay] = await Promise.all([SecureStore.getItemAsync(KEY_TOKEN), SecureStore.getItemAsync(KEY_API_URL), SecureStore.getItemAsync(KEY_RELAY_URL)]);
 
-				const api = savedApi || DEFAULT_CLOUD_API_URL;
-				const relay = savedRelay || DEFAULT_CLOUD_RELAY_URL;
+				const isStaleDevApi = !savedToken && (savedApi === 'http://192.168.1.58:4000' || savedApi === 'http://localhost:4000');
+				const isStaleDevRelay = !savedToken && (savedRelay === 'ws://192.168.1.58:5000' || savedRelay === 'ws://localhost:5000');
+				const api = !savedApi || isStaleDevApi ? DEFAULT_CLOUD_API_URL : savedApi;
+				const relay = !savedRelay || isStaleDevRelay ? DEFAULT_CLOUD_RELAY_URL : savedRelay;
 				setApiBaseUrl(api);
 				setRelayWsUrl(relay);
 				clientRef.current.setBaseUrls({ apiBaseUrl: api, relayWsUrl: relay });

@@ -1,7 +1,7 @@
 import { createDeviceAgent, detectOsInfo } from '@xernerx/pulse-device-core';
 import { getDefaultPowerPolicy, type DeviceType } from '@xernerx/pulse-shared';
 
-const relayWsUrl = process.env.PULSE_RELAY_WS_URL || 'ws://127.0.0.1:5000';
+const relayWsUrl = process.env.PULSE_RELAY_WS_URL || 'wss://relay.pulse.xernerx.com';
 const userId = process.env.PULSE_USER_ID;
 const deviceId = process.env.PULSE_DEVICE_ID;
 const siteId = process.env.PULSE_SITE_ID;

@@ -57,8 +57,8 @@ export interface DesktopPersistedState {
 }
 
 const DEFAULT_STATE: DesktopPersistedState = {
-	apiBaseUrl: 'http://localhost:4000',
-	relayWsUrl: 'ws://localhost:5000',
+	apiBaseUrl: process.env.NEXT_PUBLIC_CLOUD_API_URL || 'https://pulse.xernerx.com',
+	relayWsUrl: process.env.NEXT_PUBLIC_RELAY_WS_URL || 'wss://relay.pulse.xernerx.com',
 	wizardCompleted: false,
 	localServerEnabled: false,
 	locale: 'auto',
@@ -112,10 +112,15 @@ function loadState(): DesktopPersistedState {
 
 	try {
 		const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as DesktopPersistedState;
+		const authToken = decryptSecret(raw.authToken);
+		const isStaleDevApi = !authToken && raw.apiBaseUrl === 'http://localhost:4000';
+		const isStaleDevRelay = !authToken && raw.relayWsUrl === 'ws://localhost:5000';
 		return {
 			...DEFAULT_STATE,
 			...raw,
-			authToken: decryptSecret(raw.authToken),
+			apiBaseUrl: isStaleDevApi ? DEFAULT_STATE.apiBaseUrl : raw.apiBaseUrl || DEFAULT_STATE.apiBaseUrl,
+			relayWsUrl: isStaleDevRelay ? DEFAULT_STATE.relayWsUrl : raw.relayWsUrl || DEFAULT_STATE.relayWsUrl,
+			authToken,
 			deviceToken: decryptSecret(raw.deviceToken),
 		};
 	} catch {
