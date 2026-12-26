@@ -1028,9 +1028,11 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 		}
 
 		if (payload.command === 'ping') {
-			const bridge = Array.from(devices.values()).find((d) => d.userId === payload.userId && d.siteId === payload.siteId && (d.capabilities.wolBridge || d.capabilities.lanScanner));
+			const candidates = Array.from(devices.values()).filter(
+				(d) => d.userId === payload.userId && d.siteId === payload.siteId && !d.roaming && (d.capabilities.wolBridge || d.capabilities.lanScanner)
+			);
 
-			if (!bridge) {
+			if (candidates.length === 0) {
 				return reply.code(503).send({
 					ok: false,
 					statusCode: 503,
@@ -1038,29 +1040,34 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 				});
 			}
 
-			const requestId = crypto.randomUUID();
-			const result = await sendCommandToDevice(
-				bridge,
-				{
-					type: 'command:ping',
-					requestId,
-					targets: payload.targets,
-				},
-				requestId
-			);
+			let lastError = 'Ping command failed on all site bridges';
+			for (const bridge of candidates) {
+				const requestId = crypto.randomUUID();
+				const result = await sendCommandToDevice(
+					bridge,
+					{
+						type: 'command:ping',
+						requestId,
+						targets: payload.targets,
+					},
+					requestId
+				);
 
-			if (!result.ok) {
-				return reply.code(result.statusCode ?? 502).send({
-					ok: false,
-					error: result.error ?? 'Ping command failed',
-				});
+				if (result.ok) {
+					return {
+						ok: true,
+						bridgeDeviceId: bridge.deviceId,
+						data: result.data,
+					};
+				}
+				lastError = result.error || lastError;
 			}
 
-			return {
-				ok: true,
-				bridgeDeviceId: bridge.deviceId,
-				data: result.data,
-			};
+			return reply.code(502).send({
+				ok: false,
+				statusCode: 502,
+				error: lastError,
+			});
 		}
 
 		if (payload.command === 'console-wake' || payload.command === 'console-power' || payload.command === 'console-poll') {

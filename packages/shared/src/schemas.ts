@@ -610,7 +610,8 @@ export const RelayServerToDeviceMessageSchema = z.discriminatedUnion('type', [
 		targets: z.array(
 			z.object({
 				deviceId: z.string(),
-				ip: z.string(),
+				ip: z.string().optional(),
+				macAddress: z.string().optional(),
 				ports: z.array(z.number().int()).optional(),
 			})
 		),
@@ -742,7 +743,7 @@ export const SyncPanelServerSharesInputSchema = z.object({
 	lanIp: z.string().trim().max(64).optional(),
 	publicIp: z.string().trim().max(64).optional(),
 	panelPort: z.number().int().min(1).max(65535).default(4060),
-	panelPublicUrl: z.string().trim().max(255).optional(),
+	panelPublicUrl: z.string().trim().max(255).nullable().optional(),
 	os: DeviceOsSchema.default('linux'),
 	osVersion: z.string().trim().max(128).optional(),
 	sharedWithUsernames: z.array(z.string().trim().min(1).max(64)).default([]),
@@ -754,12 +755,34 @@ export interface ResolvedPanelTarget {
 	directUrl?: string;
 }
 
+export function normalizePanelUrl(raw: string): string {
+	const trimmed = raw.trim().replace(/\/+$/, '');
+	if (!trimmed) return '';
+	if (/^https?:\/\//i.test(trimmed)) return trimmed;
+	const slashIdx = trimmed.indexOf('/');
+	const hostPort = slashIdx >= 0 ? trimmed.slice(0, slashIdx) : trimmed;
+	const pathPart = slashIdx >= 0 ? trimmed.slice(slashIdx) : '';
+	if (hostPort.startsWith('[') || hostPort.includes(':')) {
+		const isHttpsPort = /:443$/i.test(hostPort);
+		return `${isHttpsPort ? 'https' : 'http'}://${hostPort}${pathPart}`;
+	}
+	const lower = hostPort.toLowerCase();
+	const isIpv4 = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(lower);
+	const isLocalHost = lower === 'localhost' || !lower.includes('.') || /\.(local|lan|home|internal)$/i.test(lower);
+	if (isIpv4 || isLocalHost) {
+		return `http://${hostPort}:4060${pathPart}`;
+	}
+	return `https://${hostPort}${pathPart}`;
+}
+
 export function resolvePanelTarget(
 	server: Pick<PanelServer, 'siteId' | 'lanIp' | 'hostIp' | 'panelPort' | 'panelPublicUrl'>,
 	options?: { viewerSiteId?: string | null; viewerLanIp?: string | null }
 ): ResolvedPanelTarget {
-	if (server.panelPublicUrl) {
-		return { mode: 'public', directUrl: server.panelPublicUrl.replace(/\/+$/, '') };
+	if (server.panelPublicUrl?.trim()) {
+		const clean = server.panelPublicUrl.trim().replace(/\/+$/, '');
+		const directUrl = /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
+		return { mode: 'public', directUrl };
 	}
 	const port = server.panelPort || 4060;
 	const targetIp = server.lanIp || server.hostIp;
@@ -925,7 +948,8 @@ export const RelayDispatchRequestSchema = z.discriminatedUnion('command', [
 		targets: z.array(
 			z.object({
 				deviceId: z.string(),
-				ip: z.string(),
+				ip: z.string().optional(),
+				macAddress: z.string().optional(),
 				ports: z.array(z.number().int()).optional(),
 			})
 		),

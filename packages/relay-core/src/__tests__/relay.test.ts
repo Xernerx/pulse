@@ -233,6 +233,18 @@ describe('Relay Core multi-site bridge dispatch & policy enforcement', () => {
 							},
 						})
 					);
+				} else if (msg.type === 'command:ping') {
+					const targets = (msg.targets as Array<{ deviceId: string; ip?: string }>) || [];
+					ws.send(
+						JSON.stringify({
+							type: 'command:result',
+							requestId: msg.requestId,
+							ok: true,
+							data: {
+								results: targets.map((t) => ({ deviceId: t.deviceId, ip: t.ip, online: true, latencyMs: 4 })),
+							},
+						})
+					);
 				}
 			}
 		);
@@ -289,6 +301,28 @@ describe('Relay Core multi-site bridge dispatch & policy enforcement', () => {
 		};
 		expect(scanBody.ok).toBe(true);
 		expect(scanBody.data.devices[0]?.hostname).toBe('WORK-PC-01');
+
+		// Remote Mesh Ping -> 200 with generic device reachability
+		const pingRes = await fetch(`${baseUrl}/internal/dispatch`, {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				'x-relay-secret': INTERNAL_SECRET,
+			},
+			body: JSON.stringify({
+				command: 'ping',
+				userId: 'user-dummi',
+				siteId: 'site-work',
+				targets: [{ deviceId: 'dev-hue-1', ip: '10.0.1.16', macAddress: 'EC:B5:FA:A7:A8:3B' }],
+			}),
+		});
+		expect(pingRes.status).toBe(200);
+		const pingBody = (await pingRes.json()) as {
+			ok: boolean;
+			data: { results: Array<{ deviceId: string; online: boolean; latencyMs?: number }> };
+		};
+		expect(pingBody.ok).toBe(true);
+		expect(pingBody.data.results[0]).toEqual({ deviceId: 'dev-hue-1', ip: '10.0.1.16', online: true, latencyMs: 4 });
 
 		// Client WebSocket receives presence snapshot
 		const token = await new SignJWT({ username: 'Dummi' })

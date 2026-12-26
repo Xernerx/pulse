@@ -660,9 +660,11 @@ export default function DesktopAppPage() {
 			const localIps = new Set([systemInfoRef.current?.netInfo?.lanIp].filter((x): x is string => Boolean(x)));
 
 			const targets: Array<{ deviceId: string; ip?: string; macAddress?: string; ports?: number[] }> = [];
+			const remoteGenericBySite = new Map<string, string[]>();
 			const consoleLocalTargets: Array<{ deviceId: string; ip: string; consolePlatform: ConsolePlatform }> = [];
 			const consoleRemoteDevices: Device[] = [];
 			const selfIds = new Set<string>();
+			const hasCloudToken = Boolean(clientRef.current.getToken());
 
 			for (const d of list) {
 				const isSelf = Boolean(localMac && d.macAddress.toUpperCase() === localMac) || Boolean(d.lanIp && localIps.has(d.lanIp));
@@ -670,27 +672,45 @@ export default function DesktopAppPage() {
 					selfIds.add(d.id);
 					continue;
 				}
+				const isSameSite = !state.roaming && (!hasCloudToken || !state.siteId || d.siteId === state.siteId);
 				if (d.consolePlatform && d.lanIp) {
-					const isSameSite = !clientRef.current.getToken() || !state.siteId || d.siteId === state.siteId;
 					if (isSameSite) {
 						consoleLocalTargets.push({ deviceId: d.id, ip: d.lanIp, consolePlatform: d.consolePlatform });
-					} else if (clientRef.current.getToken() && !d.id.startsWith('local_')) {
+					} else if (hasCloudToken && !d.id.startsWith('local_')) {
 						consoleRemoteDevices.push(d);
 					}
 					continue;
 				}
 				const ip = d.lanIp || d.tailscaleIp;
 				if (!ip && !d.macAddress) continue;
-				const ports = [d.sshPort || 22, d.rdpPort || 3389, 80, 135, 443, 445, 5000, 8080];
+				if (!isSameSite && d.kind === 'generic' && hasCloudToken && !d.id.startsWith('local_')) {
+					const arr = remoteGenericBySite.get(d.siteId) ?? [];
+					arr.push(d.id);
+					remoteGenericBySite.set(d.siteId, arr);
+					continue;
+				}
+				const ports = Array.from(new Set([d.sshPort || 22, d.rdpPort || 3389, 22, 80, 135, 443, 445, 554, 631, 3389, 5000, 8001, 8008, 8009, 8080, 8123, 8443, 9100, 62078]));
 				targets.push({ deviceId: d.id, ip, macAddress: d.macAddress, ports });
 			}
 
-			if (targets.length === 0 && selfIds.size === 0 && consoleLocalTargets.length === 0 && consoleRemoteDevices.length === 0) return;
+			if (targets.length === 0 && remoteGenericBySite.size === 0 && selfIds.size === 0 && consoleLocalTargets.length === 0 && consoleRemoteDevices.length === 0) return;
 
 			setPingingAll(true);
 			try {
-				const [results, consoleLocalResults, consoleRemoteResults] = await Promise.all([
+				const [localResults, remoteGenericResults, consoleLocalResults, consoleRemoteResults] = await Promise.all([
 					targets.length > 0 ? window.pulseDesktop.pingDevices(targets) : Promise.resolve([]),
+					remoteGenericBySite.size > 0
+						? Promise.all(
+								Array.from(remoteGenericBySite.entries()).map(async ([siteId, ids]) => {
+									try {
+										const res = await clientRef.current.pingSite(siteId, ids);
+										return res.results;
+									} catch {
+										return [];
+									}
+								})
+							).then((batches) => batches.flat())
+						: Promise.resolve([]),
 					consoleLocalTargets.length > 0 ? window.pulseDesktop.pollConsoles(consoleLocalTargets).catch(() => []) : Promise.resolve([]),
 					consoleRemoteDevices.length > 0
 						? Promise.all(
@@ -705,6 +725,7 @@ export default function DesktopAppPage() {
 							)
 						: Promise.resolve([]),
 				]);
+				const results = [...localResults, ...remoteGenericResults];
 				const byId = new Map(results.map((r) => [r.deviceId, r]));
 				const consoleById = new Map<string, { online: boolean; consoleState: 'awake' | 'standby' | 'off'; telemetry?: Partial<NonNullable<Device['telemetry']>> | null }>();
 				for (const cr of consoleLocalResults) {
@@ -1331,12 +1352,40 @@ export default function DesktopAppPage() {
 					setCloudServers((prev) =>
 						prev.map((srv) => {
 							const p = byId.get(srv.id);
-							return p ? { ...srv, online: p.online, lastSeenAt: p.lastSeenAt, telemetry: p.telemetry ?? srv.telemetry } : { ...srv, online: false };
+							return p
+								? {
+										...srv,
+										online: p.online,
+										lastSeenAt: p.lastSeenAt,
+										appVersion: p.appVersion ?? srv.appVersion,
+										panelPort: p.panelPort ?? srv.panelPort,
+										panelPublicUrl: p.panelPublicUrl ?? srv.panelPublicUrl,
+										hostIp: p.hostIp ?? srv.hostIp,
+										lanIp: p.lanIp ?? srv.lanIp,
+										telemetry: p.telemetry ?? srv.telemetry,
+									}
+								: { ...srv, online: false };
 						})
 					);
 				} else if (msg.type === 'server:presence:update') {
 					const p = msg.server;
-					setCloudServers((prev) => prev.map((srv) => (srv.id === p.serverId ? { ...srv, online: p.online, lastSeenAt: p.lastSeenAt, telemetry: p.telemetry ?? srv.telemetry } : srv)));
+					setCloudServers((prev) =>
+						prev.map((srv) =>
+							srv.id === p.serverId
+								? {
+										...srv,
+										online: p.online,
+										lastSeenAt: p.lastSeenAt,
+										appVersion: p.appVersion ?? srv.appVersion,
+										panelPort: p.panelPort ?? srv.panelPort,
+										panelPublicUrl: p.panelPublicUrl ?? srv.panelPublicUrl,
+										hostIp: p.hostIp ?? srv.hostIp,
+										lanIp: p.lanIp ?? srv.lanIp,
+										telemetry: p.telemetry ?? srv.telemetry,
+									}
+								: srv
+						)
+					);
 				}
 			},
 			(connected) => setRealtimeConnected(connected),
@@ -2749,6 +2798,19 @@ export default function DesktopAppPage() {
 															const exists = prev.some((s) => s.id === res.server.id);
 															return exists ? prev.map((s) => (s.id === res.server.id ? res.server : s)) : [res.server, ...prev];
 														});
+													}
+												}
+											: undefined
+									}
+									onUpdateCloudServer={
+										user
+											? async (srv, patch) => {
+													try {
+														const res = await clientRef.current.updateServer(srv.id, patch);
+														setCloudServers((prev) => prev.map((s) => (s.id === res.server.id ? res.server : s)));
+														showToast('ok', `Updated ${res.server.name}`);
+													} catch (err) {
+														showToast('err', err instanceof Error ? err.message : 'Failed to update server');
 													}
 												}
 											: undefined

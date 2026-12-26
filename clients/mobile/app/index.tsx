@@ -265,17 +265,82 @@ export default function MobileDashboardScreen() {
 		[client, patchDeviceState, user]
 	);
 
+	const devicesRef = useRef<Device[]>(devices);
+	useEffect(() => {
+		devicesRef.current = devices;
+	}, [devices]);
+
+	const pollGenericViaMesh = useCallback(
+		async (list: Device[]) => {
+			if (!user) return;
+			const bySite = new Map<string, string[]>();
+			for (const d of list) {
+				if (d.kind !== 'generic' || d.consolePlatform || d.id.startsWith('local_')) continue;
+				if (!d.lanIp && !d.tailscaleIp && !d.macAddress) continue;
+				const arr = bySite.get(d.siteId) ?? [];
+				arr.push(d.id);
+				bySite.set(d.siteId, arr);
+			}
+			if (bySite.size === 0) return;
+			const batches = await Promise.all(
+				Array.from(bySite.entries()).map(async ([siteId, ids]) => {
+					try {
+						const res = await client.pingSite(siteId, ids);
+						return res.results;
+					} catch {
+						return [];
+					}
+				})
+			);
+			const results = batches.flat();
+			if (results.length === 0) return;
+			const now = new Date().toISOString();
+			setPingMsMap((prev) => {
+				const next = { ...prev };
+				for (const r of results) {
+					next[r.deviceId] = r.online ? r.latencyMs : undefined;
+				}
+				return next;
+			});
+			for (const r of results) {
+				patchDeviceState(r.deviceId, {
+					online: r.online,
+					...(r.resolvedIp ? { lanIp: r.resolvedIp } : {}),
+					...(r.online ? { lastSeenAt: now } : {}),
+				});
+			}
+		},
+		[client, patchDeviceState, user]
+	);
+
+	const genericDeviceKey = useMemo(
+		() =>
+			devices
+				.filter((d) => d.kind === 'generic' && !d.consolePlatform && !d.id.startsWith('local_'))
+				.map((d) => d.id)
+				.join(','),
+		[devices]
+	);
+
+	useEffect(() => {
+		if (!ready || !user || !genericDeviceKey) return;
+		void pollGenericViaMesh(devicesRef.current);
+		const timer = setInterval(() => {
+			void pollGenericViaMesh(devicesRef.current);
+		}, 25_000);
+		return () => clearInterval(timer);
+	}, [genericDeviceKey, pollGenericViaMesh, ready, user]);
+
 	const handleRefreshAll = useCallback(async () => {
 		await refresh();
-		const consoles = devices.filter((d) => Boolean(d.consolePlatform && d.lanIp));
-		if (consoles.length > 0) {
-			await Promise.all(consoles.map((c) => pollConsoleDevice(c).catch(() => null)));
-		}
-	}, [devices, pollConsoleDevice, refresh]);
+		const list = devicesRef.current;
+		const consoles = list.filter((d) => Boolean(d.consolePlatform && d.lanIp));
+		await Promise.all([pollGenericViaMesh(list), ...consoles.map((c) => pollConsoleDevice(c).catch(() => null))]);
+	}, [pollConsoleDevice, pollGenericViaMesh, refresh]);
 
 	const handlePing = async (device: Device) => {
 		const host = device.lanIp || device.tailscaleIp;
-		if (!host) {
+		if (!host && !device.macAddress) {
 			showToast('err', t('toast.pingNoIp', { name: device.name }));
 			return;
 		}
@@ -294,12 +359,40 @@ export default function MobileDashboardScreen() {
 				}
 				return;
 			}
+			if (user && !device.id.startsWith('local_')) {
+				try {
+					const meshRes = await client.pingSite(device.siteId, [device.id]);
+					const hit = meshRes.results.find((r) => r.deviceId === device.id);
+					if (hit) {
+						setPingMsMap((prev) => ({ ...prev, [device.id]: hit.online ? hit.latencyMs : undefined }));
+						patchDeviceState(device.id, {
+							online: hit.online,
+							...(hit.resolvedIp ? { lanIp: hit.resolvedIp } : {}),
+							...(hit.online ? { lastSeenAt: new Date().toISOString() } : {}),
+						});
+						if (hit.online) {
+							showToast('ok', typeof hit.latencyMs === 'number' ? t('toast.pingOnline', { name: device.name, ms: hit.latencyMs }) : t('toast.pingOnlineNoMs', { name: device.name }));
+						} else {
+							showToast('err', t('toast.pingOffline', { name: device.name }));
+						}
+						return;
+					}
+				} catch {
+					// Fall back to direct LAN probe if bridge is offline
+				}
+			}
+			if (!host) {
+				showToast('err', t('toast.pingOffline', { name: device.name }));
+				return;
+			}
 			const res = await quickProbeHost(host);
 			if (res.reachable) {
 				setPingMsMap((prev) => ({ ...prev, [device.id]: res.latencyMs }));
+				patchDeviceState(device.id, { online: true, lastSeenAt: new Date().toISOString() });
 				showToast('ok', typeof res.latencyMs === 'number' ? t('toast.pingOnline', { name: device.name, ms: res.latencyMs }) : t('toast.pingOnlineNoMs', { name: device.name }));
 			} else {
 				setPingMsMap((prev) => ({ ...prev, [device.id]: undefined }));
+				patchDeviceState(device.id, { online: false });
 				showToast('err', t('toast.pingOffline', { name: device.name }));
 			}
 		} catch (err) {

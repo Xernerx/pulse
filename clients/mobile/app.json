@@ -2,7 +2,7 @@
 	"expo": {
 		"name": "Xernerx Pulse",
 		"slug": "xernerx-pulse",
-		"version": "0.1.13",
+		"version": "0.1.14",
 		"scheme": "xernerx-pulse",
 		"orientation": "portrait",
 		"userInterfaceStyle": "automatic",
@@ -15,7 +15,7 @@
 		},
 		"android": {
 			"package": "com.xernerx.pulse",
-			"versionCode": 113,
+			"versionCode": 114,
 			"adaptiveIcon": {
 				"foregroundImage": "./assets/adaptive-icon.png",
 				"backgroundColor": "#09090b"

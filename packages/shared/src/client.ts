@@ -50,6 +50,21 @@ export interface SiteScanResult {
 	devices: DiscoveredLanDevice[];
 }
 
+export interface SitePingEntry {
+	deviceId: string;
+	ip?: string;
+	resolvedIp?: string;
+	online: boolean;
+	latencyMs?: number;
+}
+
+export interface SitePingResult {
+	ok: boolean;
+	siteId: string;
+	bridgeDeviceId?: string;
+	results: SitePingEntry[];
+}
+
 export interface PulseClientOptions {
 	apiBaseUrl: string;
 	relayWsUrl?: string;
@@ -175,6 +190,13 @@ export function createWolClient(options: PulseClientOptions) {
 		async scanSite(siteId: string): Promise<SiteScanResult> {
 			return request(`/api/sites/${encodeURIComponent(siteId)}/scan`, {
 				method: 'POST',
+			});
+		},
+
+		async pingSite(siteId: string, deviceIds?: string[]): Promise<SitePingResult> {
+			return request(`/api/sites/${encodeURIComponent(siteId)}/ping`, {
+				method: 'POST',
+				body: JSON.stringify(deviceIds && deviceIds.length > 0 ? { deviceIds } : {}),
 			});
 		},
 

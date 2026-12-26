@@ -204,6 +204,7 @@ export default function PulseCloudDashboard() {
 	const [newDevConsolePlatform, setNewDevConsolePlatform] = useState<ConsolePlatform>('ps4');
 	const [newDevPsnCred, setNewDevPsnCred] = useState('');
 	const [pingingIds, setPingingIds] = useState<Record<string, boolean>>({});
+	const [pingMsMap, setPingMsMap] = useState<Record<string, number | undefined>>({});
 	const devicesRef = useRef<Device[]>([]);
 
 	// Scanner tab
@@ -353,6 +354,55 @@ export default function PulseCloudDashboard() {
 		return () => clearInterval(timer);
 	}, [pendingActions, showToast, t]);
 
+	const pingGenericDevicesViaMesh = useCallback(async (list: Device[]) => {
+		const bySite = new Map<string, string[]>();
+		for (const d of list) {
+			if (d.kind !== 'generic' || d.consolePlatform) continue;
+			if (!d.lanIp && !d.tailscaleIp && !d.macAddress) continue;
+			const arr = bySite.get(d.siteId) ?? [];
+			arr.push(d.id);
+			bySite.set(d.siteId, arr);
+		}
+		if (bySite.size === 0) return;
+
+		const batches = await Promise.all(
+			Array.from(bySite.entries()).map(async ([siteId, ids]) => {
+				try {
+					const res = await clientRef.current.pingSite(siteId, ids);
+					return res.results;
+				} catch {
+					return [];
+				}
+			})
+		);
+
+		const allResults = batches.flat();
+		if (allResults.length === 0) return;
+		const byId = new Map(allResults.map((r) => [r.deviceId, r]));
+		const now = new Date().toISOString();
+
+		setPingMsMap((prev) => {
+			const next = { ...prev };
+			for (const r of allResults) {
+				next[r.deviceId] = r.online ? r.latencyMs : undefined;
+			}
+			return next;
+		});
+
+		setDevices((prev) =>
+			prev.map((d) => {
+				const r = byId.get(d.id);
+				if (!r) return d;
+				return {
+					...d,
+					online: r.online,
+					lanIp: r.resolvedIp || d.lanIp,
+					lastSeenAt: r.online ? now : d.lastSeenAt,
+				};
+			})
+		);
+	}, []);
+
 	const refreshData = useCallback(async () => {
 		setLoadingData(true);
 		try {
@@ -368,6 +418,8 @@ export default function PulseCloudDashboard() {
 				setNewDevSiteId((prev) => prev || sitesRes.sites[0]!.id);
 				setScanSiteId((prev) => prev || sitesRes.sites[0]!.id);
 			}
+			// Check generic LAN devices (Chromecast, Hue, Routers, Extenders, etc.) via each site's online mesh bridge
+			void pingGenericDevicesViaMesh(devicesRes.devices);
 			// Poll any PlayStation / console devices via their site's online bridge
 			const consoles = devicesRes.devices.filter((d) => Boolean(d.consolePlatform && d.lanIp));
 			if (consoles.length > 0) {
@@ -408,7 +460,7 @@ export default function PulseCloudDashboard() {
 		} finally {
 			setLoadingData(false);
 		}
-	}, [showToast]);
+	}, [pingGenericDevicesViaMesh, showToast]);
 
 	useEffect(() => {
 		devicesRef.current = devices;
@@ -417,6 +469,7 @@ export default function PulseCloudDashboard() {
 	useEffect(() => {
 		if (!user) return;
 		const timer = setInterval(() => {
+			void pingGenericDevicesViaMesh(devicesRef.current);
 			const consoles = devicesRef.current.filter((d) => Boolean(d.consolePlatform && d.lanIp));
 			if (consoles.length === 0) return;
 			void Promise.all(
@@ -452,7 +505,43 @@ export default function PulseCloudDashboard() {
 			});
 		}, 25_000);
 		return () => clearInterval(timer);
-	}, [user]);
+	}, [pingGenericDevicesViaMesh, user]);
+
+	const handlePingDevice = useCallback(
+		async (device: Device) => {
+			setPingingIds((prev) => ({ ...prev, [device.id]: true }));
+			showToast('pending', t('action.pingPending', { name: device.name }));
+			try {
+				const res = await clientRef.current.pingSite(device.siteId, [device.id]);
+				const hit = res.results.find((r) => r.deviceId === device.id);
+				const now = new Date().toISOString();
+				const isOnline = Boolean(hit?.online);
+				setPingMsMap((prev) => ({ ...prev, [device.id]: isOnline ? hit?.latencyMs : undefined }));
+				setDevices((prev) =>
+					prev.map((d) =>
+						d.id === device.id
+							? {
+									...d,
+									online: isOnline,
+									lanIp: hit?.resolvedIp || d.lanIp,
+									lastSeenAt: isOnline ? now : d.lastSeenAt,
+								}
+							: d
+					)
+				);
+				if (isOnline) {
+					showToast('ok', typeof hit?.latencyMs === 'number' ? t('toast.pingOnline', { name: device.name, ms: hit.latencyMs }) : t('toast.pingOnlineNoMs', { name: device.name }));
+				} else {
+					showToast('err', t('toast.pingOffline', { name: device.name }));
+				}
+			} catch (err) {
+				showToast('err', err instanceof Error ? err.message : t('toast.pingOffline', { name: device.name }));
+			} finally {
+				setPingingIds((prev) => ({ ...prev, [device.id]: false }));
+			}
+		},
+		[showToast, t]
+	);
 
 	const handlePingConsole = useCallback(
 		async (device: Device) => {
@@ -1421,6 +1510,15 @@ export default function PulseCloudDashboard() {
 											});
 										}
 									}}
+									onUpdateCloudServer={async (srv, patch) => {
+										try {
+											const res = await clientRef.current.updateServer(srv.id, patch);
+											setServers((prev) => prev.map((s) => (s.id === res.server.id ? res.server : s)));
+											showToast('ok', `Updated ${res.server.name}`);
+										} catch (err) {
+											showToast('err', err instanceof Error ? err.message : 'Failed to update server');
+										}
+									}}
 									onDeleteCloudServer={requestDeleteServer}
 									renderRelayFallback={(srv) => (
 										<ServersTab
@@ -1472,10 +1570,17 @@ export default function PulseCloudDashboard() {
 													deviceTypeLabel={deviceTypeLabels[device.deviceType]}
 													wakeLabel={t('devices.wakeCloud')}
 													pendingActionLabel={getPendingActionLabel(device.id)}
+													pingMs={pingMsMap[device.id]}
 													isPinging={Boolean(pingingIds[device.id])}
 													showPowerControls={device.kind === 'managed' || device.consolePlatform === 'ps3'}
 													onWake={() => handleWake(device)}
-													onPing={device.consolePlatform ? () => void handlePingConsole(device) : undefined}
+													onPing={
+														device.consolePlatform
+															? () => void handlePingConsole(device)
+															: device.kind === 'generic' && (device.lanIp || device.tailscaleIp || device.macAddress)
+																? () => void handlePingDevice(device)
+																: undefined
+													}
 													onPower={(action) => requestPower(device, action)}
 													onOpenUrl={(url) => window.open(url, '_blank', 'noopener,noreferrer')}
 													onToggleNotify={() => void handleToggleDeviceNotify(device)}
