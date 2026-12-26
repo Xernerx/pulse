@@ -1,5 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { File, Paths } from 'expo-file-system';
+import * as Haptics from 'expo-haptics';
 import * as SecureStore from 'expo-secure-store';
 import {
 	createWolClient,
@@ -14,6 +16,8 @@ import {
 	type PulseClient,
 	type UserProfile,
 } from '@xernerx/pulse-shared';
+import { usePulseI18n } from './i18n';
+import { ensureNotificationChannelAsync, requestNotificationPermissionAsync, sendDeviceStatusNotification } from './notifications';
 
 export interface LocalPanelServer {
 	id: string;
@@ -130,6 +134,7 @@ interface PulseSessionContextValue {
 const PulseSessionContext = createContext<PulseSessionContextValue | null>(null);
 
 export function PulseSessionProvider({ children }: { children: React.ReactNode }) {
+	const { t } = usePulseI18n();
 	const [ready, setReady] = useState(false);
 	const [user, setUser] = useState<UserProfile | null>(null);
 	const [apiBaseUrl, setApiBaseUrl] = useState(DEFAULT_CLOUD_API_URL);
@@ -140,6 +145,8 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 	const [servers, setServers] = useState<PanelServer[]>([]);
 	const [localPanelServers, setLocalPanelServers] = useState<LocalPanelServer[]>([]);
 	const [loading, setLoading] = useState(false);
+	const prevOnlineRef = useRef<Map<string, boolean>>(new Map());
+	const permissionPromptedRef = useRef(false);
 
 	const clientRef = useRef<PulseClient>(
 		createWolClient({
@@ -260,6 +267,42 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 		}
 		void hydrate();
 	}, [refresh]);
+
+	useEffect(() => {
+		if (!ready || permissionPromptedRef.current) return;
+		permissionPromptedRef.current = true;
+		void requestNotificationPermissionAsync();
+	}, [ready]);
+
+	useEffect(() => {
+		const sub = AppState.addEventListener('change', (state) => {
+			if (state === 'active') {
+				void ensureNotificationChannelAsync();
+			}
+		});
+		return () => sub.remove();
+	}, []);
+
+	useEffect(() => {
+		if (!ready) return;
+		const prevMap = prevOnlineRef.current;
+		const siteNames = new Map(sites.map((s) => [s.id, s.name]));
+		for (const d of devices) {
+			const prevOnline = prevMap.get(d.id);
+			prevMap.set(d.id, d.online);
+			if (prevOnline === undefined || prevOnline === d.online) continue;
+			if (!d.notifyOnStatusChange) continue;
+
+			const siteName = siteNames.get(d.siteId) || 'LAN';
+			const title = d.online ? t('devices.notifyOnlineTitle', { name: d.name }) : t('devices.notifyOfflineTitle', { name: d.name });
+			const body = d.online
+				? t('devices.notifyOnlineBody', { name: d.name, site: siteName })
+				: t('devices.notifyOfflineBody', { name: d.name, site: siteName });
+
+			void Haptics.notificationAsync(d.online ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Warning).catch(() => {});
+			void sendDeviceStatusNotification({ title, body, deviceId: d.id, online: d.online });
+		}
+	}, [ready, devices, sites, t]);
 
 	useEffect(() => {
 		if (!user || !relayWsUrl) return;

@@ -5,7 +5,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Download, ExternalLink, Loader2, Monitor, RefreshCw, Smartphone } from 'lucide-react';
 import type { PulseTranslator } from '@xernerx/pulse-shared';
-import { Badge, Button, Modal } from './primitives';
+import { Badge, Button, Modal } from '@xernerx/react-ui';
 
 interface ReleaseAssetInfo {
 	name: string;

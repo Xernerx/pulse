@@ -5,7 +5,7 @@
 import React, { useEffect, useState } from 'react';
 import { Cloud, Globe, Monitor, Save, Shield, Trash2, X } from 'lucide-react';
 import { normalizeRdpHostInput, type Device, type PulseTranslator, type RdpMode } from '@xernerx/pulse-shared';
-import { Button, Input } from './primitives';
+import { Button, Input } from '@xernerx/react-ui';
 
 export interface RemoteRdpModalProps {
 	device: Device | null;

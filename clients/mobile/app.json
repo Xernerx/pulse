@@ -2,7 +2,7 @@
 	"expo": {
 		"name": "Xernerx Pulse",
 		"slug": "xernerx-pulse",
-		"version": "0.1.14",
+		"version": "0.1.15",
 		"scheme": "xernerx-pulse",
 		"orientation": "portrait",
 		"userInterfaceStyle": "automatic",
@@ -15,12 +15,24 @@
 		},
 		"android": {
 			"package": "com.xernerx.pulse",
-			"versionCode": 114,
+			"versionCode": 115,
+			"permissions": ["POST_NOTIFICATIONS"],
 			"adaptiveIcon": {
 				"foregroundImage": "./assets/adaptive-icon.png",
 				"backgroundColor": "#09090b"
 			}
 		},
-		"plugins": ["expo-router", "expo-secure-store", "./plugins/withCleartextTraffic"]
+		"plugins": [
+			"expo-router",
+			"expo-secure-store",
+			[
+				"expo-notifications",
+				{
+					"color": "#8b7cf6",
+					"defaultChannel": "device-status"
+				}
+			],
+			"./plugins/withCleartextTraffic"
+		]
 	}
 }

@@ -349,19 +349,19 @@ export function PermissionWizard({ systemInfo, sites, initialSiteId, onCreateSit
 					<div className="space-y-2">
 						<Toggle
 							checked={powerPolicy.allowSleep}
-							onChange={(v) => setPowerPolicy((prev) => ({ ...prev, allowSleep: v }))}
+							onCheckedChange={(v) => setPowerPolicy((prev) => ({ ...prev, allowSleep: v }))}
 							label={t('wizard.sleepLabel')}
 							description={t('wizard.sleepDesc')}
 						/>
 						<Toggle
 							checked={powerPolicy.allowRestart}
-							onChange={(v) => setPowerPolicy((prev) => ({ ...prev, allowRestart: v }))}
+							onCheckedChange={(v) => setPowerPolicy((prev) => ({ ...prev, allowRestart: v }))}
 							label={t('wizard.restartLabel')}
 							description={t('wizard.restartDesc')}
 						/>
 						<Toggle
 							checked={powerPolicy.allowShutdown}
-							onChange={(v) => setPowerPolicy((prev) => ({ ...prev, allowShutdown: v }))}
+							onCheckedChange={(v) => setPowerPolicy((prev) => ({ ...prev, allowShutdown: v }))}
 							label={t('wizard.shutdownLabel')}
 							description={t('wizard.shutdownDesc')}
 						/>
@@ -401,7 +401,7 @@ export function PermissionWizard({ systemInfo, sites, initialSiteId, onCreateSit
 						</div>
 					</div>
 
-					<Toggle checked={startHidden} onChange={setStartHidden} label={t('machine.permSilentLaunchLabel')} description={t('machine.permSilentLaunchDesc')} />
+					<Toggle checked={startHidden} onCheckedChange={setStartHidden} label={t('machine.permSilentLaunchLabel')} description={t('machine.permSilentLaunchDesc')} />
 
 					<div className="rounded-2xl border border-(--border)/10 bg-(--background)/55 p-4 text-xs text-(--text-muted)">
 						{t('wizard.currentStatus')} <strong className="text-(--text)">{autostart ? t('common.enabled') : t('common.disabled')}</strong>. {t('wizard.changeLaterHint')}

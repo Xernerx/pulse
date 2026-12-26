@@ -40,7 +40,7 @@ import {
 	Zap,
 } from 'lucide-react';
 import { supportsComputerActions, supportsWakeOnLan, type Device, type NetworkSite, type PowerAction, type PulseTranslator } from '@xernerx/pulse-shared';
-import { Badge, Button, Input } from './primitives';
+import { Badge, Button, Input } from '@xernerx/react-ui';
 
 interface MeshPoint {
 	x: number;

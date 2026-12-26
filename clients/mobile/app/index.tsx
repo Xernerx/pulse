@@ -1,7 +1,7 @@
 /** @format */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import { resolveRdpTarget, supportsComputerActions, supportsWakeOnLan, type Device, type PowerAction } from '@xernerx/pulse-shared';
@@ -9,6 +9,7 @@ import { CloseIcon, DeviceTypeIcon, GlobeIcon, MonitorIcon, OsIcon } from '../sr
 import { usePulseSidebar } from '../src/components/PulseSidebar';
 import { PulseConfirmModal } from '../src/components/PulseUi';
 import { usePulseI18n } from '../src/i18n';
+import { requestNotificationPermissionAsync } from '../src/notifications';
 import { usePulseSession } from '../src/session';
 import { FONTS, RADII, SPACING } from '../src/theme/tokens';
 import { useXernerxTheme } from '../src/theme/ThemeProvider';
@@ -62,7 +63,7 @@ async function quickProbeHost(host: string): Promise<{ reachable: boolean; laten
 export default function MobileDashboardScreen() {
 	const router = useRouter();
 	const { palette } = useXernerxTheme();
-	const { t } = usePulseI18n();
+	const { locale, t } = usePulseI18n();
 	const { ready, user, sites, devices, loading, client, patchDeviceState, toggleDeviceNotify, deleteDevice, refresh } = usePulseSession();
 	const { selectedSiteId, setSelectedSiteId, openAddDevice, showToast } = usePulseSidebar();
 
@@ -151,7 +152,7 @@ export default function MobileDashboardScreen() {
 		}
 	}, [devices, pendingActions, showToast, t]);
 
-	// Trigger haptic + alert toast when a watched device flips online/offline
+	// Show in-app status toast when a watched device flips online/offline (OS notification & haptic fire globally in PulseSessionProvider)
 	useEffect(() => {
 		if (!ready) return;
 		const prevMap = prevOnlineRef.current;
@@ -162,7 +163,6 @@ export default function MobileDashboardScreen() {
 			if (!d.notifyOnStatusChange) continue;
 
 			const title = d.online ? t('devices.notifyOnlineTitle', { name: d.name }) : t('devices.notifyOfflineTitle', { name: d.name });
-			void Haptics.notificationAsync(d.online ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Warning).catch(() => {});
 			if (!pendingActions[d.id]) {
 				showToast(d.online ? 'ok' : 'err', title);
 			}
@@ -172,6 +172,26 @@ export default function MobileDashboardScreen() {
 	const handleToggleNotify = async (device: Device) => {
 		void Haptics.selectionAsync().catch(() => {});
 		const nextVal = !device.notifyOnStatusChange;
+		if (nextVal) {
+			const perm = await requestNotificationPermissionAsync();
+			if (!perm.granted) {
+				Alert.alert(
+					locale === 'nl' ? 'Meldingen uitgeschakeld' : 'Notifications disabled',
+					locale === 'nl'
+						? 'Sta meldingen voor Xernerx Pulse toe in je telefooninstellingen om online/offline notificaties te ontvangen.'
+						: 'Allow notifications for Xernerx Pulse in your device settings to receive online/offline alerts.',
+					[
+						{ text: t('common.cancel'), style: 'cancel' },
+						{
+							text: locale === 'nl' ? 'Instellingen openen' : 'Open Settings',
+							onPress: () => {
+								void Linking.openSettings().catch(() => {});
+							},
+						},
+					]
+				);
+			}
+		}
 		try {
 			await toggleDeviceNotify(device.id, nextVal);
 			showToast('ok', nextVal ? t('devices.notifyEnabledToast', { name: device.name }) : t('devices.notifyDisabledToast', { name: device.name }));

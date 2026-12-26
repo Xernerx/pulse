@@ -5,7 +5,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, ExternalLink, Loader2, Pencil, Plus, Server, Terminal, Trash2 } from 'lucide-react';
 import { normalizePanelUrl, resolvePanelTarget, type Device, type PanelServer, type SyncPanelServerSharesInput } from '@xernerx/pulse-shared';
-import { Badge, Button, Input, Modal } from './primitives';
+import { Badge, Button, Input, Modal } from '@xernerx/react-ui';
 
 export type PanelNavTab = 'overview' | 'projects' | 'containers' | 'files' | 'resources' | 'users' | 'settings';
 
@@ -53,10 +53,11 @@ export function saveLocalPanelServers(list: LocalPanelServer[]): void {
 	}
 }
 
-function buildEmbedUrl(baseUrl: string): string {
+function buildEmbedUrl(baseUrl: string, reloadNonce = 0): string {
 	const clean = baseUrl.replace(/\/+$/, '');
 	const parentOrigin = typeof window !== 'undefined' && window.location?.origin ? `&parentOrigin=${encodeURIComponent(window.location.origin)}` : '';
-	return `${clean}/?embed=1${parentOrigin}`;
+	const cacheBust = reloadNonce > 0 ? `&_r=${reloadNonce}` : '';
+	return `${clean}/?embed=1${parentOrigin}${cacheBust}`;
 }
 
 function canEmbedWithoutMixedContent(url: string): boolean {
@@ -425,6 +426,7 @@ export interface ServersViewProps {
 	activePanelTab?: PanelNavTab;
 	refreshSignal?: number;
 	onPanelStateChange?: (state: PanelEmbedState) => void;
+	onIframeLoadingChange?: (loading: boolean, serverName?: string) => void;
 	probePanelHost?: (ip: string, port: number) => Promise<boolean>;
 	onSyncServerShares?: (payload: SyncPanelServerSharesInput) => void | Promise<void>;
 	onUpdateCloudServer?: (server: PanelServer, patch: { name?: string; panelPublicUrl?: string | null }) => void | Promise<void>;
@@ -444,6 +446,7 @@ export function ServersView({
 	activePanelTab = 'overview',
 	refreshSignal = 0,
 	onPanelStateChange,
+	onIframeLoadingChange,
 	probePanelHost,
 	onSyncServerShares,
 	onUpdateCloudServer,
@@ -456,9 +459,14 @@ export function ServersView({
 	const [verifiedDeviceIds, setVerifiedDeviceIds] = useState<Record<string, boolean>>({});
 	const [probedKey, setProbedKey] = useState<string>('');
 	const [viewMode, setViewMode] = useState<'embed' | 'relay'>('embed');
+	const [iframeReloadNonce, setIframeReloadNonce] = useState(0);
 	const iframeRef = useRef<HTMLIFrameElement | null>(null);
+	const prevRefreshSignalRef = useRef(refreshSignal);
+	const iframeLoadTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const onPanelStateChangeRef = useRef(onPanelStateChange);
 	onPanelStateChangeRef.current = onPanelStateChange;
+	const onIframeLoadingChangeRef = useRef(onIframeLoadingChange);
+	onIframeLoadingChangeRef.current = onIframeLoadingChange;
 	const onSyncServerSharesRef = useRef(onSyncServerShares);
 	onSyncServerSharesRef.current = onSyncServerShares;
 	const onServersChangeRef = useRef(onServersChange);
@@ -659,12 +667,21 @@ export function ServersView({
 		}
 	}, [pulseAuthToken, active?.directUrl, activePanelTab]);
 
+	const clearIframeLoadTimeout = useCallback(() => {
+		if (iframeLoadTimeoutRef.current) {
+			clearTimeout(iframeLoadTimeoutRef.current);
+			iframeLoadTimeoutRef.current = null;
+		}
+	}, []);
+
 	const handleIframeLoad = useCallback(() => {
+		clearIframeLoadTimeout();
+		onIframeLoadingChangeRef.current?.(false, active?.name);
 		clearSsoRetryTimers();
 		sendPulseSsoToIframe();
 		// Retry briefly in case Panel's /api/v1/auth/status completes after iframe onLoad
 		ssoRetryTimersRef.current = [250, 800, 1800].map((delay) => setTimeout(() => sendPulseSsoToIframe(), delay));
-	}, [clearSsoRetryTimers, sendPulseSsoToIframe]);
+	}, [active?.name, clearIframeLoadTimeout, clearSsoRetryTimers, sendPulseSsoToIframe]);
 
 	useEffect(() => clearSsoRetryTimers, [active?.id, clearSsoRetryTimers]);
 
@@ -679,14 +696,25 @@ export function ServersView({
 	}, [active?.directUrl, activePanelTab]);
 
 	useEffect(() => {
-		if (!refreshSignal || !active?.directUrl || !iframeRef.current?.contentWindow) return;
-		try {
-			const targetOrigin = new URL(active.directUrl).origin;
-			iframeRef.current.contentWindow.postMessage({ type: 'xernerx-pulse:refresh' }, targetOrigin);
-		} catch {
-			// ignore
-		}
-	}, [refreshSignal, active?.directUrl]);
+		if (refreshSignal === prevRefreshSignalRef.current) return;
+		prevRefreshSignalRef.current = refreshSignal;
+		if (!refreshSignal || !active?.directUrl || viewMode !== 'embed') return;
+
+		onIframeLoadingChangeRef.current?.(true, active.name);
+		clearIframeLoadTimeout();
+		iframeLoadTimeoutRef.current = setTimeout(() => {
+			onIframeLoadingChangeRef.current?.(false, active.name);
+		}, 8000);
+		setIframeReloadNonce((n) => n + 1);
+	}, [refreshSignal, active?.directUrl, active?.name, viewMode, clearIframeLoadTimeout]);
+
+	useEffect(
+		() => () => {
+			clearIframeLoadTimeout();
+			onIframeLoadingChangeRef.current?.(false);
+		},
+		[active?.id, clearIframeLoadTimeout]
+	);
 
 	useEffect(() => {
 		if (!active?.directUrl) return;
@@ -867,8 +895,8 @@ export function ServersView({
 						)}
 						<iframe
 							ref={iframeRef}
-							key={active.id}
-							src={buildEmbedUrl(active.directUrl)}
+							key={`${active.id}:${iframeReloadNonce}`}
+							src={buildEmbedUrl(active.directUrl, iframeReloadNonce)}
 							title={`Xernerx Panel — ${active.name}`}
 							className="h-full w-full border-0 bg-transparent"
 							referrerPolicy="origin"

@@ -59,6 +59,7 @@ import {
 	Modal,
 	NetworkMesh,
 	PANEL_SIDEBAR_ITEMS,
+	RefreshStatusButton,
 	Selector,
 	ServersView,
 	ToastBanner,
@@ -163,6 +164,9 @@ export default function PulseCloudDashboard() {
 	const [servers, setServers] = useState<PanelServer[]>([]);
 	const [panelSubTab, setPanelSubTab] = useState<PanelNavTab>('overview');
 	const [panelRefreshSignal, setPanelRefreshSignal] = useState(0);
+	const [panelIframeLoading, setPanelIframeLoading] = useState(false);
+	const [panelReloadName, setPanelReloadName] = useState('');
+	const [manualRefreshDoneLabel, setManualRefreshDoneLabel] = useState<string | null>(null);
 	const [selectedPanelServerId, setSelectedPanelServerId] = useState<string | null>(null);
 	const [selectedPanelServerName, setSelectedPanelServerName] = useState<string>('');
 	const [sidebarPanelServers, setSidebarPanelServers] = useState<PanelSidebarServer[]>([]);
@@ -1279,18 +1283,55 @@ export default function PulseCloudDashboard() {
 						<button type="button" title={t('header.downloadApps')} aria-label={t('header.downloadApps')} onClick={() => setShowDownloads(true)} className={headerIconBtn}>
 							<Download className="h-3.5 w-3.5" />
 						</button>
-						<button
-							type="button"
-							title={t('header.refreshCloud')}
-							aria-label={t('common.refresh')}
-							onClick={() => {
-								void refreshData();
-								if (activeTab === 'servers') setPanelRefreshSignal((n) => n + 1);
-							}}
-							className={headerIconBtn}
-						>
-							<RefreshCw className={`h-3.5 w-3.5 ${loadingData ? 'animate-spin text-(--accent)' : ''}`} />
-						</button>
+						{(() => {
+							const isNl = locale === 'nl';
+							const isViewingPanel = activeTab === 'servers' && Boolean(selectedPanelServerId);
+							const pingingAny = Object.values(pingingIds).some(Boolean);
+							const refreshBusy = panelIframeLoading || scanning || loadingData || pingingAny;
+							const activeRefreshLabel = panelIframeLoading
+								? isNl
+									? `${panelReloadName || selectedPanelServerName || 'Panel'} herladen...`
+									: `Reloading ${panelReloadName || selectedPanelServerName || 'Panel'}...`
+								: scanning
+									? isNl
+										? 'Netwerk scannen...'
+										: 'Scanning network...'
+									: loadingData
+										? isNl
+											? 'Cloud synchroniseren...'
+											: 'Syncing cloud...'
+										: pingingAny
+											? isNl
+												? 'Apparaten pingen...'
+												: 'Pinging devices...'
+											: null;
+							const idleRefreshTitle = isViewingPanel
+								? isNl
+									? `${selectedPanelServerName || 'Panel'} herladen`
+									: `Reload ${selectedPanelServerName || 'Panel'}`
+								: t('header.refreshCloud');
+
+							return (
+								<RefreshStatusButton
+									busy={refreshBusy}
+									statusLabel={activeRefreshLabel}
+									doneLabel={manualRefreshDoneLabel}
+									onDoneFlashEnd={() => setManualRefreshDoneLabel(null)}
+									idleTitle={idleRefreshTitle}
+									ariaLabel={t('common.refresh')}
+									onClick={() => {
+										if (isViewingPanel) {
+											setManualRefreshDoneLabel(isNl ? 'Herladen' : 'Reloaded');
+											setPanelRefreshSignal((n) => n + 1);
+											return;
+										}
+										setManualRefreshDoneLabel(isNl ? 'Vernieuwd' : 'Refreshed');
+										void refreshData();
+										if (activeTab === 'servers') setPanelRefreshSignal((n) => n + 1);
+									}}
+								/>
+							);
+						})()}
 					</div>
 				</header>
 			</div>
@@ -1497,6 +1538,10 @@ export default function PulseCloudDashboard() {
 									onServersChange={setSidebarPanelServers}
 									activePanelTab={panelSubTab}
 									refreshSignal={panelRefreshSignal}
+									onIframeLoadingChange={(isLoading, srvName) => {
+										setPanelIframeLoading(isLoading);
+										if (srvName) setPanelReloadName(srvName);
+									}}
 									onPanelStateChange={(st) => {
 										setPanelEmbedState(st);
 										setPanelSubTab(st.tab);

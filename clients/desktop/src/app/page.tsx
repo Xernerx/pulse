@@ -79,6 +79,7 @@ import {
 	Modal,
 	NetworkMesh,
 	PANEL_SIDEBAR_ITEMS,
+	RefreshStatusButton,
 	RemoteRdpModal,
 	Selector,
 	ServersView,
@@ -304,6 +305,10 @@ export default function DesktopAppPage() {
 	const [cloudServers, setCloudServers] = useState<PanelServer[]>([]);
 	const [panelSubTab, setPanelSubTab] = useState<PanelNavTab>('overview');
 	const [panelRefreshSignal, setPanelRefreshSignal] = useState(0);
+	const [panelIframeLoading, setPanelIframeLoading] = useState(false);
+	const [panelReloadName, setPanelReloadName] = useState('');
+	const [refreshingCloud, setRefreshingCloud] = useState(false);
+	const [manualRefreshDoneLabel, setManualRefreshDoneLabel] = useState<string | null>(null);
 	const [selectedPanelServerId, setSelectedPanelServerId] = useState<string | null>(null);
 	const [selectedPanelServerName, setSelectedPanelServerName] = useState<string>('');
 	const [sidebarPanelServers, setSidebarPanelServers] = useState<PanelSidebarServer[]>([]);
@@ -943,25 +948,30 @@ export default function DesktopAppPage() {
 	}, [booting, devices.length, hasPendingActions, runPingBatch]);
 
 	const refreshCloudData = useCallback(async () => {
-		const [sitesRes, devicesRes, serversRes] = await Promise.all([
-			clientRef.current.listSites(),
-			clientRef.current.listDevices(),
-			clientRef.current.listServers().catch(() => ({ servers: [] as PanelServer[] })),
-		]);
-		setCloudServers(serversRes.servers);
-		const prevById = new Map(loadLocalSites().map((s) => [s.id, s]));
-		const mergedSites = sitesRes.sites.map((s) => {
-			if ((s.fingerprints?.length ?? 0) > 0) return s;
-			const cached = prevById.get(s.id);
-			return cached?.fingerprints?.length ? { ...s, fingerprints: cached.fingerprints } : s;
-		});
-		setSites(mergedSites);
-		setDevices(devicesRes.devices);
-		persistLocalSites(mergedSites);
-		persistLocalDevices(devicesRes.devices);
-		if (mergedSites.length > 0) {
-			setScanSiteId((prev) => prev || mergedSites[0]!.id);
-			setNewDevSiteId((prev) => prev || mergedSites[0]!.id);
+		setRefreshingCloud(true);
+		try {
+			const [sitesRes, devicesRes, serversRes] = await Promise.all([
+				clientRef.current.listSites(),
+				clientRef.current.listDevices(),
+				clientRef.current.listServers().catch(() => ({ servers: [] as PanelServer[] })),
+			]);
+			setCloudServers(serversRes.servers);
+			const prevById = new Map(loadLocalSites().map((s) => [s.id, s]));
+			const mergedSites = sitesRes.sites.map((s) => {
+				if ((s.fingerprints?.length ?? 0) > 0) return s;
+				const cached = prevById.get(s.id);
+				return cached?.fingerprints?.length ? { ...s, fingerprints: cached.fingerprints } : s;
+			});
+			setSites(mergedSites);
+			setDevices(devicesRes.devices);
+			persistLocalSites(mergedSites);
+			persistLocalDevices(devicesRes.devices);
+			if (mergedSites.length > 0) {
+				setScanSiteId((prev) => prev || mergedSites[0]!.id);
+				setNewDevSiteId((prev) => prev || mergedSites[0]!.id);
+			}
+		} finally {
+			setRefreshingCloud(false);
 		}
 	}, []);
 
@@ -2466,19 +2476,57 @@ export default function DesktopAppPage() {
 						<Download className="h-3.5 w-3.5" />
 						{updateInfo.updateAvailable && <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-(--background) bg-[var(--accent-green)]" />}
 					</button>
-					<button
-						type="button"
-						title={user ? t('header.refreshCloud') : t('header.refreshDevices')}
-						aria-label={t('common.refresh')}
-						onClick={() => {
-							void runPingBatch();
-							if (user) void refreshCloudData();
-							if (activeTab === 'servers') setPanelRefreshSignal((n) => n + 1);
-						}}
-						className={headerIconBtn}
-					>
-						<RefreshCw className={`h-3.5 w-3.5 ${pingingAll ? 'animate-spin text-(--accent)' : ''}`} />
-					</button>
+					{(() => {
+						const isNl = activeLocale === 'nl';
+						const isViewingPanel = activeTab === 'servers' && Boolean(selectedPanelServerId);
+						const refreshBusy = panelIframeLoading || scanning || refreshingCloud || pingingAll;
+						const activeRefreshLabel = panelIframeLoading
+							? isNl
+								? `${panelReloadName || selectedPanelServerName || 'Panel'} herladen...`
+								: `Reloading ${panelReloadName || selectedPanelServerName || 'Panel'}...`
+							: scanning
+								? isNl
+									? 'Netwerk scannen...'
+									: 'Scanning network...'
+								: refreshingCloud
+									? isNl
+										? 'Cloud synchroniseren...'
+										: 'Syncing cloud...'
+									: pingingAll
+										? isNl
+											? 'Apparaten pingen...'
+											: 'Pinging devices...'
+										: null;
+						const idleRefreshTitle = isViewingPanel
+							? isNl
+								? `${selectedPanelServerName || 'Panel'} herladen`
+								: `Reload ${selectedPanelServerName || 'Panel'}`
+							: user
+								? t('header.refreshCloud')
+								: t('header.refreshDevices');
+
+						return (
+							<RefreshStatusButton
+								busy={refreshBusy}
+								statusLabel={activeRefreshLabel}
+								doneLabel={manualRefreshDoneLabel}
+								onDoneFlashEnd={() => setManualRefreshDoneLabel(null)}
+								idleTitle={idleRefreshTitle}
+								ariaLabel={t('common.refresh')}
+								onClick={() => {
+									if (isViewingPanel) {
+										setManualRefreshDoneLabel(isNl ? 'Herladen' : 'Reloaded');
+										setPanelRefreshSignal((n) => n + 1);
+										return;
+									}
+									setManualRefreshDoneLabel(isNl ? 'Vernieuwd' : 'Refreshed');
+									void runPingBatch();
+									if (user) void refreshCloudData();
+									if (activeTab === 'servers') setPanelRefreshSignal((n) => n + 1);
+								}}
+							/>
+						);
+					})()}
 
 					<div className="mx-0.5 h-4 w-px bg-(--border)/15" />
 
@@ -2784,6 +2832,10 @@ export default function DesktopAppPage() {
 									onServersChange={setSidebarPanelServers}
 									activePanelTab={panelSubTab}
 									refreshSignal={panelRefreshSignal}
+									onIframeLoadingChange={(isLoading, srvName) => {
+										setPanelIframeLoading(isLoading);
+										if (srvName) setPanelReloadName(srvName);
+									}}
 									onPanelStateChange={(st) => {
 										setPanelEmbedState(st);
 										setPanelSubTab(st.tab);
@@ -3541,39 +3593,39 @@ export default function DesktopAppPage() {
 										</div>
 										<Toggle
 											checked={Boolean(state.capabilities?.wolBridge)}
-											onChange={(v) => handleTogglePermission('wolBridge', v)}
+											onCheckedChange={(v) => handleTogglePermission('wolBridge', v)}
 											label={t('machine.permBridgeLabel')}
 											description={t('machine.permBridgeDesc')}
 										/>
 										<Toggle
 											checked={Boolean(state.capabilities?.remotePower)}
-											onChange={(v) => handleTogglePermission('remotePower', v)}
+											onCheckedChange={(v) => handleTogglePermission('remotePower', v)}
 											label={t('machine.permPowerLabel')}
 											description={t('machine.permPowerDesc')}
 										/>
 										<Toggle
 											checked={Boolean(state.capabilities?.autostart ?? systemInfo?.autostartEnabled)}
-											onChange={(v) => handleTogglePermission('autostart', v)}
+											onCheckedChange={(v) => handleTogglePermission('autostart', v)}
 											label={t('machine.permAutostartLabel')}
 											description={t('machine.permAutostartDesc')}
 										/>
 										<Toggle
 											checked={Boolean(state.capabilities?.autostart ?? systemInfo?.autostartEnabled) && (state.startHidden ?? systemInfo?.startHidden ?? true)}
-											onChange={(v) => handleToggleSilentLaunch(v)}
+											onCheckedChange={(v) => handleToggleSilentLaunch(v)}
 											label={t('machine.permSilentLaunchLabel')}
 											description={t('machine.permSilentLaunchDesc')}
 										/>
 										{systemInfo?.bootServiceSupported && (
 											<Toggle
 												checked={Boolean(systemInfo.bootServiceEnabled)}
-												onChange={(v) => void handleToggleBootService(v)}
+												onCheckedChange={(v) => void handleToggleBootService(v)}
 												label={t('machine.permBootServiceLabel')}
 												description={t('machine.permBootServiceDesc')}
 											/>
 										)}
 										<Toggle
 											checked={Boolean(state.autoSiteSwitch)}
-											onChange={(v) => void handleToggleAutoSiteSwitch(v)}
+											onCheckedChange={(v) => void handleToggleAutoSiteSwitch(v)}
 											label={t('machine.permAutoNetworkLabel')}
 											description={t('machine.permAutoNetworkDesc')}
 										/>
@@ -3622,7 +3674,7 @@ export default function DesktopAppPage() {
 
 												<Toggle
 													checked={Boolean(cfStatus.enabled)}
-													onChange={(v) => void handleToggleCloudflareTunnel(v)}
+													onCheckedChange={(v) => void handleToggleCloudflareTunnel(v)}
 													label={t('cf.enableLabel')}
 													description={t('cf.enableDesc')}
 												/>
@@ -3755,19 +3807,19 @@ export default function DesktopAppPage() {
 										</div>
 										<Toggle
 											checked={actionButtons.ssh}
-											onChange={(v) => void handleToggleActionButton('ssh', v)}
+											onCheckedChange={(v) => void handleToggleActionButton('ssh', v)}
 											label={t('machine.showSshLabel')}
 											description={t('machine.showSshDesc')}
 										/>
 										<Toggle
 											checked={actionButtons.vscode}
-											onChange={(v) => void handleToggleActionButton('vscode', v)}
+											onCheckedChange={(v) => void handleToggleActionButton('vscode', v)}
 											label={t('machine.showVscodeLabel')}
 											description={t('machine.showVscodeDesc')}
 										/>
 										<Toggle
 											checked={actionButtons.rdp}
-											onChange={(v) => void handleToggleActionButton('rdp', v)}
+											onCheckedChange={(v) => void handleToggleActionButton('rdp', v)}
 											label={t('machine.showRdpLabel')}
 											description={t('machine.showRdpDesc')}
 										/>
