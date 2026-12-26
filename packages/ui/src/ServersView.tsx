@@ -3,8 +3,8 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronRight, ExternalLink, Loader2, Plus, Server, Terminal, Trash2 } from 'lucide-react';
-import { resolvePanelTarget, type Device, type PanelServer, type SyncPanelServerSharesInput } from '@xernerx/pulse-shared';
+import { ChevronRight, ExternalLink, Loader2, Pencil, Plus, Server, Terminal, Trash2 } from 'lucide-react';
+import { normalizePanelUrl, resolvePanelTarget, type Device, type PanelServer, type SyncPanelServerSharesInput } from '@xernerx/pulse-shared';
 import { Badge, Button, Input, Modal } from './primitives';
 
 export type PanelNavTab = 'overview' | 'projects' | 'containers' | 'files' | 'resources' | 'users' | 'settings';
@@ -53,17 +53,10 @@ export function saveLocalPanelServers(list: LocalPanelServer[]): void {
 	}
 }
 
-function normalizePanelUrl(raw: string): string {
-	const trimmed = raw.trim().replace(/\/+$/, '');
-	if (!trimmed) return '';
-	if (/^https?:\/\//i.test(trimmed)) return trimmed;
-	if (trimmed.includes(':')) return `http://${trimmed}`;
-	return `http://${trimmed}:4060`;
-}
-
 function buildEmbedUrl(baseUrl: string): string {
 	const clean = baseUrl.replace(/\/+$/, '');
-	return `${clean}/?embed=1`;
+	const parentOrigin = typeof window !== 'undefined' && window.location?.origin ? `&parentOrigin=${encodeURIComponent(window.location.origin)}` : '';
+	return `${clean}/?embed=1${parentOrigin}`;
 }
 
 function canEmbedWithoutMixedContent(url: string): boolean {
@@ -193,8 +186,10 @@ function ServerStatusHeroRow({
 	fallbackCpu,
 	fallbackRam,
 	pulseAuthToken,
+	canEdit,
 	canRemove,
 	onOpen,
+	onEdit,
 	onOpenExternal,
 	onRemove,
 }: {
@@ -207,8 +202,10 @@ function ServerStatusHeroRow({
 	fallbackCpu?: number;
 	fallbackRam?: number;
 	pulseAuthToken?: string | null;
+	canEdit?: boolean;
 	canRemove: boolean;
 	onOpen: () => void;
+	onEdit?: () => void;
 	onOpenExternal?: () => void;
 	onRemove?: () => void;
 }) {
@@ -289,6 +286,19 @@ function ServerStatusHeroRow({
 					{osVersion && <span className="hidden md:inline text-[11px] text-(--text-muted)/80">· {osVersion}</span>}
 				</div>
 				<div className="flex items-center gap-1">
+					{canEdit && onEdit && (
+						<button
+							type="button"
+							title="Edit server name / domain"
+							onClick={(e) => {
+								e.stopPropagation();
+								onEdit();
+							}}
+							className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-(--text-muted) transition hover:bg-(--foreground)/50 hover:text-(--text)"
+						>
+							<Pencil className="h-3.5 w-3.5" />
+						</button>
+					)}
 					{onOpenExternal && (
 						<button
 							type="button"
@@ -417,6 +427,7 @@ export interface ServersViewProps {
 	onPanelStateChange?: (state: PanelEmbedState) => void;
 	probePanelHost?: (ip: string, port: number) => Promise<boolean>;
 	onSyncServerShares?: (payload: SyncPanelServerSharesInput) => void | Promise<void>;
+	onUpdateCloudServer?: (server: PanelServer, patch: { name?: string; panelPublicUrl?: string | null }) => void | Promise<void>;
 	onDeleteCloudServer?: (server: PanelServer) => void;
 	onOpenExternal?: (url: string) => void;
 	renderRelayFallback?: (server: PanelServer) => React.ReactNode;
@@ -435,6 +446,7 @@ export function ServersView({
 	onPanelStateChange,
 	probePanelHost,
 	onSyncServerShares,
+	onUpdateCloudServer,
 	onDeleteCloudServer,
 	onOpenExternal,
 	renderRelayFallback,
@@ -456,6 +468,16 @@ export function ServersView({
 	const [showAdd, setShowAdd] = useState(false);
 	const [newName, setNewName] = useState('');
 	const [newUrl, setNewUrl] = useState('');
+	const [editingItem, setEditingItem] = useState<{
+		kind: 'cloud' | 'local';
+		name: string;
+		url: string;
+		cloudServer?: PanelServer;
+		localServer?: LocalPanelServer;
+	} | null>(null);
+	const [editName, setEditName] = useState('');
+	const [editUrl, setEditUrl] = useState('');
+	const [savingEdit, setSavingEdit] = useState(false);
 
 	useEffect(() => {
 		setLocalServers(loadLocalPanelServers());
@@ -544,16 +566,18 @@ export function ServersView({
 			localServer?: LocalPanelServer;
 		}> = [];
 		const seenIps = new Set<string>();
+		const seenUrls = new Set<string>();
 
 		for (const srv of cloudServers) {
 			const target = resolvePanelTarget(srv);
 			if (srv.lanIp) seenIps.add(srv.lanIp);
 			if (srv.hostIp) seenIps.add(srv.hostIp);
+			if (target.directUrl) seenUrls.add(target.directUrl.toLowerCase());
 			items.push({
 				id: `cloud:${srv.id}`,
 				kind: 'cloud',
 				name: srv.name,
-				subtitle: srv.panelPublicUrl || `${srv.hostIp || srv.lanIp || srv.hostname || 'Remote'}:${srv.panelPort}`,
+				subtitle: (target.directUrl || `${srv.hostIp || srv.lanIp || srv.hostname || 'Remote'}:${srv.panelPort}`).replace(/^https?:\/\//i, ''),
 				directUrl: target.directUrl,
 				online: srv.online,
 				cpuPercent: srv.telemetry?.cpuPercent,
@@ -585,12 +609,15 @@ export function ServersView({
 		}
 
 		for (const loc of localServers) {
+			const normUrl = normalizePanelUrl(loc.url) || loc.url;
+			if (seenUrls.has(normUrl.toLowerCase())) continue;
+			seenUrls.add(normUrl.toLowerCase());
 			items.push({
 				id: `local:${loc.id}`,
 				kind: 'local',
 				name: loc.name,
-				subtitle: loc.url.replace(/^https?:\/\//i, ''),
-				directUrl: loc.url,
+				subtitle: normUrl.replace(/^https?:\/\//i, ''),
+				directUrl: normUrl,
 				online: true,
 				localServer: loc,
 			});
@@ -613,6 +640,12 @@ export function ServersView({
 
 	const active = selectedServerId ? (combined.find((c) => c.id === selectedServerId) ?? null) : null;
 
+	const ssoRetryTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+	const clearSsoRetryTimers = useCallback(() => {
+		for (const timer of ssoRetryTimersRef.current) clearTimeout(timer);
+		ssoRetryTimersRef.current = [];
+	}, []);
+
 	const sendPulseSsoToIframe = useCallback(() => {
 		if (!active?.directUrl || !iframeRef.current?.contentWindow) return;
 		try {
@@ -625,6 +658,15 @@ export function ServersView({
 			// ignore invalid URL
 		}
 	}, [pulseAuthToken, active?.directUrl, activePanelTab]);
+
+	const handleIframeLoad = useCallback(() => {
+		clearSsoRetryTimers();
+		sendPulseSsoToIframe();
+		// Retry briefly in case Panel's /api/v1/auth/status completes after iframe onLoad
+		ssoRetryTimersRef.current = [250, 800, 1800].map((delay) => setTimeout(() => sendPulseSsoToIframe(), delay));
+	}, [clearSsoRetryTimers, sendPulseSsoToIframe]);
+
+	useEffect(() => clearSsoRetryTimers, [active?.id, clearSsoRetryTimers]);
 
 	useEffect(() => {
 		if (!active?.directUrl || !iframeRef.current?.contentWindow) return;
@@ -696,6 +738,9 @@ export function ServersView({
 					});
 				}
 			} else if (data?.type === 'xernerx-panel:state' && data.tab) {
+				if (data.authenticated) {
+					clearSsoRetryTimers();
+				}
 				onPanelStateChangeRef.current?.({
 					tab: data.tab,
 					authenticated: Boolean(data.authenticated),
@@ -747,6 +792,47 @@ export function ServersView({
 		}
 	};
 
+	const openEditServer = (item: { kind: 'cloud' | 'local'; name: string; directUrl?: string; cloudServer?: PanelServer; localServer?: LocalPanelServer }) => {
+		setEditingItem({
+			kind: item.kind,
+			name: item.name,
+			url: item.kind === 'cloud' ? item.cloudServer?.panelPublicUrl || '' : item.localServer?.url || item.directUrl || '',
+			cloudServer: item.cloudServer,
+			localServer: item.localServer,
+		});
+		setEditName(item.name);
+		setEditUrl(item.kind === 'cloud' ? item.cloudServer?.panelPublicUrl || '' : item.localServer?.url || item.directUrl || '');
+	};
+
+	const handleSaveEdit = async (e: React.FormEvent) => {
+		e.preventDefault();
+		if (!editingItem) return;
+		const cleanName = editName.trim() || editingItem.name;
+		if (editingItem.kind === 'local' && editingItem.localServer) {
+			const normalized = normalizePanelUrl(editUrl);
+			if (!normalized) return;
+			const next = localServers.map((s) => (s.id === editingItem.localServer!.id ? { ...s, name: cleanName, url: normalized } : s));
+			setLocalServers(next);
+			saveLocalPanelServers(next);
+			setEditingItem(null);
+			return;
+		}
+		if (editingItem.kind === 'cloud' && editingItem.cloudServer && onUpdateCloudServer) {
+			setSavingEdit(true);
+			try {
+				const rawUrl = editUrl.trim();
+				const normalizedPublic = rawUrl ? normalizePanelUrl(rawUrl) : null;
+				await onUpdateCloudServer(editingItem.cloudServer, {
+					name: cleanName,
+					panelPublicUrl: normalizedPublic,
+				});
+				setEditingItem(null);
+			} finally {
+				setSavingEdit(false);
+			}
+		}
+	};
+
 	const openExternal = (url: string) => {
 		if (onOpenExternal) onOpenExternal(url);
 		else window.open(url, '_blank', 'noopener,noreferrer');
@@ -787,7 +873,7 @@ export function ServersView({
 							className="h-full w-full border-0 bg-transparent"
 							referrerPolicy="origin"
 							allow="clipboard-read; clipboard-write"
-							onLoad={sendPulseSsoToIframe}
+							onLoad={handleIframeLoad}
 						/>
 					</div>
 				) : (
@@ -865,8 +951,21 @@ export function ServersView({
 							fallbackCpu={item.cpuPercent}
 							fallbackRam={item.ramPercent}
 							pulseAuthToken={pulseAuthToken}
+							canEdit={item.kind === 'local' || Boolean(item.kind === 'cloud' && onUpdateCloudServer)}
 							canRemove={item.kind !== 'device'}
 							onOpen={() => onSelectServer(item.id, item.name)}
+							onEdit={
+								item.kind === 'local' || (item.kind === 'cloud' && onUpdateCloudServer)
+									? () =>
+											openEditServer({
+												kind: item.kind as 'cloud' | 'local',
+												name: item.name,
+												directUrl: item.directUrl,
+												cloudServer: item.cloudServer,
+												localServer: item.localServer,
+											})
+									: undefined
+							}
 							onOpenExternal={item.directUrl ? () => openExternal(item.directUrl!) : undefined}
 							onRemove={() => {
 								if (item.kind === 'local' && item.localServer) handleRemoveLocal(item.localServer.id);
@@ -877,21 +976,61 @@ export function ServersView({
 				</div>
 			)}
 
-			<Modal open={showAdd} onClose={() => setShowAdd(false)} title="Add Panel Server" subtitle="Connect directly to any host running Xernerx Panel (:4060).">
+			<Modal open={showAdd} onClose={() => setShowAdd(false)} title="Add Panel Server" subtitle="Connect by public HTTPS domain (Cloudflare Tunnel) or local IP (:4060).">
 				<form onSubmit={handleAddLocal} className="space-y-4">
 					<div className="space-y-1.5">
 						<label className="text-xs font-semibold text-(--text-muted)">Server Name</label>
-						<Input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="three-dummi" />
+						<Input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="lynx" />
 					</div>
 					<div className="space-y-1.5">
-						<label className="text-xs font-semibold text-(--text-muted)">IP Address or Panel URL</label>
-						<Input required value={newUrl} onChange={(e) => setNewUrl(e.target.value)} placeholder="172.239.6.77:4060 or https://panel.domain.com" className="font-mono" />
+						<label className="text-xs font-semibold text-(--text-muted)">Domain, URL, or IP Address</label>
+						<Input required value={newUrl} onChange={(e) => setNewUrl(e.target.value)} placeholder="lynx.hosting.xernerx.com or 192.168.1.10:4060" className="font-mono" />
+						{newUrl.trim() && (
+							<div className="text-[11px] font-mono text-(--text-muted)">
+								Will connect to: <span className="text-(--accent)">{normalizePanelUrl(newUrl)}</span>
+							</div>
+						)}
 					</div>
 					<div className="flex justify-end gap-2 pt-2">
 						<Button variant="secondary" onClick={() => setShowAdd(false)}>
 							Cancel
 						</Button>
 						<Button type="submit">Connect Server</Button>
+					</div>
+				</form>
+			</Modal>
+
+			<Modal
+				open={Boolean(editingItem)}
+				onClose={() => setEditingItem(null)}
+				title="Edit Panel Server"
+				subtitle={
+					editingItem?.kind === 'cloud'
+						? 'Set a public HTTPS domain (e.g. lynx.hosting.xernerx.com) to access this Panel from anywhere, or leave blank to use LAN/IP.'
+						: 'Update server display name or domain / IP address.'
+				}
+			>
+				<form onSubmit={handleSaveEdit} className="space-y-4">
+					<div className="space-y-1.5">
+						<label className="text-xs font-semibold text-(--text-muted)">Server Name</label>
+						<Input required value={editName} onChange={(e) => setEditName(e.target.value)} placeholder="lynx" />
+					</div>
+					<div className="space-y-1.5">
+						<label className="text-xs font-semibold text-(--text-muted)">{editingItem?.kind === 'cloud' ? 'Public Domain / URL (optional)' : 'Domain, URL, or IP Address'}</label>
+						<Input required={editingItem?.kind === 'local'} value={editUrl} onChange={(e) => setEditUrl(e.target.value)} placeholder="lynx.hosting.xernerx.com" className="font-mono" />
+						{editUrl.trim() && (
+							<div className="text-[11px] font-mono text-(--text-muted)">
+								Normalized URL: <span className="text-(--accent)">{normalizePanelUrl(editUrl)}</span>
+							</div>
+						)}
+					</div>
+					<div className="flex justify-end gap-2 pt-2">
+						<Button type="button" variant="secondary" onClick={() => setEditingItem(null)}>
+							Cancel
+						</Button>
+						<Button type="submit" loading={savingEdit}>
+							Save
+						</Button>
 					</div>
 				</form>
 			</Modal>

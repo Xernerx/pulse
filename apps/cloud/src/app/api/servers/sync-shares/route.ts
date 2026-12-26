@@ -26,9 +26,17 @@ export async function POST(request: Request) {
 		if (!server) {
 			return NextResponse.json({ error: 'Invalid server token' }, { status: 401 });
 		}
+		if (data.name) server.name = data.name;
+		if (data.hostname) server.hostname = data.hostname;
+		if (data.hostIp) server.hostIp = data.hostIp;
+		if (data.lanIp) server.lanIp = data.lanIp;
+		if (data.panelPort) server.panelPort = data.panelPort;
+		if (data.osVersion) server.osVersion = data.osVersion;
 		server.sharedWithUsernames = normalizedShares;
 		server.lastSeenAt = new Date();
-		if (data.panelPublicUrl) server.panelPublicUrl = data.panelPublicUrl;
+		if (data.panelPublicUrl !== undefined) {
+			server.panelPublicUrl = data.panelPublicUrl || undefined;
+		}
 		await server.save();
 		return NextResponse.json({ server: serializePanelServer(server) });
 	}
@@ -60,7 +68,7 @@ export async function POST(request: Request) {
 		if (data.lanIp) server.lanIp = data.lanIp;
 		if (data.publicIp) server.publicIp = data.publicIp;
 		if (data.panelPort) server.panelPort = data.panelPort;
-		if (data.panelPublicUrl) server.panelPublicUrl = data.panelPublicUrl;
+		if (data.panelPublicUrl !== undefined) server.panelPublicUrl = data.panelPublicUrl || undefined;
 		if (data.osVersion) server.osVersion = data.osVersion;
 		server.sharedWithUsernames = normalizedShares;
 		server.lastSeenAt = new Date();
@@ -74,7 +82,7 @@ export async function POST(request: Request) {
 			lanIp: data.lanIp || data.hostIp,
 			publicIp: data.publicIp,
 			panelPort: data.panelPort || 4060,
-			panelPublicUrl: data.panelPublicUrl,
+			panelPublicUrl: data.panelPublicUrl || undefined,
 			os: data.os || 'linux',
 			osVersion: data.osVersion,
 			sharedWithUsernames: normalizedShares,
