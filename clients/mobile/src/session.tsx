@@ -10,13 +10,18 @@ import {
 	type DeviceOs,
 	type DeviceType,
 	type NetworkSite,
+	type PanelServer,
 	type PulseClient,
 	type UserProfile,
 } from '@xernerx/pulse-shared';
 
+export interface LocalPanelServer {
+	id: string;
+	name: string;
+	url: string;
+}
+
 const KEY_TOKEN = 'xernerx_pulse_token';
-const KEY_API_URL = 'xernerx_pulse_api_url';
-const KEY_RELAY_URL = 'xernerx_pulse_relay_url';
 
 function getLocalStoreFile(): File | null {
 	try {
@@ -32,6 +37,8 @@ export const DEFAULT_CLOUD_RELAY_URL = process.env.EXPO_PUBLIC_RELAY_WS_URL || '
 interface LocalStoreSnapshot {
 	sites: NetworkSite[];
 	devices: Device[];
+	servers?: PanelServer[];
+	localPanelServers?: LocalPanelServer[];
 }
 
 function defaultLocalSnapshot(): LocalStoreSnapshot {
@@ -48,6 +55,8 @@ function defaultLocalSnapshot(): LocalStoreSnapshot {
 			},
 		],
 		devices: [],
+		servers: [],
+		localPanelServers: [],
 	};
 }
 
@@ -64,7 +73,9 @@ async function readLocalStore(): Promise<LocalStoreSnapshot> {
 		const parsed = JSON.parse(raw) as Partial<LocalStoreSnapshot>;
 		const sites = Array.isArray(parsed.sites) && parsed.sites.length > 0 ? parsed.sites : defaultLocalSnapshot().sites;
 		const devices = Array.isArray(parsed.devices) ? parsed.devices : [];
-		return { sites, devices };
+		const servers = Array.isArray(parsed.servers) ? parsed.servers : [];
+		const localPanelServers = Array.isArray(parsed.localPanelServers) ? parsed.localPanelServers : [];
+		return { sites, devices, servers, localPanelServers };
 	} catch {
 		return defaultLocalSnapshot();
 	}
@@ -88,6 +99,8 @@ interface PulseSessionContextValue {
 	relayConnected: boolean;
 	sites: NetworkSite[];
 	devices: Device[];
+	servers: PanelServer[];
+	localPanelServers: LocalPanelServer[];
 	loading: boolean;
 	client: PulseClient;
 	addSite: (name: string) => Promise<NetworkSite>;
@@ -106,6 +119,9 @@ interface PulseSessionContextValue {
 	patchDeviceState: (deviceId: string, patch: Partial<Device>) => void;
 	toggleDeviceNotify: (deviceId: string, enabled: boolean) => Promise<void>;
 	deleteDevice: (deviceId: string) => Promise<void>;
+	addLocalPanelServer: (input: { name: string; url: string }) => Promise<LocalPanelServer>;
+	deleteLocalPanelServer: (id: string) => Promise<void>;
+	deleteCloudServer: (serverId: string) => Promise<void>;
 	login: (params: { apiBaseUrl?: string; relayWsUrl?: string; username: string; password: string; mode: 'login' | 'register' }) => Promise<void>;
 	logout: () => Promise<void>;
 	refresh: () => Promise<void>;
@@ -121,6 +137,8 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 	const [relayConnected, setRelayConnected] = useState(false);
 	const [sites, setSites] = useState<NetworkSite[]>([]);
 	const [devices, setDevices] = useState<Device[]>([]);
+	const [servers, setServers] = useState<PanelServer[]>([]);
+	const [localPanelServers, setLocalPanelServers] = useState<LocalPanelServer[]>([]);
 	const [loading, setLoading] = useState(false);
 
 	const clientRef = useRef<PulseClient>(
@@ -131,18 +149,30 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 	);
 
 	const refresh = useCallback(async () => {
+		const local = await readLocalStore();
+		setLocalPanelServers(local.localPanelServers ?? []);
 		if (!clientRef.current.getToken()) {
-			const local = await readLocalStore();
 			setSites(local.sites);
 			setDevices(local.devices);
+			setServers([]);
 			return;
 		}
 		setLoading(true);
 		try {
-			const [sitesRes, devicesRes] = await Promise.all([clientRef.current.listSites(), clientRef.current.listDevices()]);
+			const [sitesRes, devicesRes, serversRes] = await Promise.all([
+				clientRef.current.listSites(),
+				clientRef.current.listDevices(),
+				clientRef.current.listServers().catch(() => ({ servers: [] as PanelServer[] })),
+			]);
 			setSites(sitesRes.sites);
 			setDevices(devicesRes.devices);
-			await writeLocalStore({ sites: sitesRes.sites, devices: devicesRes.devices });
+			setServers(serversRes.servers);
+			await writeLocalStore({
+				sites: sitesRes.sites,
+				devices: devicesRes.devices,
+				servers: serversRes.servers,
+				localPanelServers: local.localPanelServers ?? [],
+			});
 		} finally {
 			setLoading(false);
 		}
@@ -201,14 +231,13 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 			const local = await readLocalStore();
 			setSites(local.sites);
 			setDevices(local.devices);
+			setServers(local.servers ?? []);
+			setLocalPanelServers(local.localPanelServers ?? []);
 
 			try {
-				const [savedToken, savedApi, savedRelay] = await Promise.all([SecureStore.getItemAsync(KEY_TOKEN), SecureStore.getItemAsync(KEY_API_URL), SecureStore.getItemAsync(KEY_RELAY_URL)]);
-
-				const isStaleDevApi = !savedToken && (savedApi === 'http://192.168.1.58:4000' || savedApi === 'http://localhost:4000');
-				const isStaleDevRelay = !savedToken && (savedRelay === 'ws://192.168.1.58:5000' || savedRelay === 'ws://localhost:5000');
-				const api = !savedApi || isStaleDevApi ? DEFAULT_CLOUD_API_URL : savedApi;
-				const relay = !savedRelay || isStaleDevRelay ? DEFAULT_CLOUD_RELAY_URL : savedRelay;
+				const savedToken = await SecureStore.getItemAsync(KEY_TOKEN);
+				const api = DEFAULT_CLOUD_API_URL;
+				const relay = DEFAULT_CLOUD_RELAY_URL;
 				setApiBaseUrl(api);
 				setRelayWsUrl(relay);
 				clientRef.current.setBaseUrls({ apiBaseUrl: api, relayWsUrl: relay });
@@ -217,7 +246,7 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 					clientRef.current.setToken(savedToken);
 					const me = await clientRef.current.me();
 					setUser(me.user);
-					if (me.relayUrl && !savedRelay) {
+					if (me.relayUrl) {
 						setRelayWsUrl(me.relayUrl);
 						clientRef.current.setBaseUrls({ relayWsUrl: me.relayUrl });
 					}
@@ -244,7 +273,9 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 							if (!p) return d.kind === 'managed' ? { ...d, online: false } : d;
 							return {
 								...d,
+								siteId: p.siteId || d.siteId,
 								online: p.online,
+								roaming: Boolean(p.roaming ?? p.telemetry?.roaming),
 								appVersion: p.appVersion ?? d.appVersion,
 								lastSeenAt: p.lastSeenAt,
 								telemetry: p.telemetry ?? d.telemetry,
@@ -261,7 +292,10 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 							d.id === p.deviceId
 								? {
 										...d,
+										siteId: p.siteId || d.siteId,
 										online: p.online,
+										roaming: Boolean(p.roaming ?? p.telemetry?.roaming),
+										appVersion: p.appVersion ?? d.appVersion,
 										lastSeenAt: p.lastSeenAt,
 										telemetry: p.telemetry ?? d.telemetry,
 										lanIp: p.telemetry?.lanIp ?? d.lanIp,
@@ -269,6 +303,42 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 										broadcastIp: p.telemetry?.broadcastIp ?? d.broadcastIp,
 									}
 								: d
+						)
+					);
+				} else if (msg.type === 'server:presence:snapshot') {
+					const map = new Map(msg.servers.map((p) => [p.serverId, p]));
+					setServers((prev) =>
+						prev.map((srv) => {
+							const p = map.get(srv.id);
+							if (!p) return { ...srv, online: false };
+							return {
+								...srv,
+								online: p.online,
+								appVersion: p.appVersion ?? srv.appVersion,
+								hostIp: p.hostIp ?? srv.hostIp,
+								lanIp: p.lanIp ?? srv.lanIp,
+								panelPublicUrl: p.panelPublicUrl ?? srv.panelPublicUrl,
+								lastSeenAt: p.lastSeenAt,
+								telemetry: p.telemetry ?? srv.telemetry,
+							};
+						})
+					);
+				} else if (msg.type === 'server:presence:update') {
+					const p = msg.server;
+					setServers((prev) =>
+						prev.map((srv) =>
+							srv.id === p.serverId
+								? {
+										...srv,
+										online: p.online,
+										appVersion: p.appVersion ?? srv.appVersion,
+										hostIp: p.hostIp ?? srv.hostIp,
+										lanIp: p.lanIp ?? srv.lanIp,
+										panelPublicUrl: p.panelPublicUrl ?? srv.panelPublicUrl,
+										lastSeenAt: p.lastSeenAt,
+										telemetry: p.telemetry ?? srv.telemetry,
+									}
+								: srv
 						)
 					);
 				}
@@ -414,17 +484,46 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 		}
 		const next = devices.filter((d) => d.id !== deviceId);
 		setDevices(next);
-		await writeLocalStore({ sites, devices: next });
+		await writeLocalStore({ sites, devices: next, servers, localPanelServers });
 	};
 
-	const login: PulseSessionContextValue['login'] = async ({ apiBaseUrl: customApi, relayWsUrl: customRelay, username, password, mode }) => {
-		const nextApi = (customApi || DEFAULT_CLOUD_API_URL).trim();
-		const nextRelay = (customRelay || DEFAULT_CLOUD_RELAY_URL).trim();
+	const addLocalPanelServer: PulseSessionContextValue['addLocalPanelServer'] = async ({ name, url }) => {
+		const trimmed = url.trim().replace(/\/+$/, '');
+		const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : trimmed.includes(':') ? `http://${trimmed}` : `http://${trimmed}:4060`;
+		const entry: LocalPanelServer = {
+			id: `${Date.now()}`,
+			name: name.trim() || normalized.replace(/^https?:\/\//i, ''),
+			url: normalized,
+		};
+		const next = [...localPanelServers, entry];
+		setLocalPanelServers(next);
+		await writeLocalStore({ sites, devices, servers, localPanelServers: next });
+		return entry;
+	};
+
+	const deleteLocalPanelServer = async (id: string) => {
+		const next = localPanelServers.filter((s) => s.id !== id);
+		setLocalPanelServers(next);
+		await writeLocalStore({ sites, devices, servers, localPanelServers: next });
+	};
+
+	const deleteCloudServer = async (serverId: string) => {
+		if (user) {
+			await clientRef.current.deleteServer(serverId);
+		}
+		const next = servers.filter((s) => s.id !== serverId);
+		setServers(next);
+		await writeLocalStore({ sites, devices, servers: next, localPanelServers });
+	};
+
+	const login: PulseSessionContextValue['login'] = async ({ username, password, mode }) => {
+		const nextApi = DEFAULT_CLOUD_API_URL;
+		const nextRelay = DEFAULT_CLOUD_RELAY_URL;
 
 		clientRef.current.setBaseUrls({ apiBaseUrl: nextApi, relayWsUrl: nextRelay });
 		const res = mode === 'login' ? await clientRef.current.login({ username, password }) : await clientRef.current.register({ username, password, displayName: username });
 
-		await Promise.all([SecureStore.setItemAsync(KEY_TOKEN, res.token), SecureStore.setItemAsync(KEY_API_URL, nextApi), SecureStore.setItemAsync(KEY_RELAY_URL, nextRelay)]);
+		await SecureStore.setItemAsync(KEY_TOKEN, res.token);
 
 		setApiBaseUrl(nextApi);
 		setRelayWsUrl(nextRelay);
@@ -437,6 +536,7 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 		await SecureStore.deleteItemAsync(KEY_TOKEN).catch(() => {});
 		clientRef.current.setToken(null);
 		setUser(null);
+		setServers([]);
 		setRelayConnected(false);
 	};
 
@@ -450,6 +550,8 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 				relayConnected,
 				sites,
 				devices,
+				servers,
+				localPanelServers,
 				loading,
 				client: clientRef.current,
 				addSite,
@@ -458,6 +560,9 @@ export function PulseSessionProvider({ children }: { children: React.ReactNode }
 				patchDeviceState,
 				toggleDeviceNotify,
 				deleteDevice,
+				addLocalPanelServer,
+				deleteLocalPanelServer,
+				deleteCloudServer,
 				login,
 				logout,
 				refresh,

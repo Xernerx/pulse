@@ -277,6 +277,19 @@ export default function MobileScanScreen() {
 												{host.label} • {host.latencyMs}ms
 											</Text>
 										</View>
+										<Pressable
+											onPress={() => void Linking.openURL(`http://${host.ip}`).catch(() => {})}
+											style={{
+												paddingHorizontal: 9,
+												paddingVertical: 6,
+												borderRadius: 999,
+												borderWidth: 1,
+												borderColor: palette.accentBorder,
+												backgroundColor: palette.accentSoft,
+											}}
+										>
+											<Text style={{ fontSize: 11, fontWeight: '700', color: palette.accentReadable }}>Web ↗</Text>
+										</Pressable>
 										{alreadySaved ? (
 											<Text style={[styles.savedLabel, { color: palette.accentGreen }]}>Opgeslagen</Text>
 										) : (

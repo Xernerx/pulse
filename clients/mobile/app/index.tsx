@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Image, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
-import { supportsWakeOnLan, type Device, type PowerAction } from '@xernerx/pulse-shared';
+import { resolveRdpTarget, supportsComputerActions, supportsWakeOnLan, type Device, type PowerAction } from '@xernerx/pulse-shared';
 import { CloseIcon, DeviceTypeIcon, GlobeIcon, MonitorIcon, OsIcon } from '../src/components/PulseIcons';
 import { usePulseSidebar } from '../src/components/PulseSidebar';
 import { PulseConfirmModal } from '../src/components/PulseUi';
@@ -23,7 +23,7 @@ function getFallbackBg(device: Device): { base: string; glow: string } {
 }
 
 async function quickProbeHost(host: string): Promise<{ reachable: boolean; latencyMs?: number }> {
-	const ports = [5357, 80, 4000, 8080];
+	const ports = [5357, 80, 443, 4000, 4050, 4060, 8080, 8008, 8009, 8123, 631];
 	const start = Date.now();
 	const probe = (port: number) =>
 		new Promise<number | null>((resolve) => {
@@ -69,6 +69,7 @@ export default function MobileDashboardScreen() {
 	const [openInfoIds, setOpenInfoIds] = useState<Record<string, boolean>>({});
 	const [pingMsMap, setPingMsMap] = useState<Record<string, number | undefined>>({});
 	const [pingingMap, setPingingMap] = useState<Record<string, boolean>>({});
+	const [updatingIds, setUpdatingIds] = useState<Record<string, boolean>>({});
 	const [pendingActions, setPendingActions] = useState<Record<string, { action: 'wake' | PowerAction; name: string; phase: 'starting' | 'rebooting'; startedAt: number }>>({});
 	const prevOnlineRef = useRef<Map<string, boolean>>(new Map());
 
@@ -390,6 +391,29 @@ export default function MobileDashboardScreen() {
 		});
 	};
 
+	const requestRemoteUpdate = (device: Device) => {
+		if (!user) return;
+		setConfirmModal({
+			title: `Update ${device.name}`,
+			message: `Remote self-update starten op "${device.name}"? De headless agent haalt de nieuwste versie op en herstart automatisch.`,
+			confirmLabel: 'Update',
+			onConfirm: async () => {
+				setConfirmModal(null);
+				setUpdatingIds((prev) => ({ ...prev, [device.id]: true }));
+				showToast('pending', `Bezig met updaten van ${device.name}...`);
+				try {
+					const res = await client.triggerDeviceUpdate(device.id);
+					await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+					showToast('ok', res.message || `${device.name} bijgewerkt`);
+				} catch (err) {
+					showToast('err', err instanceof Error ? err.message : 'Remote update failed');
+				} finally {
+					setUpdatingIds((prev) => ({ ...prev, [device.id]: false }));
+				}
+			},
+		});
+	};
+
 	if (!ready) {
 		return (
 			<View style={[styles.center, { backgroundColor: palette.background }]}>
@@ -491,9 +515,14 @@ export default function MobileDashboardScreen() {
 												{typeof pingMs === 'number' && <Text style={styles.pingBadgeText}>{pingMs} ms</Text>}
 											</View>
 										)}
-										{device.capabilities.wolBridge && (
+										{device.capabilities.wolBridge && !device.roaming && (
 											<View style={styles.bridgePill}>
 												<Text style={styles.bridgePillText}>{t('devices.bridge')}</Text>
+											</View>
+										)}
+										{device.roaming && (
+											<View style={[styles.bridgePill, { borderColor: 'rgba(56,189,248,0.45)', backgroundColor: 'rgba(14,165,233,0.22)' }]}>
+												<Text style={[styles.bridgePillText, { color: '#bae6fd' }]}>Roaming</Text>
 											</View>
 										)}
 										{device.telemetry?.nowPlaying && (
@@ -506,6 +535,11 @@ export default function MobileDashboardScreen() {
 									</View>
 
 									<View style={styles.heroRightBtns}>
+										{device.appVersion && (
+											<View style={styles.versionPill}>
+												<Text style={styles.versionPillText}>v{device.appVersion.replace(/^v/i, '')}</Text>
+											</View>
+										)}
 										<Pressable
 											onPress={() => void handleToggleNotify(device)}
 											hitSlop={8}
@@ -694,7 +728,7 @@ export default function MobileDashboardScreen() {
 													</View>
 												</View>
 
-												{typeof device.telemetry.storagePercent === 'number' && (
+												{typeof device.telemetry.storagePercent === 'number' && (!device.telemetry.storageVolumes || device.telemetry.storageVolumes.length <= 1) && (
 													<View style={styles.meterCol}>
 														<View style={styles.meterHeader}>
 															<Text style={styles.infoLabel}>DISK</Text>
@@ -716,6 +750,30 @@ export default function MobileDashboardScreen() {
 											</View>
 										) : (
 											<Text style={styles.noTelemetryText}>{t('devices.infoNoTelemetry')}</Text>
+										)}
+
+										{!isConsole && device.telemetry?.storageVolumes && device.telemetry.storageVolumes.length > 1 && (
+											<View style={styles.disksWrap}>
+												{device.telemetry.storageVolumes.slice(0, 4).map((disk) => {
+													const pct = Math.round(disk.percent);
+													const barColor = pct >= 90 ? '#ef4444' : pct >= 80 ? '#f59e0b' : '#38bdf8';
+													return (
+														<View key={disk.mount} style={styles.diskChip}>
+															<View style={styles.meterHeader}>
+																<Text numberOfLines={1} style={styles.diskLabel}>
+																	{disk.label || disk.mount}
+																</Text>
+																<Text style={styles.diskPct}>
+																	{pct}% ({Math.round(disk.usedGb)}/{Math.round(disk.totalGb)}G)
+																</Text>
+															</View>
+															<View style={styles.meterTrack}>
+																<View style={[styles.meterFill, { backgroundColor: barColor, width: `${Math.min(100, Math.max(3, pct))}%` }]} />
+															</View>
+														</View>
+													);
+												})}
+											</View>
 										)}
 
 										{host && (
@@ -788,6 +846,31 @@ export default function MobileDashboardScreen() {
 											</View>
 										)}
 									</>
+								) : !supportsComputerActions(device) ? (
+									<>
+										<View style={styles.quickActionGroup}>
+											<Text numberOfLines={1} style={[styles.fallbackIpText, { color: palette.textMuted }]}>
+												{device.lanIp || device.macAddress}
+											</Text>
+											{host && ['router', 'nas', 'printer', 'camera', 'iot', 'tv'].includes(device.deviceType) && (
+												<Pressable
+													onPress={() => void Linking.openURL(`http://${host}/`).catch(() => {})}
+													style={[styles.compactPill, { backgroundColor: palette.accentSoft, borderColor: palette.accentBorder }]}
+												>
+													<Text style={[styles.compactPillText, { color: palette.accentReadable }]}>Web ↗</Text>
+												</Pressable>
+											)}
+										</View>
+										{host && (
+											<Pressable
+												disabled={isPinging}
+												onPress={() => void handlePing(device)}
+												style={[styles.compactPill, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
+											>
+												<Text style={[styles.compactPillText, { color: palette.text }]}>{isPinging ? '...' : t('devices.ping')}</Text>
+											</Pressable>
+										)}
+									</>
 								) : (
 									<>
 										<View style={styles.quickActionGroup}>
@@ -811,15 +894,22 @@ export default function MobileDashboardScreen() {
 													>
 														<Text style={[styles.compactPillText, { color: palette.text }]}>Code</Text>
 													</Pressable>
-													<Pressable
-														onPress={() => {
-															showToast('ok', t('action.rdpOpening', { name: device.name, host }));
-															void Linking.openURL(`rdp://${host}:${device.rdpPort}`).catch(() => {});
-														}}
-														style={[styles.compactPill, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
-													>
-														<Text style={[styles.compactPillText, { color: palette.text }]}>RDP</Text>
-													</Pressable>
+													{(() => {
+														const rdpTarget = resolveRdpTarget(device);
+														const rdpHost = rdpTarget?.host || host;
+														const rdpPort = rdpTarget?.port || device.rdpPort || 3389;
+														return (
+															<Pressable
+																onPress={() => {
+																	showToast('ok', t('action.rdpOpening', { name: device.name, host: rdpHost }));
+																	void Linking.openURL(`rdp://${rdpHost}:${rdpPort}`).catch(() => {});
+																}}
+																style={[styles.compactPill, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
+															>
+																<Text style={[styles.compactPillText, { color: palette.text }]}>RDP</Text>
+															</Pressable>
+														);
+													})()}
 												</>
 											) : (
 												<Text numberOfLines={1} style={[styles.fallbackIpText, { color: palette.textMuted }]}>
@@ -830,6 +920,19 @@ export default function MobileDashboardScreen() {
 
 										{isManaged && user ? (
 											<View style={styles.powerIconGroup}>
+												{device.capabilities.remoteUpdate && (
+													<Pressable
+														disabled={Boolean(updatingIds[device.id])}
+														onPress={() => requestRemoteUpdate(device)}
+														style={[
+															styles.powerIconBtn,
+															{ backgroundColor: palette.accentSoft, borderColor: palette.accentBorder },
+															Boolean(updatingIds[device.id]) && styles.disabledBtn,
+														]}
+													>
+														<Text style={[styles.powerIconText, { color: palette.accentReadable }]}>{updatingIds[device.id] ? '…' : '↓'}</Text>
+													</Pressable>
+												)}
 												<Pressable
 													disabled={!device.powerPolicy.allowSleep}
 													onPress={() => requestPower(device, 'sleep')}
@@ -873,14 +976,23 @@ export default function MobileDashboardScreen() {
 				})
 			)}
 
-			<View style={{ marginTop: 16, marginBottom: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
-				<Pressable onPress={() => void Linking.openURL('https://xernerx.com/terms')}>
-					<Text style={{ fontSize: 11, fontWeight: '600', color: palette.textMuted, textDecorationLine: 'underline' }}>{t('legal.terms')}</Text>
-				</Pressable>
-				<Text style={{ fontSize: 11, color: palette.textMuted }}>·</Text>
-				<Pressable onPress={() => void Linking.openURL('https://xernerx.com/privacy')}>
-					<Text style={{ fontSize: 11, fontWeight: '600', color: palette.textMuted, textDecorationLine: 'underline' }}>{t('legal.privacy')}</Text>
-				</Pressable>
+			<View style={{ marginTop: 16, marginBottom: 8, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+				{(
+					[
+						['https://xernerx.com/terms', t('legal.termsShort')],
+						['https://xernerx.com/privacy', t('legal.privacyShort')],
+						['https://xernerx.com/cookies', t('legal.cookiesShort')],
+						['https://xernerx.com/security', t('legal.securityShort')],
+						['https://xernerx.com/license', t('legal.licenseShort')],
+					] as const
+				).map(([url, label], idx) => (
+					<React.Fragment key={url}>
+						{idx > 0 && <Text style={{ fontSize: 11, color: palette.textMuted }}>·</Text>}
+						<Pressable onPress={() => void Linking.openURL(url)}>
+							<Text style={{ fontSize: 11, fontWeight: '600', color: palette.textMuted, textDecorationLine: 'underline' }}>{label}</Text>
+						</Pressable>
+					</React.Fragment>
+				))}
 			</View>
 
 			<PulseConfirmModal
@@ -1029,6 +1141,41 @@ const styles = StyleSheet.create({
 		flexDirection: 'row',
 		alignItems: 'center',
 		gap: 6,
+	},
+	versionPill: {
+		borderRadius: RADII.pill,
+		borderWidth: 1,
+		borderColor: 'rgba(255,255,255,0.18)',
+		backgroundColor: 'rgba(0,0,0,0.62)',
+		paddingHorizontal: 7,
+		paddingVertical: 3,
+	},
+	versionPillText: {
+		color: 'rgba(255,255,255,0.86)',
+		fontSize: 9.5,
+		fontWeight: '700',
+		fontFamily: FONTS.mono,
+	},
+	disksWrap: {
+		flexDirection: 'row',
+		flexWrap: 'wrap',
+		gap: 6,
+		marginTop: 6,
+	},
+	diskChip: {
+		minWidth: '47%',
+		flex: 1,
+	},
+	diskLabel: {
+		color: 'rgba(255,255,255,0.8)',
+		fontSize: 9,
+		fontWeight: '700',
+		fontFamily: FONTS.mono,
+	},
+	diskPct: {
+		color: 'rgba(255,255,255,0.72)',
+		fontSize: 9,
+		fontFamily: FONTS.mono,
 	},
 	heroIconBtn: {
 		width: 28,

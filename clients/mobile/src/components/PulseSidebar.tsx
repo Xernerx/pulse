@@ -24,6 +24,8 @@ interface PulseSidebarContextValue {
 	toggle: () => void;
 	selectedSiteId: string;
 	setSelectedSiteId: (siteId: string) => void;
+	selectedServerId: string | null;
+	setSelectedServerId: (serverId: string | null) => void;
 	openCommandPalette: () => void;
 	openAddDevice: () => void;
 	openAddSite: () => void;
@@ -145,10 +147,27 @@ export function PulseTopBar() {
 				},
 			]}
 		>
-			{/* Left: Avatar Sidebar Slideout Trigger */}
-			<Pressable onPress={open} hitSlop={10} accessibilityRole="button" accessibilityLabel="Open navigatiemenu" style={({ pressed }) => [styles.avatarTrigger, pressed && styles.triggerPressed]}>
-				<PulseAvatar size={38} showStatusDot dotBorderColor={palette.background} />
-			</Pressable>
+			{/* Left: Avatar Sidebar Slideout Trigger + Xerple Pulse Brand */}
+			<View style={styles.leftBrandRow}>
+				<Pressable
+					onPress={open}
+					hitSlop={10}
+					accessibilityRole="button"
+					accessibilityLabel="Open navigatiemenu"
+					style={({ pressed }) => [styles.avatarTrigger, pressed && styles.triggerPressed]}
+				>
+					<PulseAvatar size={38} showStatusDot dotBorderColor={palette.background} />
+				</Pressable>
+				<Pressable
+					onPress={() => {
+						if (pathname !== '/') router.replace('/');
+					}}
+					style={styles.wordmarkWrap}
+				>
+					<Text style={[styles.wordmarkTop, { color: palette.accent }]}>PULSE</Text>
+					<Text style={[styles.wordmarkMain, { color: palette.accent }]}>xernerx</Text>
+				</Pressable>
+			</View>
 
 			{/* Right: Scan + Add + Ctrl+K Search (mirrors Desktop) */}
 			<View style={styles.rightActions}>
@@ -227,13 +246,14 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 	const { width: windowWidth } = useWindowDimensions();
 	const { palette } = useXernerxTheme();
 	const { t } = usePulseI18n();
-	const { user, apiBaseUrl, relayConnected, devices, sites, client, addDevice, addSite, logout } = usePulseSession();
+	const { user, apiBaseUrl, relayConnected, devices, sites, servers, localPanelServers, client, addDevice, addSite, logout } = usePulseSession();
 
 	const drawerWidth = useMemo(() => Math.min(Math.round(windowWidth * 0.82), 320), [windowWidth]);
 
 	const [isOpen, setIsOpen] = useState(false);
 	const [mounted, setMounted] = useState(false);
 	const [selectedSiteId, setSelectedSiteId] = useState<string>('all');
+	const [selectedServerId, setSelectedServerId] = useState<string | null>(null);
 	const [commandOpen, setCommandOpen] = useState(false);
 	const [addDeviceOpen, setAddDeviceOpen] = useState(false);
 	const [addSiteOpen, setAddSiteOpen] = useState(false);
@@ -324,8 +344,11 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 	);
 
 	const navigateTo = useCallback(
-		(href: '/' | '/networks' | '/scan' | '/(auth)/login', push = false) => {
+		(href: '/' | '/servers' | '/networks' | '/scan' | '/(auth)/login', push = false) => {
 			void Haptics.selectionAsync().catch(() => {});
+			if (href === '/servers') {
+				setSelectedServerId(null);
+			}
 			close();
 			if (push) {
 				router.push(href);
@@ -336,6 +359,11 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 			}
 		},
 		[close, pathname, router]
+	);
+
+	const sidebarServers = useMemo(
+		() => [...servers.map((s) => ({ id: `cloud:${s.id}`, name: s.name, online: s.online })), ...localPanelServers.map((l) => ({ id: `local:${l.id}`, name: l.name, online: true }))],
+		[servers, localPanelServers]
 	);
 
 	const currentAppVersion = mobilePkg.version || Constants.expoConfig?.version || '0.1.11';
@@ -496,6 +524,28 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 				},
 			},
 			{
+				id: 'nav-servers',
+				section: t('nav.section.navigation'),
+				label: t('nav.servers'),
+				subtitle: `${sidebarServers.length} Xernerx Panel`,
+				iconText: '▤',
+				onSelect: () => {
+					setSelectedServerId(null);
+					if (pathname !== '/servers') router.replace('/servers');
+				},
+			},
+			...sidebarServers.map((srv) => ({
+				id: `panel-srv-${srv.id}`,
+				section: t('nav.servers'),
+				label: srv.name,
+				subtitle: srv.online ? t('common.online') : t('common.offline'),
+				iconText: '▤',
+				onSelect: () => {
+					setSelectedServerId(srv.id);
+					if (pathname !== '/servers') router.replace('/servers');
+				},
+			})),
+			{
 				id: 'nav-networks',
 				section: t('nav.section.navigation'),
 				label: t('nav.networks'),
@@ -562,12 +612,18 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 	});
 
 	const navItems: Array<{
-		href: '/' | '/networks' | '/scan';
+		href: '/' | '/servers' | '/networks' | '/scan';
 		label: string;
 		subtitle: string;
 		icon: string;
 	}> = [
 		{ href: '/', label: t('nav.devices'), subtitle: t('nav.devicesSub'), icon: '⚡' },
+		{
+			href: '/servers',
+			label: t('nav.servers'),
+			subtitle: `${sidebarServers.length} ${sidebarServers.length === 1 ? 'server' : 'servers'} • Panel`,
+			icon: '▤',
+		},
 		{
 			href: '/networks',
 			label: t('nav.networks'),
@@ -590,6 +646,8 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 				toggle,
 				selectedSiteId,
 				setSelectedSiteId,
+				selectedServerId,
+				setSelectedServerId,
 				openCommandPalette,
 				openAddDevice,
 				openAddSite,
@@ -663,34 +721,60 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 								{navItems.map((item) => {
 									const active = pathname === item.href;
 									return (
-										<Pressable
-											key={item.href}
-											onPress={() => navigateTo(item.href)}
-											style={({ pressed }) => [
-												styles.navItem,
-												{
-													backgroundColor: active ? palette.accentSoft : 'transparent',
-													borderColor: active ? palette.accentBorder : 'transparent',
-												},
-												pressed && { opacity: 0.78 },
-											]}
-										>
-											<View
-												style={[
-													styles.navIconBox,
+										<React.Fragment key={item.href}>
+											<Pressable
+												onPress={() => navigateTo(item.href)}
+												style={({ pressed }) => [
+													styles.navItem,
 													{
-														backgroundColor: active ? palette.accent : palette.wellSurface,
-														borderColor: active ? palette.accent : palette.borderSubtle,
+														backgroundColor: active ? palette.accentSoft : 'transparent',
+														borderColor: active ? palette.accentBorder : 'transparent',
 													},
+													pressed && { opacity: 0.78 },
 												]}
 											>
-												<Text style={[styles.navIcon, { color: active ? palette.accentContrast : palette.textMuted }]}>{item.icon}</Text>
-											</View>
-											<View style={styles.navTextCol}>
-												<Text style={[styles.navLabel, { color: active ? palette.accentReadable : palette.text }]}>{item.label}</Text>
-												<Text style={[styles.navSub, { color: palette.textMuted }]}>{item.subtitle}</Text>
-											</View>
-										</Pressable>
+												<View
+													style={[
+														styles.navIconBox,
+														{
+															backgroundColor: active ? palette.accent : palette.wellSurface,
+															borderColor: active ? palette.accent : palette.borderSubtle,
+														},
+													]}
+												>
+													<Text style={[styles.navIcon, { color: active ? palette.accentContrast : palette.textMuted }]}>{item.icon}</Text>
+												</View>
+												<View style={styles.navTextCol}>
+													<Text style={[styles.navLabel, { color: active ? palette.accentReadable : palette.text }]}>{item.label}</Text>
+													<Text style={[styles.navSub, { color: palette.textMuted }]}>{item.subtitle}</Text>
+												</View>
+											</Pressable>
+
+											{item.href === '/servers' && active && sidebarServers.length > 0 && (
+												<View style={[styles.serverSubList, { borderLeftColor: palette.borderSubtle }]}>
+													{sidebarServers.map((srv) => {
+														const isSelected = selectedServerId === srv.id;
+														return (
+															<Pressable
+																key={srv.id}
+																onPress={() => {
+																	void Haptics.selectionAsync().catch(() => {});
+																	setSelectedServerId(srv.id);
+																	close();
+																	if (pathname !== '/servers') router.replace('/servers');
+																}}
+																style={[styles.serverSubItem, isSelected && { backgroundColor: palette.accentSoft }]}
+															>
+																<View style={[styles.serverSubDot, { backgroundColor: srv.online ? palette.accentGreen : palette.textMuted }]} />
+																<Text numberOfLines={1} style={[styles.serverSubText, { color: isSelected ? palette.accent : palette.textMuted }]}>
+																	{srv.name.toUpperCase()}
+																</Text>
+															</Pressable>
+														);
+													})}
+												</View>
+											)}
+										</React.Fragment>
 									);
 								})}
 							</View>
@@ -734,6 +818,24 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 									<Text style={[styles.footerBtnText, { color: palette.accentContrast }]}>☁ {t('nav.connectCloud')}</Text>
 								</Pressable>
 							)}
+							<View style={styles.legalFooterRow}>
+								{(
+									[
+										['https://xernerx.com/terms', t('legal.termsShort')],
+										['https://xernerx.com/privacy', t('legal.privacyShort')],
+										['https://xernerx.com/cookies', t('legal.cookiesShort')],
+										['https://xernerx.com/security', t('legal.securityShort')],
+										['https://xernerx.com/license', t('legal.licenseShort')],
+									] as const
+								).map(([url, label], idx) => (
+									<React.Fragment key={url}>
+										{idx > 0 && <Text style={[styles.legalFooterDot, { color: palette.textMuted }]}>·</Text>}
+										<Pressable onPress={() => void Linking.openURL(url)}>
+											<Text style={[styles.legalFooterLink, { color: palette.textMuted }]}>{label}</Text>
+										</Pressable>
+									</React.Fragment>
+								))}
+							</View>
 						</View>
 					</Animated.View>
 				</View>
@@ -837,6 +939,68 @@ const styles = StyleSheet.create({
 	},
 	avatarTrigger: {
 		alignSelf: 'flex-start',
+	},
+	leftBrandRow: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		gap: 10,
+	},
+	wordmarkWrap: {
+		justifyContent: 'center',
+	},
+	wordmarkTop: {
+		fontSize: 8.5,
+		fontWeight: '900',
+		letterSpacing: 2.2,
+		lineHeight: 10,
+	},
+	wordmarkMain: {
+		fontSize: 16,
+		fontWeight: '900',
+		letterSpacing: -0.4,
+		lineHeight: 17,
+	},
+	serverSubList: {
+		marginLeft: 20,
+		paddingLeft: 10,
+		marginTop: 2,
+		marginBottom: 4,
+		borderLeftWidth: 1,
+		gap: 2,
+	},
+	serverSubItem: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		gap: 8,
+		borderRadius: 9,
+		paddingHorizontal: 10,
+		paddingVertical: 7,
+	},
+	serverSubDot: {
+		width: 6,
+		height: 6,
+		borderRadius: 99,
+	},
+	serverSubText: {
+		fontSize: 10.5,
+		fontWeight: '800',
+		letterSpacing: 0.6,
+		flex: 1,
+	},
+	legalFooterRow: {
+		flexDirection: 'row',
+		flexWrap: 'wrap',
+		alignItems: 'center',
+		justifyContent: 'center',
+		gap: 5,
+		marginTop: 4,
+	},
+	legalFooterLink: {
+		fontSize: 10,
+		fontWeight: '600',
+	},
+	legalFooterDot: {
+		fontSize: 10,
 	},
 	triggerPressed: {
 		opacity: 0.78,
