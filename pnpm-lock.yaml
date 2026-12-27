@@ -2649,7 +2649,7 @@ packages:
     resolution: {integrity: sha512-x6BDOd7dyo3PFLY3I9/HJ25X/6OurhGXk2/B9gOZNPF7XDVjeBK4k01lQE5uvDpbuheErh91qYuE1E2OEjK3Rw==}
 
   '@xernerx/react-components@file:vendor/xernerx-react-components-0.1.0.tgz':
-    resolution: {integrity: sha512-/n4IN66FOvglv75JLbThs3auRPBkMt3NEcGERfNEtw55Hqb5Aguq+SOi4e0NWM2N9+zmfgDt3OFgaTN3r80cHw==, tarball: file:vendor/xernerx-react-components-0.1.0.tgz}
+    resolution: {integrity: sha512-h5CHKK+E3L9vNh1i2hZ2pHEJ0K4nyu6cSyOHGSO0/MGR+lN11E25VJHzHmfxBXB9MZwE0u3F3Zjg6c1qbw1Uag==, tarball: file:vendor/xernerx-react-components-0.1.0.tgz}
     version: 0.1.0
     engines: {node: '>=24'}
     peerDependencies:

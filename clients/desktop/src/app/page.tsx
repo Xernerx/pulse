@@ -85,6 +85,7 @@ import {
 	ServersView,
 	ToastBanner,
 	Toggle,
+	useRefreshTracker,
 	XernerxBanner,
 	XernerxLogo,
 	type PanelEmbedState,
@@ -305,10 +306,12 @@ export default function DesktopAppPage() {
 	const [cloudServers, setCloudServers] = useState<PanelServer[]>([]);
 	const [panelSubTab, setPanelSubTab] = useState<PanelNavTab>('overview');
 	const [panelRefreshSignal, setPanelRefreshSignal] = useState(0);
-	const [panelIframeLoading, setPanelIframeLoading] = useState(false);
-	const [panelReloadName, setPanelReloadName] = useState('');
-	const [refreshingCloud, setRefreshingCloud] = useState(false);
-	const [manualRefreshDoneLabel, setManualRefreshDoneLabel] = useState<string | null>(null);
+	const refreshTracker = useRefreshTracker();
+	const { beginTask, endTask, trackTask } = refreshTracker;
+	const pingTaskTokenRef = useRef<string | null>(null);
+	const scanTaskTokenRef = useRef<string | null>(null);
+	const panelReloadTaskTokenRef = useRef<string | null>(null);
+	const pingBatchInFlightRef = useRef(false);
 	const [selectedPanelServerId, setSelectedPanelServerId] = useState<string | null>(null);
 	const [selectedPanelServerName, setSelectedPanelServerName] = useState<string>('');
 	const [sidebarPanelServers, setSidebarPanelServers] = useState<PanelSidebarServer[]>([]);
@@ -659,172 +662,177 @@ export default function DesktopAppPage() {
 
 	const runPingBatch = useCallback(
 		async (targetList?: Device[]) => {
-			if (!window.pulseDesktop?.pingDevices) return;
-			const list = targetList ?? devicesRef.current;
-			const localMac = systemInfoRef.current?.netInfo?.macAddress?.toUpperCase();
-			const localIps = new Set([systemInfoRef.current?.netInfo?.lanIp].filter((x): x is string => Boolean(x)));
-
-			const targets: Array<{ deviceId: string; ip?: string; macAddress?: string; ports?: number[] }> = [];
-			const remoteGenericBySite = new Map<string, string[]>();
-			const consoleLocalTargets: Array<{ deviceId: string; ip: string; consolePlatform: ConsolePlatform }> = [];
-			const consoleRemoteDevices: Device[] = [];
-			const selfIds = new Set<string>();
-			const hasCloudToken = Boolean(clientRef.current.getToken());
-
-			for (const d of list) {
-				const isSelf = Boolean(localMac && d.macAddress.toUpperCase() === localMac) || Boolean(d.lanIp && localIps.has(d.lanIp));
-				if (isSelf) {
-					selfIds.add(d.id);
-					continue;
-				}
-				const isSameSite = !state.roaming && (!hasCloudToken || !state.siteId || d.siteId === state.siteId);
-				if (d.consolePlatform && d.lanIp) {
-					if (isSameSite) {
-						consoleLocalTargets.push({ deviceId: d.id, ip: d.lanIp, consolePlatform: d.consolePlatform });
-					} else if (hasCloudToken && !d.id.startsWith('local_')) {
-						consoleRemoteDevices.push(d);
-					}
-					continue;
-				}
-				const ip = d.lanIp || d.tailscaleIp;
-				if (!ip && !d.macAddress) continue;
-				if (!isSameSite && d.kind === 'generic' && hasCloudToken && !d.id.startsWith('local_')) {
-					const arr = remoteGenericBySite.get(d.siteId) ?? [];
-					arr.push(d.id);
-					remoteGenericBySite.set(d.siteId, arr);
-					continue;
-				}
-				const ports = Array.from(new Set([d.sshPort || 22, d.rdpPort || 3389, 22, 80, 135, 443, 445, 554, 631, 3389, 5000, 8001, 8008, 8009, 8080, 8123, 8443, 9100, 62078]));
-				targets.push({ deviceId: d.id, ip, macAddress: d.macAddress, ports });
-			}
-
-			if (targets.length === 0 && remoteGenericBySite.size === 0 && selfIds.size === 0 && consoleLocalTargets.length === 0 && consoleRemoteDevices.length === 0) return;
-
-			setPingingAll(true);
+			if (!window.pulseDesktop?.pingDevices || pingBatchInFlightRef.current) return;
+			pingBatchInFlightRef.current = true;
 			try {
-				const [localResults, remoteGenericResults, consoleLocalResults, consoleRemoteResults] = await Promise.all([
-					targets.length > 0 ? window.pulseDesktop.pingDevices(targets) : Promise.resolve([]),
-					remoteGenericBySite.size > 0
-						? Promise.all(
-								Array.from(remoteGenericBySite.entries()).map(async ([siteId, ids]) => {
-									try {
-										const res = await clientRef.current.pingSite(siteId, ids);
-										return res.results;
-									} catch {
-										return [];
-									}
-								})
-							).then((batches) => batches.flat())
-						: Promise.resolve([]),
-					consoleLocalTargets.length > 0 ? window.pulseDesktop.pollConsoles(consoleLocalTargets).catch(() => []) : Promise.resolve([]),
-					consoleRemoteDevices.length > 0
-						? Promise.all(
-								consoleRemoteDevices.map(async (cd) => {
-									try {
-										const r = await clientRef.current.pollConsole(cd.id);
-										return { deviceId: cd.id, online: r.online, consoleState: r.consoleState, telemetry: r.telemetry };
-									} catch {
-										return null;
-									}
-								})
-							)
-						: Promise.resolve([]),
-				]);
-				const results = [...localResults, ...remoteGenericResults];
-				const byId = new Map(results.map((r) => [r.deviceId, r]));
-				const consoleById = new Map<string, { online: boolean; consoleState: 'awake' | 'standby' | 'off'; telemetry?: Partial<NonNullable<Device['telemetry']>> | null }>();
-				for (const cr of consoleLocalResults) {
-					consoleById.set(cr.deviceId, { online: cr.online, consoleState: cr.consoleState, telemetry: cr.telemetry });
-				}
-				for (const cr of consoleRemoteResults) {
-					if (cr) consoleById.set(cr.deviceId, { online: cr.online, consoleState: cr.consoleState, telemetry: cr.telemetry });
-				}
-				const now = new Date().toISOString();
-				const cloudIpSyncs: Array<{ id: string; lanIp: string }> = [];
+				const list = targetList ?? devicesRef.current;
+				const localMac = systemInfoRef.current?.netInfo?.macAddress?.toUpperCase();
+				const localIps = new Set([systemInfoRef.current?.netInfo?.lanIp].filter((x): x is string => Boolean(x)));
 
-				setPingLatencies((prev) => {
-					const next = { ...prev };
-					for (const id of selfIds) next[id] = 1;
-					for (const r of results) next[r.deviceId] = r.online ? r.latencyMs : undefined;
-					return next;
-				});
+				const targets: Array<{ deviceId: string; ip?: string; macAddress?: string; ports?: number[] }> = [];
+				const remoteGenericBySite = new Map<string, string[]>();
+				const consoleLocalTargets: Array<{ deviceId: string; ip: string; consolePlatform: ConsolePlatform }> = [];
+				const consoleRemoteDevices: Device[] = [];
+				const selfIds = new Set<string>();
+				const hasCloudToken = Boolean(clientRef.current.getToken());
 
-				setDevices((prev) => {
-					let changed = false;
-					const updated = prev.map((d) => {
-						if (selfIds.has(d.id)) {
-							const localIp = systemInfoRef.current?.netInfo?.lanIp;
-							const ipChanged = Boolean(localIp && localIp !== d.lanIp);
-							if (!d.online || ipChanged) changed = true;
-							if (ipChanged && localIp && !d.id.startsWith('local_')) {
-								cloudIpSyncs.push({ id: d.id, lanIp: localIp });
-							}
-							return { ...d, online: true, lanIp: localIp || d.lanIp, lastSeenAt: now };
+				for (const d of list) {
+					const isSelf = Boolean(localMac && d.macAddress.toUpperCase() === localMac) || Boolean(d.lanIp && localIps.has(d.lanIp));
+					if (isSelf) {
+						selfIds.add(d.id);
+						continue;
+					}
+					const isSameSite = !state.roaming && (!hasCloudToken || !state.siteId || d.siteId === state.siteId);
+					if (d.consolePlatform && d.lanIp) {
+						if (isSameSite) {
+							consoleLocalTargets.push({ deviceId: d.id, ip: d.lanIp, consolePlatform: d.consolePlatform });
+						} else if (hasCloudToken && !d.id.startsWith('local_')) {
+							consoleRemoteDevices.push(d);
 						}
-						const consoleRes = consoleById.get(d.id);
-						if (consoleRes) {
-							const baseTelemetry: NonNullable<Device['telemetry']> = d.telemetry ?? {
-								cpuPercent: 0,
-								ramPercent: 0,
-								ramUsedMb: 0,
-								ramTotalMb: 0,
-								uptimeSeconds: 0,
-								os: 'playstation',
-								timestamp: now,
-							};
-							const nextTelemetry: NonNullable<Device['telemetry']> = {
-								...baseTelemetry,
-								...(consoleRes.telemetry ?? {}),
-								consoleState: consoleRes.consoleState,
-								timestamp: now,
-							};
-							if (
-								d.online !== consoleRes.online ||
-								d.telemetry?.consoleState !== consoleRes.consoleState ||
-								d.telemetry?.nowPlaying !== nextTelemetry.nowPlaying ||
-								d.telemetry?.cpuTempC !== nextTelemetry.cpuTempC
-							) {
-								changed = true;
+						continue;
+					}
+					const ip = d.lanIp || d.tailscaleIp;
+					if (!ip && !d.macAddress) continue;
+					if (!isSameSite && d.kind === 'generic' && hasCloudToken && !d.id.startsWith('local_')) {
+						const arr = remoteGenericBySite.get(d.siteId) ?? [];
+						arr.push(d.id);
+						remoteGenericBySite.set(d.siteId, arr);
+						continue;
+					}
+					const ports = Array.from(new Set([d.sshPort || 22, d.rdpPort || 3389, 22, 80, 135, 443, 445, 554, 631, 3389, 5000, 8001, 8008, 8009, 8080, 8123, 8443, 9100, 62078]));
+					targets.push({ deviceId: d.id, ip, macAddress: d.macAddress, ports });
+				}
+
+				if (targets.length === 0 && remoteGenericBySite.size === 0 && selfIds.size === 0 && consoleLocalTargets.length === 0 && consoleRemoteDevices.length === 0) return;
+
+				setPingingAll(true);
+				try {
+					const [localResults, remoteGenericResults, consoleLocalResults, consoleRemoteResults] = await Promise.all([
+						targets.length > 0 ? window.pulseDesktop.pingDevices(targets) : Promise.resolve([]),
+						remoteGenericBySite.size > 0
+							? Promise.all(
+									Array.from(remoteGenericBySite.entries()).map(async ([siteId, ids]) => {
+										try {
+											const res = await clientRef.current.pingSite(siteId, ids);
+											return res.results;
+										} catch {
+											return [];
+										}
+									})
+								).then((batches) => batches.flat())
+							: Promise.resolve([]),
+						consoleLocalTargets.length > 0 ? window.pulseDesktop.pollConsoles(consoleLocalTargets).catch(() => []) : Promise.resolve([]),
+						consoleRemoteDevices.length > 0
+							? Promise.all(
+									consoleRemoteDevices.map(async (cd) => {
+										try {
+											const r = await clientRef.current.pollConsole(cd.id);
+											return { deviceId: cd.id, online: r.online, consoleState: r.consoleState, telemetry: r.telemetry };
+										} catch {
+											return null;
+										}
+									})
+								)
+							: Promise.resolve([]),
+					]);
+					const results = [...localResults, ...remoteGenericResults];
+					const byId = new Map(results.map((r) => [r.deviceId, r]));
+					const consoleById = new Map<string, { online: boolean; consoleState: 'awake' | 'standby' | 'off'; telemetry?: Partial<NonNullable<Device['telemetry']>> | null }>();
+					for (const cr of consoleLocalResults) {
+						consoleById.set(cr.deviceId, { online: cr.online, consoleState: cr.consoleState, telemetry: cr.telemetry });
+					}
+					for (const cr of consoleRemoteResults) {
+						if (cr) consoleById.set(cr.deviceId, { online: cr.online, consoleState: cr.consoleState, telemetry: cr.telemetry });
+					}
+					const now = new Date().toISOString();
+					const cloudIpSyncs: Array<{ id: string; lanIp: string }> = [];
+
+					setPingLatencies((prev) => {
+						const next = { ...prev };
+						for (const id of selfIds) next[id] = 1;
+						for (const r of results) next[r.deviceId] = r.online ? r.latencyMs : undefined;
+						return next;
+					});
+
+					setDevices((prev) => {
+						let changed = false;
+						const updated = prev.map((d) => {
+							if (selfIds.has(d.id)) {
+								const localIp = systemInfoRef.current?.netInfo?.lanIp;
+								const ipChanged = Boolean(localIp && localIp !== d.lanIp);
+								if (!d.online || ipChanged) changed = true;
+								if (ipChanged && localIp && !d.id.startsWith('local_')) {
+									cloudIpSyncs.push({ id: d.id, lanIp: localIp });
+								}
+								return { ...d, online: true, lanIp: localIp || d.lanIp, lastSeenAt: now };
 							}
+							const consoleRes = consoleById.get(d.id);
+							if (consoleRes) {
+								const baseTelemetry: NonNullable<Device['telemetry']> = d.telemetry ?? {
+									cpuPercent: 0,
+									ramPercent: 0,
+									ramUsedMb: 0,
+									ramTotalMb: 0,
+									uptimeSeconds: 0,
+									os: 'playstation',
+									timestamp: now,
+								};
+								const nextTelemetry: NonNullable<Device['telemetry']> = {
+									...baseTelemetry,
+									...(consoleRes.telemetry ?? {}),
+									consoleState: consoleRes.consoleState,
+									timestamp: now,
+								};
+								if (
+									d.online !== consoleRes.online ||
+									d.telemetry?.consoleState !== consoleRes.consoleState ||
+									d.telemetry?.nowPlaying !== nextTelemetry.nowPlaying ||
+									d.telemetry?.cpuTempC !== nextTelemetry.cpuTempC
+								) {
+									changed = true;
+								}
+								return {
+									...d,
+									online: consoleRes.online,
+									telemetry: nextTelemetry,
+									lastSeenAt: consoleRes.online ? now : d.lastSeenAt,
+								};
+							}
+							const res = byId.get(d.id);
+							if (!res) return d;
+							const nextLanIp = res.resolvedIp && res.resolvedIp !== d.lanIp ? res.resolvedIp : d.lanIp;
+							if (nextLanIp !== d.lanIp && nextLanIp) {
+								changed = true;
+								if (!d.id.startsWith('local_')) {
+									cloudIpSyncs.push({ id: d.id, lanIp: nextLanIp });
+								}
+							}
+							// For managed devices with live cloud relay presence, keep online=true if relay says online
+							const nextOnline = d.kind === 'managed' && d.online && !res.online ? true : res.online;
+							if (d.online !== nextOnline) changed = true;
 							return {
 								...d,
-								online: consoleRes.online,
-								telemetry: nextTelemetry,
-								lastSeenAt: consoleRes.online ? now : d.lastSeenAt,
+								lanIp: nextLanIp,
+								online: nextOnline,
+								lastSeenAt: nextOnline ? now : d.lastSeenAt,
 							};
-						}
-						const res = byId.get(d.id);
-						if (!res) return d;
-						const nextLanIp = res.resolvedIp && res.resolvedIp !== d.lanIp ? res.resolvedIp : d.lanIp;
-						if (nextLanIp !== d.lanIp && nextLanIp) {
-							changed = true;
-							if (!d.id.startsWith('local_')) {
-								cloudIpSyncs.push({ id: d.id, lanIp: nextLanIp });
-							}
-						}
-						// For managed devices with live cloud relay presence, keep online=true if relay says online
-						const nextOnline = d.kind === 'managed' && d.online && !res.online ? true : res.online;
-						if (d.online !== nextOnline) changed = true;
-						return {
-							...d,
-							lanIp: nextLanIp,
-							online: nextOnline,
-							lastSeenAt: nextOnline ? now : d.lastSeenAt,
-						};
+						});
+						if (changed) persistLocalDevices(updated);
+						return updated;
 					});
-					if (changed) persistLocalDevices(updated);
-					return updated;
-				});
 
-				if (cloudIpSyncs.length > 0 && clientRef.current.getToken()) {
-					for (const upd of cloudIpSyncs) {
-						void clientRef.current.updateDevice(upd.id, { lanIp: upd.lanIp }).catch(() => {});
+					if (cloudIpSyncs.length > 0 && clientRef.current.getToken()) {
+						for (const upd of cloudIpSyncs) {
+							void clientRef.current.updateDevice(upd.id, { lanIp: upd.lanIp }).catch(() => {});
+						}
 					}
+				} catch {
+					// ignore transient ping errors
+				} finally {
+					setPingingAll(false);
 				}
-			} catch {
-				// ignore transient ping errors
 			} finally {
-				setPingingAll(false);
+				pingBatchInFlightRef.current = false;
 			}
 		},
 		[state.siteId]
@@ -947,33 +955,49 @@ export default function DesktopAppPage() {
 		return () => clearInterval(timer);
 	}, [booting, devices.length, hasPendingActions, runPingBatch]);
 
-	const refreshCloudData = useCallback(async () => {
-		setRefreshingCloud(true);
-		try {
-			const [sitesRes, devicesRes, serversRes] = await Promise.all([
-				clientRef.current.listSites(),
-				clientRef.current.listDevices(),
-				clientRef.current.listServers().catch(() => ({ servers: [] as PanelServer[] })),
-			]);
-			setCloudServers(serversRes.servers);
-			const prevById = new Map(loadLocalSites().map((s) => [s.id, s]));
-			const mergedSites = sitesRes.sites.map((s) => {
-				if ((s.fingerprints?.length ?? 0) > 0) return s;
-				const cached = prevById.get(s.id);
-				return cached?.fingerprints?.length ? { ...s, fingerprints: cached.fingerprints } : s;
-			});
-			setSites(mergedSites);
-			setDevices(devicesRes.devices);
-			persistLocalSites(mergedSites);
-			persistLocalDevices(devicesRes.devices);
-			if (mergedSites.length > 0) {
-				setScanSiteId((prev) => prev || mergedSites[0]!.id);
-				setNewDevSiteId((prev) => prev || mergedSites[0]!.id);
-			}
-		} finally {
-			setRefreshingCloud(false);
+	useEffect(() => {
+		const isNl = activeLocale === 'nl';
+		if (pingingAll && !pingTaskTokenRef.current) {
+			pingTaskTokenRef.current = beginTask(isNl ? 'Apparaten pingen' : 'Pinging devices');
+		} else if (!pingingAll && pingTaskTokenRef.current) {
+			endTask(pingTaskTokenRef.current);
+			pingTaskTokenRef.current = null;
 		}
-	}, []);
+	}, [pingingAll, activeLocale, beginTask, endTask]);
+
+	useEffect(() => {
+		const isNl = activeLocale === 'nl';
+		if (scanning && !scanTaskTokenRef.current) {
+			scanTaskTokenRef.current = beginTask(isNl ? 'Netwerk scannen' : 'Scanning network');
+		} else if (!scanning && scanTaskTokenRef.current) {
+			endTask(scanTaskTokenRef.current);
+			scanTaskTokenRef.current = null;
+		}
+	}, [scanning, activeLocale, beginTask, endTask]);
+
+	const refreshCloudData = useCallback(async () => {
+		const isNl = activeLocale === 'nl';
+		const [sitesRes, devicesRes, serversRes] = await Promise.all([
+			trackTask(() => clientRef.current.listSites(), isNl ? 'Netwerken synchroniseren' : 'Syncing networks'),
+			trackTask(() => clientRef.current.listDevices(), isNl ? 'Apparaten synchroniseren' : 'Syncing devices'),
+			trackTask(() => clientRef.current.listServers().catch(() => ({ servers: [] as PanelServer[] })), isNl ? 'Panel servers synchroniseren' : 'Syncing Panel servers'),
+		]);
+		setCloudServers(serversRes.servers);
+		const prevById = new Map(loadLocalSites().map((s) => [s.id, s]));
+		const mergedSites = sitesRes.sites.map((s) => {
+			if ((s.fingerprints?.length ?? 0) > 0) return s;
+			const cached = prevById.get(s.id);
+			return cached?.fingerprints?.length ? { ...s, fingerprints: cached.fingerprints } : s;
+		});
+		setSites(mergedSites);
+		setDevices(devicesRes.devices);
+		persistLocalSites(mergedSites);
+		persistLocalDevices(devicesRes.devices);
+		if (mergedSites.length > 0) {
+			setScanSiteId((prev) => prev || mergedSites[0]!.id);
+			setNewDevSiteId((prev) => prev || mergedSites[0]!.id);
+		}
+	}, [activeLocale, trackTask]);
 
 	const mergeLocalIntoCloud = useCallback(async () => {
 		const localSites = loadLocalSites();
@@ -2479,24 +2503,6 @@ export default function DesktopAppPage() {
 					{(() => {
 						const isNl = activeLocale === 'nl';
 						const isViewingPanel = activeTab === 'servers' && Boolean(selectedPanelServerId);
-						const refreshBusy = panelIframeLoading || scanning || refreshingCloud || pingingAll;
-						const activeRefreshLabel = panelIframeLoading
-							? isNl
-								? `${panelReloadName || selectedPanelServerName || 'Panel'} herladen...`
-								: `Reloading ${panelReloadName || selectedPanelServerName || 'Panel'}...`
-							: scanning
-								? isNl
-									? 'Netwerk scannen...'
-									: 'Scanning network...'
-								: refreshingCloud
-									? isNl
-										? 'Cloud synchroniseren...'
-										: 'Syncing cloud...'
-									: pingingAll
-										? isNl
-											? 'Apparaten pingen...'
-											: 'Pinging devices...'
-										: null;
 						const idleRefreshTitle = isViewingPanel
 							? isNl
 								? `${selectedPanelServerName || 'Panel'} herladen`
@@ -2507,19 +2513,21 @@ export default function DesktopAppPage() {
 
 						return (
 							<RefreshStatusButton
-								busy={refreshBusy}
-								statusLabel={activeRefreshLabel}
-								doneLabel={manualRefreshDoneLabel}
-								onDoneFlashEnd={() => setManualRefreshDoneLabel(null)}
+								isRefreshing={refreshTracker.isRefreshing}
+								progress={refreshTracker.progress}
+								completedTasks={refreshTracker.completedTasks}
+								totalTasks={refreshTracker.totalTasks}
+								tasks={refreshTracker.tasks}
+								lastTasks={refreshTracker.lastTasks}
+								syncingTitle={isNl ? 'Synchroniseren...' : 'Syncing...'}
+								doneTitle={isNl ? 'Bijgewerkt' : 'Up to date'}
 								idleTitle={idleRefreshTitle}
 								ariaLabel={t('common.refresh')}
-								onClick={() => {
+								onTriggerRefresh={() => {
 									if (isViewingPanel) {
-										setManualRefreshDoneLabel(isNl ? 'Herladen' : 'Reloaded');
 										setPanelRefreshSignal((n) => n + 1);
 										return;
 									}
-									setManualRefreshDoneLabel(isNl ? 'Vernieuwd' : 'Refreshed');
 									void runPingBatch();
 									if (user) void refreshCloudData();
 									if (activeTab === 'servers') setPanelRefreshSignal((n) => n + 1);
@@ -2833,8 +2841,16 @@ export default function DesktopAppPage() {
 									activePanelTab={panelSubTab}
 									refreshSignal={panelRefreshSignal}
 									onIframeLoadingChange={(isLoading, srvName) => {
-										setPanelIframeLoading(isLoading);
-										if (srvName) setPanelReloadName(srvName);
+										if (isLoading) {
+											if (panelReloadTaskTokenRef.current) {
+												endTask(panelReloadTaskTokenRef.current);
+											}
+											const name = srvName || selectedPanelServerName || 'Panel';
+											panelReloadTaskTokenRef.current = beginTask(activeLocale === 'nl' ? `${name} Panel herladen` : `Reloading ${name} Panel`);
+										} else if (panelReloadTaskTokenRef.current) {
+											endTask(panelReloadTaskTokenRef.current);
+											panelReloadTaskTokenRef.current = null;
+										}
 									}}
 									onPanelStateChange={(st) => {
 										setPanelEmbedState(st);

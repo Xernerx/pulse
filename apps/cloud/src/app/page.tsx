@@ -63,6 +63,7 @@ import {
 	Selector,
 	ServersView,
 	ToastBanner,
+	useRefreshTracker,
 	XernerxBanner,
 	XernerxLogo,
 	type PanelEmbedState,
@@ -164,9 +165,11 @@ export default function PulseCloudDashboard() {
 	const [servers, setServers] = useState<PanelServer[]>([]);
 	const [panelSubTab, setPanelSubTab] = useState<PanelNavTab>('overview');
 	const [panelRefreshSignal, setPanelRefreshSignal] = useState(0);
-	const [panelIframeLoading, setPanelIframeLoading] = useState(false);
-	const [panelReloadName, setPanelReloadName] = useState('');
-	const [manualRefreshDoneLabel, setManualRefreshDoneLabel] = useState<string | null>(null);
+	const refreshTracker = useRefreshTracker();
+	const { beginTask, endTask, trackTask } = refreshTracker;
+	const pingTaskTokenRef = useRef<string | null>(null);
+	const scanTaskTokenRef = useRef<string | null>(null);
+	const panelReloadTaskTokenRef = useRef<string | null>(null);
 	const [selectedPanelServerId, setSelectedPanelServerId] = useState<string | null>(null);
 	const [selectedPanelServerName, setSelectedPanelServerName] = useState<string>('');
 	const [sidebarPanelServers, setSidebarPanelServers] = useState<PanelSidebarServer[]>([]);
@@ -407,13 +410,35 @@ export default function PulseCloudDashboard() {
 		);
 	}, []);
 
+	const pingingAny = Object.values(pingingIds).some(Boolean);
+	useEffect(() => {
+		const isNl = locale === 'nl';
+		if (pingingAny && !pingTaskTokenRef.current) {
+			pingTaskTokenRef.current = beginTask(isNl ? 'Apparaten pingen' : 'Pinging devices');
+		} else if (!pingingAny && pingTaskTokenRef.current) {
+			endTask(pingTaskTokenRef.current);
+			pingTaskTokenRef.current = null;
+		}
+	}, [pingingAny, locale, beginTask, endTask]);
+
+	useEffect(() => {
+		const isNl = locale === 'nl';
+		if (scanning && !scanTaskTokenRef.current) {
+			scanTaskTokenRef.current = beginTask(isNl ? 'Netwerk scannen' : 'Scanning network');
+		} else if (!scanning && scanTaskTokenRef.current) {
+			endTask(scanTaskTokenRef.current);
+			scanTaskTokenRef.current = null;
+		}
+	}, [scanning, locale, beginTask, endTask]);
+
 	const refreshData = useCallback(async () => {
+		const isNl = locale === 'nl';
 		setLoadingData(true);
 		try {
 			const [sitesRes, devicesRes, serversRes] = await Promise.all([
-				clientRef.current.listSites(),
-				clientRef.current.listDevices(),
-				clientRef.current.listServers().catch(() => ({ servers: [] as PanelServer[] })),
+				trackTask(() => clientRef.current.listSites(), isNl ? 'Netwerken synchroniseren' : 'Syncing networks'),
+				trackTask(() => clientRef.current.listDevices(), isNl ? 'Apparaten synchroniseren' : 'Syncing devices'),
+				trackTask(() => clientRef.current.listServers().catch(() => ({ servers: [] as PanelServer[] })), isNl ? 'Panel servers synchroniseren' : 'Syncing Panel servers'),
 			]);
 			setSites(sitesRes.sites);
 			setDevices(devicesRes.devices);
@@ -464,7 +489,7 @@ export default function PulseCloudDashboard() {
 		} finally {
 			setLoadingData(false);
 		}
-	}, [pingGenericDevicesViaMesh, showToast]);
+	}, [locale, pingGenericDevicesViaMesh, trackTask, showToast]);
 
 	useEffect(() => {
 		devicesRef.current = devices;
@@ -1286,25 +1311,6 @@ export default function PulseCloudDashboard() {
 						{(() => {
 							const isNl = locale === 'nl';
 							const isViewingPanel = activeTab === 'servers' && Boolean(selectedPanelServerId);
-							const pingingAny = Object.values(pingingIds).some(Boolean);
-							const refreshBusy = panelIframeLoading || scanning || loadingData || pingingAny;
-							const activeRefreshLabel = panelIframeLoading
-								? isNl
-									? `${panelReloadName || selectedPanelServerName || 'Panel'} herladen...`
-									: `Reloading ${panelReloadName || selectedPanelServerName || 'Panel'}...`
-								: scanning
-									? isNl
-										? 'Netwerk scannen...'
-										: 'Scanning network...'
-									: loadingData
-										? isNl
-											? 'Cloud synchroniseren...'
-											: 'Syncing cloud...'
-										: pingingAny
-											? isNl
-												? 'Apparaten pingen...'
-												: 'Pinging devices...'
-											: null;
 							const idleRefreshTitle = isViewingPanel
 								? isNl
 									? `${selectedPanelServerName || 'Panel'} herladen`
@@ -1313,19 +1319,21 @@ export default function PulseCloudDashboard() {
 
 							return (
 								<RefreshStatusButton
-									busy={refreshBusy}
-									statusLabel={activeRefreshLabel}
-									doneLabel={manualRefreshDoneLabel}
-									onDoneFlashEnd={() => setManualRefreshDoneLabel(null)}
+									isRefreshing={refreshTracker.isRefreshing}
+									progress={refreshTracker.progress}
+									completedTasks={refreshTracker.completedTasks}
+									totalTasks={refreshTracker.totalTasks}
+									tasks={refreshTracker.tasks}
+									lastTasks={refreshTracker.lastTasks}
+									syncingTitle={isNl ? 'Synchroniseren...' : 'Syncing...'}
+									doneTitle={isNl ? 'Bijgewerkt' : 'Up to date'}
 									idleTitle={idleRefreshTitle}
 									ariaLabel={t('common.refresh')}
-									onClick={() => {
+									onTriggerRefresh={() => {
 										if (isViewingPanel) {
-											setManualRefreshDoneLabel(isNl ? 'Herladen' : 'Reloaded');
 											setPanelRefreshSignal((n) => n + 1);
 											return;
 										}
-										setManualRefreshDoneLabel(isNl ? 'Vernieuwd' : 'Refreshed');
 										void refreshData();
 										if (activeTab === 'servers') setPanelRefreshSignal((n) => n + 1);
 									}}
@@ -1539,8 +1547,16 @@ export default function PulseCloudDashboard() {
 									activePanelTab={panelSubTab}
 									refreshSignal={panelRefreshSignal}
 									onIframeLoadingChange={(isLoading, srvName) => {
-										setPanelIframeLoading(isLoading);
-										if (srvName) setPanelReloadName(srvName);
+										if (isLoading) {
+											if (panelReloadTaskTokenRef.current) {
+												endTask(panelReloadTaskTokenRef.current);
+											}
+											const name = srvName || selectedPanelServerName || 'Panel';
+											panelReloadTaskTokenRef.current = beginTask(locale === 'nl' ? `${name} Panel herladen` : `Reloading ${name} Panel`);
+										} else if (panelReloadTaskTokenRef.current) {
+											endTask(panelReloadTaskTokenRef.current);
+											panelReloadTaskTokenRef.current = null;
+										}
 									}}
 									onPanelStateChange={(st) => {
 										setPanelEmbedState(st);
