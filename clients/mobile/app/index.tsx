@@ -2,8 +2,10 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
+import { Bell, BellOff, Check, Copy, Download, ExternalLink, Gamepad2, Info, Lock, Moon, Power, RotateCw, Trash2, X, Zap } from 'lucide-react-native';
 import { resolveRdpTarget, supportsComputerActions, supportsWakeOnLan, type Device, type PowerAction } from '@xernerx/pulse-shared';
 import { CloseIcon, DeviceTypeIcon, GlobeIcon, MonitorIcon, OsIcon } from '../src/components/PulseIcons';
 import { usePulseSidebar } from '../src/components/PulseSidebar';
@@ -68,11 +70,35 @@ export default function MobileDashboardScreen() {
 	const { selectedSiteId, setSelectedSiteId, openAddDevice, showToast } = usePulseSidebar();
 
 	const [openInfoIds, setOpenInfoIds] = useState<Record<string, boolean>>({});
+	const [copiedKey, setCopiedKey] = useState<string | null>(null);
+	const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const [pingMsMap, setPingMsMap] = useState<Record<string, number | undefined>>({});
 	const [pingingMap, setPingingMap] = useState<Record<string, boolean>>({});
 	const [updatingIds, setUpdatingIds] = useState<Record<string, boolean>>({});
 	const [pendingActions, setPendingActions] = useState<Record<string, { action: 'wake' | PowerAction; name: string; phase: 'starting' | 'rebooting'; startedAt: number }>>({});
 	const prevOnlineRef = useRef<Map<string, boolean>>(new Map());
+
+	useEffect(() => {
+		return () => {
+			if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+		};
+	}, []);
+
+	const copyValue = useCallback(
+		(key: string, value?: string | null) => {
+			const text = value?.trim();
+			if (!text) return;
+			void Clipboard.setStringAsync(text).catch(() => {});
+			void Haptics.selectionAsync().catch(() => {});
+			setCopiedKey(key);
+			if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+			copyTimerRef.current = setTimeout(() => {
+				setCopiedKey((prev) => (prev === key ? null : prev));
+			}, 1600);
+			showToast('ok', `Copied ${text}`);
+		},
+		[showToast]
+	);
 
 	const [confirmModal, setConfirmModal] = useState<{
 		title: string;
@@ -639,9 +665,22 @@ export default function MobileDashboardScreen() {
 											</View>
 										)}
 										{device.telemetry?.nowPlaying && (
-											<View style={[styles.bridgePill, { borderColor: 'rgba(96,165,250,0.4)', backgroundColor: 'rgba(37,99,235,0.28)', maxWidth: 140 }]}>
-												<Text numberOfLines={1} style={[styles.bridgePillText, { color: '#dbeafe' }]}>
-													🎮 {device.telemetry.nowPlaying}
+											<View
+												style={[
+													styles.bridgePill,
+													{
+														borderColor: 'rgba(96,165,250,0.4)',
+														backgroundColor: 'rgba(37,99,235,0.28)',
+														maxWidth: 150,
+														flexDirection: 'row',
+														alignItems: 'center',
+														gap: 4,
+													},
+												]}
+											>
+												<Gamepad2 size={11} color="#dbeafe" strokeWidth={2.1} />
+												<Text numberOfLines={1} style={[styles.bridgePillText, { color: '#dbeafe', flexShrink: 1 }]}>
+													{device.telemetry.nowPlaying}
 												</Text>
 											</View>
 										)}
@@ -658,9 +697,11 @@ export default function MobileDashboardScreen() {
 											hitSlop={8}
 											style={[styles.heroIconBtn, device.notifyOnStatusChange && { backgroundColor: palette.accent, borderColor: palette.accent }]}
 										>
-											<Text style={[styles.heroIconText, { fontSize: 11 }, device.notifyOnStatusChange && { color: palette.accentContrast }]}>
-												{device.notifyOnStatusChange ? '🔔' : '🔕'}
-											</Text>
+											{device.notifyOnStatusChange ? (
+												<Bell size={13} color={palette.accentContrast} strokeWidth={2.2} />
+											) : (
+												<BellOff size={13} color="rgba(255,255,255,0.85)" strokeWidth={2} />
+											)}
 										</Pressable>
 
 										<Pressable
@@ -668,7 +709,7 @@ export default function MobileDashboardScreen() {
 											hitSlop={8}
 											style={[styles.heroIconBtn, infoOpen && { backgroundColor: palette.accent, borderColor: palette.accent }]}
 										>
-											<Text style={[styles.heroIconText, infoOpen && { color: palette.accentContrast }]}>{infoOpen ? '✕' : 'i'}</Text>
+											{infoOpen ? <X size={13} color={palette.accentContrast} strokeWidth={2.2} /> : <Info size={13} color="rgba(255,255,255,0.85)" strokeWidth={2} />}
 										</Pressable>
 
 										<Pressable
@@ -688,7 +729,7 @@ export default function MobileDashboardScreen() {
 											hitSlop={8}
 											style={styles.heroIconBtn}
 										>
-											<CloseIcon size={11} color="rgba(255,255,255,0.85)" />
+											<Trash2 size={13} color="rgba(255,255,255,0.85)" strokeWidth={2} />
 										</Pressable>
 									</View>
 								</View>
@@ -719,21 +760,62 @@ export default function MobileDashboardScreen() {
 										<View style={styles.infoGrid}>
 											<View style={styles.infoCell}>
 												<Text style={styles.infoLabel}>{t('devices.infoIp')}</Text>
-												<Text numberOfLines={1} style={styles.infoValue}>
-													{device.lanIp || '-'}
-												</Text>
-												{device.tailscaleIp && (
-													<Text numberOfLines={1} style={[styles.infoSubValue, { color: '#c4b5fd' }]}>
-														TS {device.tailscaleIp}
+												{device.lanIp ? (
+													<Pressable onPress={() => copyValue(`${device.id}-ip`, device.lanIp)} hitSlop={6} style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+														<Text numberOfLines={1} style={[styles.infoValue, { flexShrink: 1 }]}>
+															{device.lanIp}
+														</Text>
+														{copiedKey === `${device.id}-ip` ? (
+															<Check size={12} color="#34d399" strokeWidth={2.5} />
+														) : (
+															<Copy size={11} color="rgba(255,255,255,0.55)" strokeWidth={2} />
+														)}
+													</Pressable>
+												) : (
+													<Text numberOfLines={1} style={styles.infoValue}>
+														-
 													</Text>
+												)}
+												{device.tailscaleIp && (
+													<Pressable
+														onPress={() => copyValue(`${device.id}-ts`, device.tailscaleIp)}
+														hitSlop={4}
+														style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+													>
+														<Text numberOfLines={1} style={[styles.infoSubValue, { color: '#c4b5fd', flexShrink: 1 }]}>
+															TS {device.tailscaleIp}
+														</Text>
+														{copiedKey === `${device.id}-ts` ? (
+															<Check size={10} color="#34d399" strokeWidth={2.5} />
+														) : (
+															<Copy size={10} color="rgba(196,181,253,0.7)" strokeWidth={2} />
+														)}
+													</Pressable>
 												)}
 											</View>
 
 											<View style={styles.infoCell}>
 												<Text style={styles.infoLabel}>{t('devices.infoMac')}</Text>
-												<Text numberOfLines={1} style={styles.infoValue}>
-													{device.macAddress}
-												</Text>
+												{device.macAddress ? (
+													<Pressable
+														onPress={() => copyValue(`${device.id}-mac`, device.macAddress)}
+														hitSlop={6}
+														style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}
+													>
+														<Text numberOfLines={1} style={[styles.infoValue, { flexShrink: 1 }]}>
+															{device.macAddress}
+														</Text>
+														{copiedKey === `${device.id}-mac` ? (
+															<Check size={12} color="#34d399" strokeWidth={2.5} />
+														) : (
+															<Copy size={11} color="rgba(255,255,255,0.55)" strokeWidth={2} />
+														)}
+													</Pressable>
+												) : (
+													<Text numberOfLines={1} style={styles.infoValue}>
+														-
+													</Text>
+												)}
 												<Text numberOfLines={1} style={styles.infoSubValue}>
 													{device.deviceType.toUpperCase()} • {isManaged ? t('devices.appDevice') : t('devices.generic')}
 												</Text>
@@ -907,15 +989,35 @@ export default function MobileDashboardScreen() {
 							<View style={styles.actionRow}>
 								{!isOnline ? (
 									!supportsWakeOnLan(device) ? (
-										<View style={[styles.compactPill, { flex: 1, backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}>
-											<Text style={[styles.compactPillText, { color: palette.textMuted }]}>
+										<Pressable
+											onPress={() => copyValue(`${device.id}-bottom-off`, device.lanIp || device.macAddress)}
+											style={[
+												styles.compactPill,
+												{
+													flex: 1,
+													flexDirection: 'row',
+													alignItems: 'center',
+													justifyContent: 'center',
+													gap: 6,
+													backgroundColor: palette.wellSurface,
+													borderColor: palette.borderSubtle,
+												},
+											]}
+										>
+											<Text numberOfLines={1} style={[styles.compactPillText, { color: palette.textMuted, flexShrink: 1 }]}>
 												{device.lanIp || device.macAddress} • {t('common.offline')}
 											</Text>
-										</View>
+											{copiedKey === `${device.id}-bottom-off` ? (
+												<Check size={12} color={palette.accentGreen} strokeWidth={2.5} />
+											) : (
+												<Copy size={11} color={palette.textMuted} strokeWidth={2} />
+											)}
+										</Pressable>
 									) : (
-										<Pressable onPress={() => handleWake(device)} style={[styles.wakePillBtn, { backgroundColor: palette.accent }]}>
+										<Pressable onPress={() => handleWake(device)} style={[styles.wakePillBtn, { flexDirection: 'row', gap: 6, backgroundColor: palette.accent }]}>
+											<Zap size={14} color={palette.accentContrast} strokeWidth={2.2} />
 											<Text style={[styles.wakePillText, { color: palette.accentContrast }]}>
-												⚡ {isPs4Or5 ? `Wake ${device.consolePlatform?.toUpperCase()}` : t('devices.wakeAction')}
+												{isPs4Or5 ? `Wake ${device.consolePlatform?.toUpperCase()}` : t('devices.wakeAction')}
 											</Text>
 										</Pressable>
 									)
@@ -948,13 +1050,13 @@ export default function MobileDashboardScreen() {
 													onPress={() => requestPower(device, 'restart')}
 													style={[styles.powerIconBtn, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
 												>
-													<Text style={[styles.powerIconText, { color: palette.text }]}>↻</Text>
+													<RotateCw size={14} color={palette.text} strokeWidth={2} />
 												</Pressable>
 												<Pressable
 													onPress={() => requestPower(device, 'shutdown')}
 													style={[styles.powerIconBtn, { backgroundColor: palette.accentRedSoft, borderColor: palette.accentRed }]}
 												>
-													<Text style={[styles.powerIconText, { color: palette.accentRed }]}>⏻</Text>
+													<Power size={14} color={palette.accentRed} strokeWidth={2} />
 												</Pressable>
 											</View>
 										)}
@@ -962,15 +1064,27 @@ export default function MobileDashboardScreen() {
 								) : !supportsComputerActions(device) ? (
 									<>
 										<View style={styles.quickActionGroup}>
-											<Text numberOfLines={1} style={[styles.fallbackIpText, { color: palette.textMuted }]}>
-												{device.lanIp || device.macAddress}
-											</Text>
+											<Pressable
+												onPress={() => copyValue(`${device.id}-bottom-on`, device.lanIp || device.macAddress)}
+												hitSlop={6}
+												style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1 }}
+											>
+												<Text numberOfLines={1} style={[styles.fallbackIpText, { color: palette.textMuted, flexShrink: 1 }]}>
+													{device.lanIp || device.macAddress}
+												</Text>
+												{copiedKey === `${device.id}-bottom-on` ? (
+													<Check size={12} color={palette.accentGreen} strokeWidth={2.5} />
+												) : (
+													<Copy size={11} color={palette.textMuted} strokeWidth={2} />
+												)}
+											</Pressable>
 											{host && ['router', 'nas', 'printer', 'camera', 'iot', 'tv'].includes(device.deviceType) && (
 												<Pressable
 													onPress={() => void Linking.openURL(`http://${host}/`).catch(() => {})}
-													style={[styles.compactPill, { backgroundColor: palette.accentSoft, borderColor: palette.accentBorder }]}
+													style={[styles.compactPill, { flexDirection: 'row', gap: 4, backgroundColor: palette.accentSoft, borderColor: palette.accentBorder }]}
 												>
-													<Text style={[styles.compactPillText, { color: palette.accentReadable }]}>Web ↗</Text>
+													<Text style={[styles.compactPillText, { color: palette.accentReadable }]}>Web</Text>
+													<ExternalLink size={11} color={palette.accentReadable} strokeWidth={2.2} />
 												</Pressable>
 											)}
 										</View>
@@ -997,15 +1111,6 @@ export default function MobileDashboardScreen() {
 														style={[styles.compactPill, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
 													>
 														<Text style={[styles.compactPillText, { color: palette.text }]}>SSH</Text>
-													</Pressable>
-													<Pressable
-														onPress={() => {
-															showToast('ok', t('action.vscodeOpening', { name: device.name, host }));
-															void Linking.openURL(`vscode://vscode-remote/ssh-remote+${device.sshUser ? `${device.sshUser}@` : ''}${host}/`).catch(() => {});
-														}}
-														style={[styles.compactPill, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
-													>
-														<Text style={[styles.compactPillText, { color: palette.text }]}>Code</Text>
 													</Pressable>
 													{(() => {
 														const rdpTarget = resolveRdpTarget(device);
@@ -1043,7 +1148,11 @@ export default function MobileDashboardScreen() {
 															Boolean(updatingIds[device.id]) && styles.disabledBtn,
 														]}
 													>
-														<Text style={[styles.powerIconText, { color: palette.accentReadable }]}>{updatingIds[device.id] ? '…' : '↓'}</Text>
+														{updatingIds[device.id] ? (
+															<ActivityIndicator size="small" color={palette.accentReadable} />
+														) : (
+															<Download size={14} color={palette.accentReadable} strokeWidth={2} />
+														)}
 													</Pressable>
 												)}
 												<Pressable
@@ -1055,7 +1164,11 @@ export default function MobileDashboardScreen() {
 														!device.powerPolicy.allowSleep && styles.disabledBtn,
 													]}
 												>
-													<Text style={[styles.powerIconText, { color: palette.text }]}>{device.powerPolicy.allowSleep ? '☾' : '🔒'}</Text>
+													{device.powerPolicy.allowSleep ? (
+														<Moon size={14} color={palette.text} strokeWidth={2} />
+													) : (
+														<Lock size={13} color={palette.textMuted} strokeWidth={2} />
+													)}
 												</Pressable>
 												<Pressable
 													disabled={!device.powerPolicy.allowRestart}
@@ -1066,7 +1179,11 @@ export default function MobileDashboardScreen() {
 														!device.powerPolicy.allowRestart && styles.disabledBtn,
 													]}
 												>
-													<Text style={[styles.powerIconText, { color: palette.text }]}>{device.powerPolicy.allowRestart ? '↻' : '🔒'}</Text>
+													{device.powerPolicy.allowRestart ? (
+														<RotateCw size={14} color={palette.text} strokeWidth={2} />
+													) : (
+														<Lock size={13} color={palette.textMuted} strokeWidth={2} />
+													)}
 												</Pressable>
 												<Pressable
 													disabled={!device.powerPolicy.allowShutdown}
@@ -1077,7 +1194,11 @@ export default function MobileDashboardScreen() {
 														!device.powerPolicy.allowShutdown && styles.disabledBtn,
 													]}
 												>
-													<Text style={[styles.powerIconText, { color: palette.accentRed }]}>{device.powerPolicy.allowShutdown ? '⏻' : '🔒'}</Text>
+													{device.powerPolicy.allowShutdown ? (
+														<Power size={14} color={palette.accentRed} strokeWidth={2} />
+													) : (
+														<Lock size={13} color={palette.textMuted} strokeWidth={2} />
+													)}
 												</Pressable>
 											</View>
 										) : null}

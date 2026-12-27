@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
+import { Cloud, ExternalLink } from 'lucide-react-native';
 import type { DiscoveredLanDevice } from '@xernerx/pulse-shared';
 import { DeviceTypeIcon, RadarIcon } from '../src/components/PulseIcons';
 import { usePulseSidebar } from '../src/components/PulseSidebar';
@@ -280,6 +281,9 @@ export default function MobileScanScreen() {
 										<Pressable
 											onPress={() => void Linking.openURL(`http://${host.ip}`).catch(() => {})}
 											style={{
+												flexDirection: 'row',
+												alignItems: 'center',
+												gap: 4,
 												paddingHorizontal: 9,
 												paddingVertical: 6,
 												borderRadius: 999,
@@ -288,7 +292,8 @@ export default function MobileScanScreen() {
 												backgroundColor: palette.accentSoft,
 											}}
 										>
-											<Text style={{ fontSize: 11, fontWeight: '700', color: palette.accentReadable }}>Web ↗</Text>
+											<Text style={{ fontSize: 11, fontWeight: '700', color: palette.accentReadable }}>Web</Text>
+											<ExternalLink size={11} color={palette.accentReadable} strokeWidth={2.2} />
 										</Pressable>
 										{alreadySaved ? (
 											<Text style={[styles.savedLabel, { color: palette.accentGreen }]}>Opgeslagen</Text>
@@ -347,8 +352,9 @@ export default function MobileScanScreen() {
 					<Text style={[styles.emptySub, { color: palette.textMuted }]}>
 						Een Pulse bridge op je PC of server leest ARP/MAC-adressen en hostnames automatisch uit — ook via 4G/5G. Koppel Cloud Sync om een bridge te scannen.
 					</Text>
-					<Pressable onPress={() => router.push('/(auth)/login')} style={[styles.connectBtn, { backgroundColor: palette.accent }]}>
-						<Text style={[styles.scanBtnText, { color: palette.accentContrast }]}>☁ {t('nav.connectCloud')}</Text>
+					<Pressable onPress={() => router.push('/(auth)/login')} style={[styles.connectBtn, { backgroundColor: palette.accent, flexDirection: 'row', alignItems: 'center', gap: 6 }]}>
+						<Cloud size={14} color={palette.accentContrast} strokeWidth={2.1} />
+						<Text style={[styles.scanBtnText, { color: palette.accentContrast }]}>{t('nav.connectCloud')}</Text>
 					</Pressable>
 				</View>
 			) : (
@@ -425,6 +431,9 @@ export default function MobileScanScreen() {
 													key={`${svc.protocol}-${svc.port}`}
 													onPress={() => svc.url && void Linking.openURL(svc.url)}
 													style={{
+														flexDirection: 'row',
+														alignItems: 'center',
+														gap: 4,
 														paddingHorizontal: 10,
 														paddingVertical: 4,
 														borderRadius: 999,
@@ -433,7 +442,8 @@ export default function MobileScanScreen() {
 														backgroundColor: palette.accentSoft,
 													}}
 												>
-													<Text style={{ fontSize: 11, fontWeight: '700', color: palette.accentReadable }}>{svc.label} ↗</Text>
+													<Text style={{ fontSize: 11, fontWeight: '700', color: palette.accentReadable }}>{svc.label}</Text>
+													<ExternalLink size={11} color={palette.accentReadable} strokeWidth={2.2} />
 												</Pressable>
 											))}
 										</View>

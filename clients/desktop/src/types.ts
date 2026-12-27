@@ -94,6 +94,7 @@ export interface SystemInfoSnapshot {
 	bootServiceRunning?: boolean;
 	platform: string;
 	appVersion?: string;
+	hasVscode?: boolean;
 }
 
 export interface AgentStatusSnapshot {

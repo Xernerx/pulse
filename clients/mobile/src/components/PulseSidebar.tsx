@@ -3,6 +3,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, Linking, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Constants from 'expo-constants';
+import { Cloud, Download, LogOut, Monitor, Network, Radar, RefreshCw, Server } from 'lucide-react-native';
 import mobilePkg from '../../package.json';
 import * as Haptics from 'expo-haptics';
 import { usePathname, useRouter } from 'expo-router';
@@ -489,7 +490,7 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 				deviceType: d.deviceType,
 				deviceOs: d.os,
 				keywords: `${siteName} ${d.hostname || ''} ${d.os} ${d.deviceType} ${d.kind} wake wol`,
-				iconText: '⚡',
+				icon: 'zap',
 				onSelect: () => {
 					setSelectedSiteId(d.siteId);
 					if (pathname !== '/') router.replace('/');
@@ -504,7 +505,7 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 				section: 'Sites',
 				label: s.name,
 				subtitle: `${devices.filter((d) => d.siteId === s.id).length} apparaten`,
-				iconText: '◈',
+				icon: 'network',
 				onSelect: () => {
 					setSelectedSiteId(s.id);
 					if (pathname !== '/') router.replace('/');
@@ -517,7 +518,7 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 				id: 'nav-devices',
 				section: t('nav.section.navigation'),
 				label: t('nav.devices'),
-				iconText: '▣',
+				icon: 'devices',
 				onSelect: () => {
 					setSelectedSiteId('all');
 					if (pathname !== '/') router.replace('/');
@@ -528,7 +529,7 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 				section: t('nav.section.navigation'),
 				label: t('nav.servers'),
 				subtitle: `${sidebarServers.length} Xernerx Panel`,
-				iconText: '▤',
+				icon: 'servers',
 				onSelect: () => {
 					setSelectedServerId(null);
 					if (pathname !== '/servers') router.replace('/servers');
@@ -539,7 +540,7 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 				section: t('nav.servers'),
 				label: srv.name,
 				subtitle: srv.online ? t('common.online') : t('common.offline'),
-				iconText: '▤',
+				icon: 'servers' as const,
 				onSelect: () => {
 					setSelectedServerId(srv.id);
 					if (pathname !== '/servers') router.replace('/servers');
@@ -550,7 +551,7 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 				section: t('nav.section.navigation'),
 				label: t('nav.networks'),
 				subtitle: `${sites.length} ${sites.length === 1 ? 'netwerk' : 'netwerken'}`,
-				iconText: '◈',
+				icon: 'network',
 				onSelect: () => {
 					if (pathname !== '/networks') router.replace('/networks');
 				},
@@ -560,7 +561,7 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 				section: t('nav.section.navigation'),
 				label: t('nav.scanner'),
 				subtitle: t('nav.scannerSub'),
-				iconText: '◎',
+				icon: 'scanner',
 				onSelect: () => {
 					if (pathname !== '/scan') router.replace('/scan');
 				},
@@ -569,7 +570,7 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 				id: 'act-add-device',
 				section: 'Acties',
 				label: 'Apparaat toevoegen',
-				iconText: '+',
+				icon: 'plus',
 				onSelect: () => {
 					setAddDeviceOpen(true);
 				},
@@ -578,7 +579,7 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 				id: 'act-add-site',
 				section: 'Acties',
 				label: 'Nieuwe Site aanmaken',
-				iconText: '◈',
+				icon: 'network',
 				onSelect: () => {
 					setAddSiteOpen(true);
 				},
@@ -587,7 +588,7 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 				id: 'act-cloud',
 				section: 'Acties',
 				label: user ? 'Cloud loskoppelen' : 'Xernerx Cloud Sync aanzetten',
-				iconText: '☁',
+				icon: 'cloud',
 				onSelect: () => {
 					if (user) {
 						void handleLogout();
@@ -615,22 +616,22 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 		href: '/' | '/servers' | '/networks' | '/scan';
 		label: string;
 		subtitle: string;
-		icon: string;
+		Icon: React.ComponentType<{ size?: number; color?: string; strokeWidth?: number }>;
 	}> = [
-		{ href: '/', label: t('nav.devices'), subtitle: t('nav.devicesSub'), icon: '⚡' },
+		{ href: '/', label: t('nav.devices'), subtitle: t('nav.devicesSub'), Icon: Monitor },
 		{
 			href: '/servers',
 			label: t('nav.servers'),
 			subtitle: `${sidebarServers.length} ${sidebarServers.length === 1 ? 'server' : 'servers'} • Panel`,
-			icon: '▤',
+			Icon: Server,
 		},
 		{
 			href: '/networks',
 			label: t('nav.networks'),
 			subtitle: `${sites.length} ${sites.length === 1 ? 'netwerk' : 'netwerken'} • Bridges`,
-			icon: '◈',
+			Icon: Network,
 		},
-		{ href: '/scan', label: t('nav.scanner'), subtitle: t('nav.scannerSub'), icon: '◎' },
+		{ href: '/scan', label: t('nav.scanner'), subtitle: t('nav.scannerSub'), Icon: Radar },
 	];
 
 	const openCommandPalette = useCallback(() => setCommandOpen(true), []);
@@ -742,7 +743,7 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 														},
 													]}
 												>
-													<Text style={[styles.navIcon, { color: active ? palette.accentContrast : palette.textMuted }]}>{item.icon}</Text>
+													<item.Icon size={16} color={active ? palette.accentContrast : palette.textMuted} strokeWidth={2} />
 												</View>
 												<View style={styles.navTextCol}>
 													<Text style={[styles.navLabel, { color: active ? palette.accentReadable : palette.text }]}>{item.label}</Text>
@@ -798,24 +799,31 @@ export function PulseSidebarProvider({ children }: { children: React.ReactNode }
 								}}
 								style={[
 									styles.footerBtn,
+									{ flexDirection: 'row', gap: 7 },
 									mobileUpdate.available
 										? { backgroundColor: palette.accent, borderColor: palette.accent }
 										: { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle },
 								]}
 							>
+								{mobileUpdate.available ? <Download size={14} color={palette.accentContrast} strokeWidth={2.2} /> : <RefreshCw size={13} color={palette.textMuted} strokeWidth={2} />}
 								<Text style={[styles.footerBtnText, { color: mobileUpdate.available ? palette.accentContrast : palette.text }]}>
 									{mobileUpdate.available && mobileUpdate.latestVersion
-										? `↓ ${t('update.updateNow', { version: mobileUpdate.latestVersion })}`
-										: `↻ ${t('update.checkBtn')} (v${currentAppVersion})`}
+										? t('update.updateNow', { version: mobileUpdate.latestVersion })
+										: `${t('update.checkBtn')} (v${currentAppVersion})`}
 								</Text>
 							</Pressable>
 							{user ? (
-								<Pressable onPress={handleLogout} style={[styles.footerBtn, { backgroundColor: palette.accentRedSoft, borderColor: palette.accentRed }]}>
+								<Pressable onPress={handleLogout} style={[styles.footerBtn, { flexDirection: 'row', gap: 7, backgroundColor: palette.accentRedSoft, borderColor: palette.accentRed }]}>
+									<LogOut size={14} color={palette.accentRed} strokeWidth={2} />
 									<Text style={[styles.footerBtnText, { color: palette.accentRed }]}>{t('common.logout')}</Text>
 								</Pressable>
 							) : (
-								<Pressable onPress={() => navigateTo('/(auth)/login', true)} style={[styles.footerBtn, { backgroundColor: palette.accent, borderColor: palette.accent }]}>
-									<Text style={[styles.footerBtnText, { color: palette.accentContrast }]}>☁ {t('nav.connectCloud')}</Text>
+								<Pressable
+									onPress={() => navigateTo('/(auth)/login', true)}
+									style={[styles.footerBtn, { flexDirection: 'row', gap: 7, backgroundColor: palette.accent, borderColor: palette.accent }]}
+								>
+									<Cloud size={14} color={palette.accentContrast} strokeWidth={2} />
+									<Text style={[styles.footerBtnText, { color: palette.accentContrast }]}>{t('nav.connectCloud')}</Text>
 								</Pressable>
 							)}
 							<View style={styles.legalFooterRow}>

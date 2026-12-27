@@ -1883,7 +1883,7 @@ export default function PulseCloudDashboard() {
 										</div>
 
 										<Button size="sm" loading={scanning} disabled={sites.length === 0} onClick={handleRemoteScan} className="rounded-xl px-3.5">
-											<Radar className={`h-3.5 w-3.5 ${scanning ? 'animate-spin' : ''}`} />
+											{!scanning && <Radar className="h-3.5 w-3.5" />}
 											<span>{scanning ? t('scanner.scanning') : t('scanner.startScan')}</span>
 										</Button>
 									</div>

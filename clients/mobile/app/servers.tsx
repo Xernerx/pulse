@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
+import { Activity, ArrowLeft, ArrowUpCircle, Box, ChevronRight, Clock, ExternalLink, RefreshCw, Share2, Trash2 } from 'lucide-react-native';
 import { resolvePanelTarget } from '@xernerx/pulse-shared';
 import { CloseIcon, DeviceTypeIcon, PlusIcon } from '../src/components/PulseIcons';
 import { usePulseSidebar } from '../src/components/PulseSidebar';
@@ -428,23 +429,29 @@ export default function MobileServersScreen() {
 								void Haptics.selectionAsync().catch(() => {});
 								setSelectedServerId(null);
 							}}
-							style={[styles.backBtn, { backgroundColor: palette.cardSurface, borderColor: palette.borderSubtle }]}
+							style={[styles.backBtn, { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: palette.cardSurface, borderColor: palette.borderSubtle }]}
 						>
-							<Text style={[styles.backBtnText, { color: palette.text }]}>← Servers</Text>
+							<ArrowLeft size={13} color={palette.text} strokeWidth={2.2} />
+							<Text style={[styles.backBtnText, { color: palette.text }]}>Servers</Text>
 						</Pressable>
 
 						<View style={styles.detailHeaderRight}>
 							{updateInfo?.updateAvailable && (
-								<Pressable onPress={() => setDetailTab('system')} style={[styles.openExtBtn, { backgroundColor: palette.accent, borderColor: palette.accent }]}>
-									<Text style={[styles.openExtText, { color: palette.accentContrast }]}>↑ Update</Text>
+								<Pressable
+									onPress={() => setDetailTab('system')}
+									style={[styles.openExtBtn, { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: palette.accent, borderColor: palette.accent }]}
+								>
+									<ArrowUpCircle size={13} color={palette.accentContrast} strokeWidth={2.2} />
+									<Text style={[styles.openExtText, { color: palette.accentContrast }]}>Update</Text>
 								</Pressable>
 							)}
 							{activeServer.directUrl && (
 								<Pressable
 									onPress={() => void Linking.openURL(activeServer.directUrl!).catch(() => {})}
-									style={[styles.openExtBtn, { backgroundColor: palette.accentSoft, borderColor: palette.accentBorder }]}
+									style={[styles.openExtBtn, { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: palette.accentSoft, borderColor: palette.accentBorder }]}
 								>
-									<Text style={[styles.openExtText, { color: palette.accentReadable }]}>Panel ↗</Text>
+									<Text style={[styles.openExtText, { color: palette.accentReadable }]}>Panel</Text>
+									<ExternalLink size={12} color={palette.accentReadable} strokeWidth={2.2} />
 								</Pressable>
 							)}
 						</View>
@@ -482,26 +489,28 @@ export default function MobileServersScreen() {
 
 						{/* Compact Host Status Chips */}
 						<View style={styles.chipStrip}>
-							<View style={[styles.infoChip, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}>
-								<Text style={[styles.infoChipText, { color: palette.textMuted, fontFamily: FONTS.mono }]}>⏱ {formatUptime(systemInfo?.host?.uptimeSeconds)}</Text>
+							<View style={[styles.infoChip, { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}>
+								<Clock size={11} color={palette.textMuted} strokeWidth={2} />
+								<Text style={[styles.infoChipText, { color: palette.textMuted, fontFamily: FONTS.mono }]}>{formatUptime(systemInfo?.host?.uptimeSeconds)}</Text>
 							</View>
-							<View style={[styles.infoChip, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}>
+							<View style={[styles.infoChip, { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}>
+								<Box size={11} color={palette.accentReadable} strokeWidth={2} />
 								<Text style={[styles.infoChipText, { color: palette.accentReadable, fontFamily: FONTS.mono }]}>
-									◻ {runningContainers}/{containers.length}
+									{runningContainers}/{containers.length}
 								</Text>
 							</View>
 							{directMetrics?.current && (directMetrics.current.netRxBytesPerSec || directMetrics.current.netTxBytesPerSec) ? (
-								<View style={[styles.infoChip, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}>
+								<View style={[styles.infoChip, { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}>
+									<Activity size={11} color={palette.textMuted} strokeWidth={2} />
 									<Text style={[styles.infoChipText, { color: palette.textMuted, fontFamily: FONTS.mono }]}>
-										↓{formatRateCompact(directMetrics.current.netRxBytesPerSec)} ↑{formatRateCompact(directMetrics.current.netTxBytesPerSec)}
+										{formatRateCompact(directMetrics.current.netRxBytesPerSec)} / {formatRateCompact(directMetrics.current.netTxBytesPerSec)}
 									</Text>
 								</View>
 							) : null}
 							{systemInfo?.docker && (
-								<View style={[styles.infoChip, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}>
-									<Text style={[styles.infoChipText, { color: systemInfo.docker.connected ? palette.accentGreen : palette.accentRed }]}>
-										{systemInfo.docker.connected ? '● Docker' : '○ Docker'}
-									</Text>
+								<View style={[styles.infoChip, { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}>
+									<View style={[styles.miniDot, { backgroundColor: systemInfo.docker.connected ? palette.accentGreen : palette.accentRed }]} />
+									<Text style={[styles.infoChipText, { color: systemInfo.docker.connected ? palette.accentGreen : palette.accentRed }]}>Docker</Text>
 								</View>
 							)}
 						</View>
@@ -550,9 +559,10 @@ export default function MobileServersScreen() {
 								{activeServer.directUrl && (
 									<Pressable
 										onPress={() => void Linking.openURL(activeServer.directUrl!).catch(() => {})}
-										style={[styles.smallBtn, { backgroundColor: palette.accent, borderColor: palette.accent }]}
+										style={[styles.smallBtn, { backgroundColor: palette.accent, borderColor: palette.accent, flexDirection: 'row', alignItems: 'center', gap: 5 }]}
 									>
-										<Text style={[styles.smallBtnText, { color: palette.accentContrast }]}>Open in Browser ↗</Text>
+										<Text style={[styles.smallBtnText, { color: palette.accentContrast }]}>Open in Browser</Text>
+										<ExternalLink size={12} color={palette.accentContrast} strokeWidth={2.2} />
 									</Pressable>
 								)}
 							</View>
@@ -615,7 +625,10 @@ export default function MobileServersScreen() {
 																		{svc.name}
 																	</Text>
 																</View>
-																<Text style={[styles.kindTag, { color: palette.accentReadable }]}>{svc.kind.toUpperCase()} ›</Text>
+																<View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+																	<Text style={[styles.kindTag, { color: palette.accentReadable }]}>{svc.kind.toUpperCase()}</Text>
+																	<ChevronRight size={13} color={palette.accentReadable} strokeWidth={2.2} />
+																</View>
 															</View>
 															<Text numberOfLines={1} style={[styles.serviceMeta, { color: palette.textMuted, fontFamily: FONTS.mono }]}>
 																{svc.image || svc.repoUrl || svc.slug}
@@ -637,11 +650,22 @@ export default function MobileServersScreen() {
 																					if (href) void Linking.openURL(href).catch(() => {});
 																					else void Share.share({ message: `${d.hostname}:${targetPort}` }).catch(() => {});
 																				}}
-																				style={[styles.domainChip, { backgroundColor: palette.accentSoft, borderColor: palette.accentBorder }]}
+																				style={[
+																					styles.domainChip,
+																					{
+																						flexDirection: 'row',
+																						alignItems: 'center',
+																						gap: 4,
+																						backgroundColor: palette.accentSoft,
+																						borderColor: palette.accentBorder,
+																					},
+																				]}
 																			>
 																				<Text numberOfLines={1} style={[styles.domainChipText, { color: palette.accentReadable, fontFamily: FONTS.mono }]}>
-																					{d.hostname} {isDns ? `:${targetPort}` : '↗'}
+																					{d.hostname}
+																					{isDns ? `:${targetPort}` : ''}
 																				</Text>
+																				{!isDns && <ExternalLink size={10} color={palette.accentReadable} strokeWidth={2.2} />}
 																			</Pressable>
 																		);
 																	})}
@@ -866,7 +890,7 @@ export default function MobileServersScreen() {
 								<View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
 									{logsTarget && (
 										<Pressable onPress={() => void handleOpenLogs(activeServer, logsTarget)} style={[styles.logHeaderChip, { borderColor: 'rgba(255,255,255,0.16)' }]}>
-											<Text style={{ color: '#e4e4e7', fontSize: 11, fontWeight: '700' }}>↻</Text>
+											<RefreshCw size={12} color="#e4e4e7" strokeWidth={2} />
 										</Pressable>
 									)}
 									{logLines.length > 0 && (
@@ -877,7 +901,7 @@ export default function MobileServersScreen() {
 											}}
 											style={[styles.logHeaderChip, { borderColor: 'rgba(255,255,255,0.16)' }]}
 										>
-											<Text style={{ color: '#e4e4e7', fontSize: 11, fontWeight: '700' }}>Deel</Text>
+											<Share2 size={12} color="#e4e4e7" strokeWidth={2} />
 										</Pressable>
 									)}
 									<Pressable onPress={() => setLogsTarget(null)} hitSlop={10} style={styles.logsCloseBtn}>
@@ -957,8 +981,14 @@ export default function MobileServersScreen() {
 											{item.name}
 										</Text>
 										{item.containersLabel && (
-											<View style={[styles.verPill, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}>
-												<Text style={[styles.verPillText, { color: palette.accentReadable, fontFamily: FONTS.mono }]}>◻ {item.containersLabel}</Text>
+											<View
+												style={[
+													styles.verPill,
+													{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle },
+												]}
+											>
+												<Box size={10} color={palette.accentReadable} strokeWidth={2} />
+												<Text style={[styles.verPillText, { color: palette.accentReadable, fontFamily: FONTS.mono }]}>{item.containersLabel}</Text>
 											</View>
 										)}
 									</View>
@@ -978,7 +1008,7 @@ export default function MobileServersScreen() {
 											}}
 											style={[styles.iconPillBtn, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
 										>
-											<Text style={[styles.iconPillText, { color: palette.textMuted }]}>↗</Text>
+											<ExternalLink size={12} color={palette.textMuted} strokeWidth={2} />
 										</Pressable>
 									)}
 									<Pressable
@@ -989,7 +1019,7 @@ export default function MobileServersScreen() {
 										}}
 										style={[styles.iconPillBtn, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
 									>
-										<CloseIcon size={11} color={palette.textMuted} />
+										<Trash2 size={12} color={palette.textMuted} strokeWidth={2} />
 									</Pressable>
 								</View>
 							</View>
@@ -1108,6 +1138,7 @@ const styles = StyleSheet.create({
 	chipStrip: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 },
 	infoChip: { borderRadius: RADII.pill, borderWidth: 1, paddingHorizontal: 9, paddingVertical: 4 },
 	infoChipText: { fontSize: 10, fontWeight: '700' },
+	miniDot: { width: 6, height: 6, borderRadius: 99 },
 	detailHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
 	detailHeaderRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
 	backBtn: { borderRadius: RADII.pill, borderWidth: 1, paddingHorizontal: 13, paddingVertical: 7 },

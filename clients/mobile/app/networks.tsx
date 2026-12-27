@@ -4,6 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
+import { Check, Cloud, Pencil, X } from 'lucide-react-native';
 import type { Device, PowerAction } from '@xernerx/pulse-shared';
 import { MobileNetworkMesh } from '../src/components/MobileNetworkMesh';
 import { MonitorIcon, NetworkIcon, PlusIcon, RadarIcon } from '../src/components/PulseIcons';
@@ -248,10 +249,10 @@ export default function MobileNetworksScreen() {
 													style={[styles.renameInput, { backgroundColor: palette.wellSurface, borderColor: palette.accentBorder, color: palette.text }]}
 												/>
 												<Pressable onPress={() => void submitRename(site.id)} style={[styles.renameSaveBtn, { backgroundColor: palette.accent }]}>
-													<Text style={[styles.renameBtnText, { color: palette.accentContrast }]}>✓</Text>
+													<Check size={14} color={palette.accentContrast} strokeWidth={2.5} />
 												</Pressable>
 												<Pressable onPress={() => setRenamingSiteId(null)} style={[styles.renameCancelBtn, { backgroundColor: palette.wellSurface }]}>
-													<Text style={[styles.renameBtnText, { color: palette.textMuted }]}>✕</Text>
+													<X size={14} color={palette.textMuted} strokeWidth={2.2} />
 												</Pressable>
 											</View>
 										) : (
@@ -260,7 +261,7 @@ export default function MobileNetworksScreen() {
 													{site.name}
 												</Text>
 												<Pressable onPress={() => startRename(site.id, site.name)} hitSlop={8} style={styles.editIconBtn}>
-													<Text style={[styles.editIconText, { color: palette.textMuted }]}>✎</Text>
+													<Pencil size={13} color={palette.textMuted} strokeWidth={2} />
 												</Pressable>
 											</View>
 										)}
@@ -311,9 +312,19 @@ export default function MobileNetworksScreen() {
 										{!user && (
 											<Pressable
 												onPress={() => router.push('/(auth)/login')}
-												style={[styles.cloudInlineBtn, { backgroundColor: palette.accentSoft, borderColor: palette.accentBorder }]}
+												style={[
+													styles.cloudInlineBtn,
+													{
+														backgroundColor: palette.accentSoft,
+														borderColor: palette.accentBorder,
+														flexDirection: 'row',
+														alignItems: 'center',
+														gap: 5,
+													},
+												]}
 											>
-												<Text style={[styles.cloudInlineText, { color: palette.accentReadable }]}>☁ Cloud Sync</Text>
+												<Cloud size={12} color={palette.accentReadable} strokeWidth={2.1} />
+												<Text style={[styles.cloudInlineText, { color: palette.accentReadable }]}>Cloud Sync</Text>
 											</Pressable>
 										)}
 									</View>

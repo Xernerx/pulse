@@ -3,6 +3,7 @@
 import React from 'react';
 import { Linking, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
+import { AlertTriangle, ArrowRight, ExternalLink, Globe, Network } from 'lucide-react-native';
 import { FONTS, RADII } from '../../theme/tokens';
 import { useXernerxTheme } from '../../theme/ThemeProvider';
 import type { RemoteDomainEntry, RemotePanelHostEntry, RemotePortEntry } from './types';
@@ -33,7 +34,10 @@ export function ServerDomainsTab({ panelHost, domains, ports, showToast }: Serve
 			<View style={[styles.card, { backgroundColor: palette.cardSurface, borderColor: palette.borderSubtle }]}>
 				<View style={styles.cardHeader}>
 					<View style={{ flex: 1 }}>
-						<Text style={[styles.cardTitle, { color: palette.text }]}>Active Domains</Text>
+						<View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+							<Globe size={15} color={palette.accentReadable} strokeWidth={2.2} />
+							<Text style={[styles.cardTitle, { color: palette.text }]}>Active Domains</Text>
+						</View>
 						<Text style={[styles.cardSub, { color: palette.textMuted }]}>domain → :port → service</Text>
 					</View>
 					<View style={[styles.countPill, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}>
@@ -55,11 +59,11 @@ export function ServerDomainsTab({ panelHost, domains, ports, showToast }: Serve
 									<Text numberOfLines={1} style={[styles.domainText, { color: palette.text, fontFamily: FONTS.mono }]}>
 										{panelHost.hostname}
 									</Text>
-									<Text style={[styles.extMark, { color: palette.accentReadable }]}>↗</Text>
+									<ExternalLink size={12} color={palette.accentReadable} strokeWidth={2.2} />
 								</View>
 								<View style={styles.routeLine}>
 									<Text style={[styles.portText, { color: palette.accentReadable, fontFamily: FONTS.mono }]}>:{panelHost.port}/tcp</Text>
-									<Text style={[styles.arrow, { color: palette.textMuted }]}>→</Text>
+									<ArrowRight size={11} color={palette.textMuted} strokeWidth={2} />
 									<Text numberOfLines={1} style={[styles.serviceText, { color: palette.text }]}>
 										Xernerx Panel UI
 									</Text>
@@ -82,13 +86,17 @@ export function ServerDomainsTab({ panelHost, domains, ports, showToast }: Serve
 										<Text numberOfLines={1} style={[styles.domainText, { color: palette.text, fontFamily: FONTS.mono }]}>
 											{displayAddr}
 										</Text>
-										<Text style={[styles.extMark, { color: palette.accentReadable }]}>{isDns ? 'DNS' : '↗'}</Text>
+										{isDns ? (
+											<Text style={[styles.extMark, { color: palette.accentReadable }]}>DNS</Text>
+										) : (
+											<ExternalLink size={12} color={palette.accentReadable} strokeWidth={2.2} />
+										)}
 									</View>
 									<View style={styles.routeLine}>
 										<Text style={[styles.portText, { color: palette.accentReadable, fontFamily: FONTS.mono }]}>
 											:{targetPort}/{d.protocol}
 										</Text>
-										<Text style={[styles.arrow, { color: palette.textMuted }]}>→</Text>
+										<ArrowRight size={11} color={palette.textMuted} strokeWidth={2} />
 										<Text numberOfLines={1} style={[styles.serviceText, { color: palette.text }]}>
 											{d.projectName ? `${d.projectName} / ` : ''}
 											{d.serviceName || d.serviceId}
@@ -105,7 +113,10 @@ export function ServerDomainsTab({ panelHost, domains, ports, showToast }: Serve
 			<View style={[styles.card, { backgroundColor: palette.cardSurface, borderColor: palette.borderSubtle }]}>
 				<View style={styles.cardHeader}>
 					<View style={{ flex: 1 }}>
-						<Text style={[styles.cardTitle, { color: palette.text }]}>Used Ports</Text>
+						<View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+							<Network size={15} color={palette.accentReadable} strokeWidth={2.2} />
+							<Text style={[styles.cardTitle, { color: palette.text }]}>Used Ports</Text>
+						</View>
 						<Text style={[styles.cardSub, { color: palette.textMuted }]}>Gealloceerde hostpoorten op deze server</Text>
 					</View>
 					<View style={[styles.countPill, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}>
@@ -148,16 +159,21 @@ export function ServerDomainsTab({ panelHost, domains, ports, showToast }: Serve
 										<Text numberOfLines={1} style={[styles.portDomain, { color: matchedHost ? palette.text : palette.textMuted, fontFamily: FONTS.mono }]}>
 											{matchedHost || 'local'}
 										</Text>
-										<Text style={[styles.arrow, { color: palette.textMuted }]}>→</Text>
+										<ArrowRight size={11} color={palette.textMuted} strokeWidth={2} />
 										<Text style={[styles.portText, { color: palette.accentReadable, fontFamily: FONTS.mono }]}>
 											:{p.hostPort}/{p.protocol}
 										</Text>
-										<Text style={[styles.arrow, { color: palette.textMuted }]}>→</Text>
+										<ArrowRight size={11} color={palette.textMuted} strokeWidth={2} />
 										<Text numberOfLines={1} style={[styles.serviceText, { color: palette.text }]}>
 											{p.label}
 										</Text>
 									</View>
-									{p.conflict && <Text style={[styles.conflictTag, { color: palette.accentOrange }]}>⚠ Port conflict</Text>}
+									{p.conflict && (
+										<View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 }}>
+											<AlertTriangle size={11} color={palette.accentOrange} strokeWidth={2.2} />
+											<Text style={[styles.conflictTag, { color: palette.accentOrange, marginTop: 0 }]}>Port conflict</Text>
+										</View>
+									)}
 								</Pressable>
 							);
 						})}

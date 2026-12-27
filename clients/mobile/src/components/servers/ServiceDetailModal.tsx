@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
+import { ExternalLink, Eye, EyeOff, RefreshCw, Share2, Trash2 } from 'lucide-react-native';
 import { FONTS, RADII } from '../../theme/tokens';
 import { useXernerxTheme } from '../../theme/ThemeProvider';
 import { CloseIcon } from '../PulseIcons';
@@ -328,9 +329,10 @@ export function ServiceDetailModal({ visible, server, service, projectName, doma
 											if (logSource === 'process') void loadProcessLogs();
 											else void loadDeployLogs();
 										}}
-										style={[styles.chipBtn, { backgroundColor: palette.cardSurface, borderColor: palette.borderSubtle }]}
+										style={[styles.chipBtn, { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: palette.cardSurface, borderColor: palette.borderSubtle }]}
 									>
-										<Text style={[styles.chipText, { color: palette.text }]}>↻ Refresh</Text>
+										<RefreshCw size={11} color={palette.text} strokeWidth={2} />
+										<Text style={[styles.chipText, { color: palette.text }]}>Refresh</Text>
 									</Pressable>
 									{logLines.length > 0 && (
 										<Pressable
@@ -338,8 +340,9 @@ export function ServiceDetailModal({ visible, server, service, projectName, doma
 												const text = logLines.map((l) => l.text).join('\n');
 												void Share.share({ message: text, title: `${service.name} logs` }).catch(() => {});
 											}}
-											style={[styles.chipBtn, { backgroundColor: palette.cardSurface, borderColor: palette.borderSubtle }]}
+											style={[styles.chipBtn, { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: palette.cardSurface, borderColor: palette.borderSubtle }]}
 										>
+											<Share2 size={11} color={palette.textMuted} strokeWidth={2} />
 											<Text style={[styles.chipText, { color: palette.textMuted }]}>Deel</Text>
 										</Pressable>
 									)}
@@ -393,7 +396,11 @@ export function ServiceDetailModal({ visible, server, service, projectName, doma
 													{d.hostname}
 													{d.pathPrefix || ''}
 												</Text>
-												<Text style={[styles.badgeText, { color: palette.accentReadable }]}>{isDns ? 'DNS' : '↗'}</Text>
+												{isDns ? (
+													<Text style={[styles.badgeText, { color: palette.accentReadable }]}>DNS</Text>
+												) : (
+													<ExternalLink size={12} color={palette.accentReadable} strokeWidth={2.2} />
+												)}
 											</View>
 											<Text style={[styles.rowSub, { color: palette.textMuted, fontFamily: FONTS.mono }]}>
 												:{targetPort}/{d.protocol} · {isDns ? `Direct A → ${d.targetIp || '—'}` : 'Cloudflare Tunnel'}
@@ -452,15 +459,19 @@ export function ServiceDetailModal({ visible, server, service, projectName, doma
 												<View style={styles.logToggleRow}>
 													<Pressable
 														onPress={() => void handleRevealEnv(v)}
-														style={[styles.chipBtn, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
+														style={[
+															styles.chipBtn,
+															{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle },
+														]}
 													>
+														{revealed !== undefined ? <EyeOff size={11} color={palette.text} strokeWidth={2} /> : <Eye size={11} color={palette.text} strokeWidth={2} />}
 														<Text style={[styles.chipText, { color: palette.text }]}>{revealed !== undefined ? 'Verberg' : 'Toon'}</Text>
 													</Pressable>
 													<Pressable
 														onPress={() => void handleDeleteEnv(v)}
 														style={[styles.chipBtn, { backgroundColor: palette.accentRedSoft, borderColor: palette.accentRed }]}
 													>
-														<Text style={[styles.chipText, { color: palette.accentRed }]}>×</Text>
+														<Trash2 size={11} color={palette.accentRed} strokeWidth={2} />
 													</Pressable>
 												</View>
 											</View>

@@ -698,6 +698,47 @@ function registerIpcHandlers() {
 		});
 	});
 
+	let cachedHasVscode: boolean | null = null;
+
+	function detectVscodeInstalled(): boolean {
+		if (cachedHasVscode !== null) return cachedHasVscode;
+		const candidates: string[] = [];
+		if (process.platform === 'win32') {
+			if (process.env.LOCALAPPDATA) {
+				candidates.push(path.join(process.env.LOCALAPPDATA, 'Programs', 'Microsoft VS Code', 'Code.exe'));
+			}
+			if (process.env.ProgramFiles) {
+				candidates.push(path.join(process.env.ProgramFiles, 'Microsoft VS Code', 'Code.exe'));
+			}
+			if (process.env['ProgramFiles(x86)']) {
+				candidates.push(path.join(process.env['ProgramFiles(x86)'], 'Microsoft VS Code', 'Code.exe'));
+			}
+		} else if (process.platform === 'darwin') {
+			candidates.push('/Applications/Visual Studio Code.app', path.join(os.homedir(), 'Applications', 'Visual Studio Code.app'));
+		} else {
+			candidates.push('/usr/bin/code', '/usr/local/bin/code', '/usr/share/code/code', '/snap/bin/code', '/var/lib/flatpak/exports/bin/com.visualstudio.code');
+		}
+
+		if (candidates.some((p) => fs.existsSync(p))) {
+			cachedHasVscode = true;
+			return true;
+		}
+
+		const pathDirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+		const binNames = process.platform === 'win32' ? ['code.cmd', 'Code.exe'] : ['code'];
+		for (const dir of pathDirs) {
+			for (const bin of binNames) {
+				if (fs.existsSync(path.join(dir, bin))) {
+					cachedHasVscode = true;
+					return true;
+				}
+			}
+		}
+
+		cachedHasVscode = false;
+		return false;
+	}
+
 	ipcMain.handle('pulse:getSystemInfo', async (_event, opts?: { includeWol?: boolean }) => {
 		const osInfo = detectOsInfo();
 		const netInfo = getPrimaryNetworkInfo();
@@ -737,6 +778,7 @@ function registerIpcHandlers() {
 			bootServiceRunning: bootService.running,
 			platform: process.platform,
 			appVersion: app.getVersion(),
+			hasVscode: detectVscodeInstalled(),
 		};
 	});
 

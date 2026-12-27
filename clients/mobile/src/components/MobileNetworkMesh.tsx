@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Image, Linking, PanResponder, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
+import { Check, Cloud, Moon, Network, Pencil, Plus, Power, RotateCw, X, Zap } from 'lucide-react-native';
 import type { Device, NetworkSite, PowerAction, PulseTranslator } from '@xernerx/pulse-shared';
 import { FONTS, RADII } from '../theme/tokens';
 import { useXernerxTheme } from '../theme/ThemeProvider';
@@ -538,8 +539,12 @@ export function MobileNetworkMesh({
 
 				{/* Top-Right Connect Cloud Pill (if local) */}
 				{!isCloudConnected && onOpenCloudSync && (
-					<Pressable onPress={onOpenCloudSync} style={[styles.topRightBtn, { backgroundColor: palette.foreground, borderColor: palette.accentBorder }]}>
-						<Text style={[styles.topRightBtnText, { color: palette.accentReadable }]}>☁ {t('networks.connectCloud')}</Text>
+					<Pressable
+						onPress={onOpenCloudSync}
+						style={[styles.topRightBtn, { backgroundColor: palette.foreground, borderColor: palette.accentBorder, flexDirection: 'row', alignItems: 'center', gap: 5 }]}
+					>
+						<Cloud size={12} color={palette.accentReadable} strokeWidth={2.1} />
+						<Text style={[styles.topRightBtnText, { color: palette.accentReadable }]}>{t('networks.connectCloud')}</Text>
 					</Pressable>
 				)}
 
@@ -987,8 +992,12 @@ export function MobileNetworkMesh({
 							{/* Quick Actions */}
 							<View style={styles.inspectorActions}>
 								{!activeSelectedDevice.isOnline ? (
-									<Pressable onPress={() => handleTriggerWake(activeSelectedDevice)} style={[styles.actionPrimary, { backgroundColor: palette.accent }]}>
-										<Text style={[styles.actionPrimaryText, { color: palette.accentContrast }]}>⚡ {t('devices.wakeSend')}</Text>
+									<Pressable
+										onPress={() => handleTriggerWake(activeSelectedDevice)}
+										style={[styles.actionPrimary, { backgroundColor: palette.accent, flexDirection: 'row', alignItems: 'center', gap: 5 }]}
+									>
+										<Zap size={12} color={palette.accentContrast} strokeWidth={2.2} />
+										<Text style={[styles.actionPrimaryText, { color: palette.accentContrast }]}>{t('devices.wakeSend')}</Text>
 									</Pressable>
 								) : (
 									<>
@@ -1025,7 +1034,7 @@ export function MobileNetworkMesh({
 														!d.powerPolicy.allowSleep && { opacity: 0.4 },
 													]}
 												>
-													<Text style={[styles.actionSecondaryText, { color: palette.text }]}>☾</Text>
+													<Moon size={13} color={palette.text} strokeWidth={2} />
 												</Pressable>
 												<Pressable
 													disabled={!d.powerPolicy.allowRestart}
@@ -1036,7 +1045,7 @@ export function MobileNetworkMesh({
 														!d.powerPolicy.allowRestart && { opacity: 0.4 },
 													]}
 												>
-													<Text style={[styles.actionSecondaryText, { color: palette.text }]}>↻</Text>
+													<RotateCw size={13} color={palette.text} strokeWidth={2} />
 												</Pressable>
 												<Pressable
 													disabled={!d.powerPolicy.allowShutdown}
@@ -1047,7 +1056,7 @@ export function MobileNetworkMesh({
 														!d.powerPolicy.allowShutdown && { opacity: 0.4 },
 													]}
 												>
-													<Text style={[styles.actionSecondaryText, { color: palette.accentRed }]}>⏻</Text>
+													<Power size={13} color={palette.accentRed} strokeWidth={2.1} />
 												</Pressable>
 											</>
 										)}
@@ -1160,10 +1169,10 @@ export function MobileNetworkMesh({
 											onPress={() => void submitRename(activeSelectedSite.site.id)}
 											style={[styles.renameBtn, { backgroundColor: palette.accent }]}
 										>
-											<Text style={{ color: palette.accentContrast, fontWeight: '800', fontSize: 12 }}>✓</Text>
+											<Check size={13} color={palette.accentContrast} strokeWidth={2.5} />
 										</Pressable>
 										<Pressable onPress={() => setRenamingSiteId(null)} style={[styles.renameBtn, { backgroundColor: palette.wellSurface }]}>
-											<Text style={{ color: palette.textMuted, fontWeight: '800', fontSize: 12 }}>✕</Text>
+											<X size={13} color={palette.textMuted} strokeWidth={2.2} />
 										</Pressable>
 									</View>
 								) : (
@@ -1173,7 +1182,7 @@ export function MobileNetworkMesh({
 										</Text>
 										{onRenameSite && (
 											<Pressable onPress={() => startRename(activeSelectedSite.site)} hitSlop={8}>
-												<Text style={{ color: palette.textMuted, fontSize: 13 }}>✎</Text>
+												<Pencil size={13} color={palette.textMuted} strokeWidth={2} />
 											</Pressable>
 										)}
 										<View
@@ -1245,7 +1254,7 @@ export function MobileNetworkMesh({
 					<View style={styles.inspectorHeader}>
 						<View style={styles.inspectorIdentity}>
 							<View style={[styles.inspectorIconBox, { backgroundColor: palette.accentSoft, borderColor: palette.accentBorder }]}>
-								<Text style={{ color: palette.accent, fontSize: 16 }}>{isCloudConnected ? '☁' : '◈'}</Text>
+								{isCloudConnected ? <Cloud size={16} color={palette.accent} strokeWidth={2} /> : <Network size={16} color={palette.accent} strokeWidth={2} />}
 							</View>
 							<View style={{ flex: 1 }}>
 								<Text style={[styles.inspectorTitle, { color: palette.text }]}>{isCloudConnected ? cloudUsername || 'Xernerx Cloud' : t('networks.hubLocal')}</Text>
@@ -1260,12 +1269,17 @@ export function MobileNetworkMesh({
 					</View>
 
 					<View style={styles.inspectorActions}>
-						<Pressable onPress={onAddSite} style={[styles.actionSecondary, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}>
-							<Text style={[styles.actionSecondaryText, { color: palette.text }]}>+ {t('networks.newNetwork')}</Text>
+						<Pressable
+							onPress={onAddSite}
+							style={[styles.actionSecondary, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle, flexDirection: 'row', alignItems: 'center', gap: 5 }]}
+						>
+							<Plus size={13} color={palette.text} strokeWidth={2.2} />
+							<Text style={[styles.actionSecondaryText, { color: palette.text }]}>{t('networks.newNetwork')}</Text>
 						</Pressable>
 						{!isCloudConnected && onOpenCloudSync && (
-							<Pressable onPress={onOpenCloudSync} style={[styles.actionPrimary, { backgroundColor: palette.accent }]}>
-								<Text style={[styles.actionPrimaryText, { color: palette.accentContrast }]}>☁ {t('networks.connectCloud')}</Text>
+							<Pressable onPress={onOpenCloudSync} style={[styles.actionPrimary, { backgroundColor: palette.accent, flexDirection: 'row', alignItems: 'center', gap: 5 }]}>
+								<Cloud size={13} color={palette.accentContrast} strokeWidth={2.1} />
+								<Text style={[styles.actionPrimaryText, { color: palette.accentContrast }]}>{t('networks.connectCloud')}</Text>
 							</Pressable>
 						)}
 					</View>

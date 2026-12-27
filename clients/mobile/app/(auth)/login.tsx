@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { Check, Circle } from 'lucide-react-native';
 import { getPasswordChecks } from '@xernerx/pulse-shared';
 import { usePulseI18n } from '../../src/i18n';
 import { DEFAULT_CLOUD_API_URL, DEFAULT_CLOUD_RELAY_URL, usePulseSession } from '../../src/session';
@@ -104,6 +105,9 @@ export default function CloudSyncLoginScreen() {
 										<View
 											key={label}
 											style={{
+												flexDirection: 'row',
+												alignItems: 'center',
+												gap: 5,
 												borderRadius: 10,
 												borderWidth: 1,
 												paddingHorizontal: 9,
@@ -112,9 +116,8 @@ export default function CloudSyncLoginScreen() {
 												backgroundColor: ok ? palette.accentGreenSoft : palette.wellSurface,
 											}}
 										>
-											<Text style={{ fontSize: 11, fontWeight: '600', color: ok ? palette.accentGreen : palette.textMuted }}>
-												{ok ? '✓' : '○'} {label}
-											</Text>
+											{ok ? <Check size={11} color={palette.accentGreen} strokeWidth={2.5} /> : <Circle size={10} color={palette.textMuted} strokeWidth={2} />}
+											<Text style={{ fontSize: 11, fontWeight: '600', color: ok ? palette.accentGreen : palette.textMuted }}>{label}</Text>
 										</View>
 									))}
 								</View>
@@ -141,7 +144,7 @@ export default function CloudSyncLoginScreen() {
 									},
 								]}
 							>
-								{acceptedTerms && <Text style={{ color: palette.accentContrast, fontSize: 11, fontWeight: '800' }}>✓</Text>}
+								{acceptedTerms && <Check size={12} color={palette.accentContrast} strokeWidth={3} />}
 							</View>
 							<Text style={[styles.consentText, { color: palette.textMuted }]}>
 								{t('legal.registerConsent')}{' '}

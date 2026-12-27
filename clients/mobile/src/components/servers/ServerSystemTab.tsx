@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
+import { Cloud, Download, HardDrive, Radio, RefreshCw, Trash2 } from 'lucide-react-native';
 import { FONTS, RADII } from '../../theme/tokens';
 import { useXernerxTheme } from '../../theme/ThemeProvider';
 import {
@@ -57,7 +58,10 @@ export function ServerSystemTab({ server, systemInfo, updateInfo, cfStatus, imag
 			<View style={[styles.card, { backgroundColor: palette.cardSurface, borderColor: updateInfo?.updateAvailable ? palette.accentBorder : palette.borderSubtle }]}>
 				<View style={styles.cardHeader}>
 					<View style={{ flex: 1 }}>
-						<Text style={[styles.cardTitle, { color: palette.text }]}>Xernerx Panel Updates</Text>
+						<View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+							<Download size={15} color={palette.accentReadable} strokeWidth={2.2} />
+							<Text style={[styles.cardTitle, { color: palette.text }]}>Xernerx Panel Updates</Text>
+						</View>
 						<Text style={[styles.monoSub, { color: palette.textMuted, fontFamily: FONTS.mono }]}>
 							v{updateInfo?.currentVersion || systemInfo?.version || '0.1.0'}
 							{updateInfo?.currentCommit ? ` (${updateInfo.currentCommit})` : ''}
@@ -100,9 +104,10 @@ export function ServerSystemTab({ server, systemInfo, updateInfo, cfStatus, imag
 					<Pressable
 						disabled={busyKey !== null}
 						onPress={() => void runAction('check-update', onCheckUpdate)}
-						style={[styles.btn, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
+						style={[styles.btn, { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}
 					>
-						<Text style={[styles.btnText, { color: palette.text }]}>{busyKey === 'check-update' ? 'Checking...' : '↻ Check Updates'}</Text>
+						<RefreshCw size={12} color={palette.text} strokeWidth={2} />
+						<Text style={[styles.btnText, { color: palette.text }]}>{busyKey === 'check-update' ? 'Checking...' : 'Check Updates'}</Text>
 					</Pressable>
 					{updateInfo?.canSelfUpdate && (
 						<Pressable
@@ -137,7 +142,10 @@ export function ServerSystemTab({ server, systemInfo, updateInfo, cfStatus, imag
 				<View style={[styles.card, { backgroundColor: palette.cardSurface, borderColor: palette.borderSubtle }]}>
 					<View style={styles.cardHeader}>
 						<View style={{ flex: 1 }}>
-							<Text style={[styles.cardTitle, { color: palette.text }]}>Cloudflare Tunnel</Text>
+							<View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+								<Cloud size={15} color={palette.accentReadable} strokeWidth={2.2} />
+								<Text style={[styles.cardTitle, { color: palette.text }]}>Cloudflare Tunnel</Text>
+							</View>
 							<Text style={[styles.monoSub, { color: palette.textMuted, fontFamily: FONTS.mono }]}>
 								{cfStatus.configured ? cfStatus.tunnelName || cfStatus.tunnelId || 'Configured' : 'Not configured'}
 								{cfStatus.defaultZoneName ? ` · ${cfStatus.defaultZoneName}` : ''}
@@ -205,7 +213,10 @@ export function ServerSystemTab({ server, systemInfo, updateInfo, cfStatus, imag
 				<View style={[styles.card, { backgroundColor: palette.cardSurface, borderColor: palette.borderSubtle }]}>
 					<View style={styles.cardHeader}>
 						<View style={{ flex: 1 }}>
-							<Text style={[styles.cardTitle, { color: palette.text }]}>Pulse Headless (:{headless.port ?? 4050})</Text>
+							<View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+								<Radio size={15} color={palette.accentReadable} strokeWidth={2.2} />
+								<Text style={[styles.cardTitle, { color: palette.text }]}>Pulse Headless (:{headless.port ?? 4050})</Text>
+							</View>
 							<Text style={[styles.monoSub, { color: palette.textMuted, fontFamily: FONTS.mono }]}>WOL-bridge &amp; LAN scanner ({headless.mode || 'managed'})</Text>
 						</View>
 						<View
@@ -241,7 +252,10 @@ export function ServerSystemTab({ server, systemInfo, updateInfo, cfStatus, imag
 
 			{/* Docker Resources & Maintenance */}
 			<View style={[styles.card, { backgroundColor: palette.cardSurface, borderColor: palette.borderSubtle }]}>
-				<Text style={[styles.cardTitle, { color: palette.text, marginBottom: 8 }]}>Docker &amp; Host</Text>
+				<View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+					<HardDrive size={15} color={palette.accentReadable} strokeWidth={2.2} />
+					<Text style={[styles.cardTitle, { color: palette.text }]}>Docker &amp; Host</Text>
+				</View>
 				<View style={styles.specGrid}>
 					<View style={[styles.specBox, { backgroundColor: palette.wellSurface, borderColor: palette.borderSubtle }]}>
 						<Text style={[styles.specLabel, { color: palette.textMuted }]}>IMAGES</Text>
@@ -290,8 +304,9 @@ export function ServerSystemTab({ server, systemInfo, updateInfo, cfStatus, imag
 								},
 							]);
 						}}
-						style={[styles.btn, { backgroundColor: palette.accentRedSoft, borderColor: palette.accentRed }]}
+						style={[styles.btn, { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: palette.accentRedSoft, borderColor: palette.accentRed }]}
 					>
+						<Trash2 size={12} color={palette.accentRed} strokeWidth={2} />
 						<Text style={[styles.btnText, { color: palette.accentRed }]}>{busyKey === 'prune-images' ? 'Opruimen...' : 'Prune Unused Images'}</Text>
 					</Pressable>
 				</View>

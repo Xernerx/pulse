@@ -2,14 +2,16 @@
 
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
 	Activity,
 	Bell,
 	BellRing,
 	Camera,
+	Check,
 	Cloud,
 	Code2,
+	Copy,
 	Cpu,
 	Download,
 	ExternalLink,
@@ -40,7 +42,18 @@ import {
 	X,
 	Zap,
 } from 'lucide-react';
-import { resolveRdpTarget, supportsComputerActions, supportsWakeOnLan, type Device, type PowerAction, type PulseTranslator, type ResolvedRdpTarget } from '@xernerx/pulse-shared';
+import {
+	isDeviceOnSameLan,
+	isPrivateLanIp,
+	resolveRdpTarget,
+	resolveReachableHost,
+	supportsComputerActions,
+	supportsWakeOnLan,
+	type Device,
+	type PowerAction,
+	type PulseTranslator,
+	type ResolvedRdpTarget,
+} from '@xernerx/pulse-shared';
 
 export interface DeviceTileProps {
 	device: Device;
@@ -199,8 +212,52 @@ export function DeviceTile({
 	t,
 }: DeviceTileProps) {
 	const [infoOpen, setInfoOpen] = useState(false);
+	const [copiedKey, setCopiedKey] = useState<string | null>(null);
+	const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+	useEffect(() => {
+		return () => {
+			if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+		};
+	}, []);
+
+	const copyValue = (key: string, value?: string | null) => {
+		const text = value?.trim();
+		if (!text) return;
+		const markCopied = () => {
+			setCopiedKey(key);
+			if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+			copyTimerRef.current = setTimeout(() => {
+				setCopiedKey((prev) => (prev === key ? null : prev));
+			}, 1600);
+		};
+		if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+			void navigator.clipboard
+				.writeText(text)
+				.then(markCopied)
+				.catch(() => {
+					try {
+						const ta = document.createElement('textarea');
+						ta.value = text;
+						ta.style.position = 'fixed';
+						ta.style.opacity = '0';
+						document.body.appendChild(ta);
+						ta.select();
+						document.execCommand('copy');
+						document.body.removeChild(ta);
+						markCopied();
+					} catch {
+						// ignore
+					}
+				});
+		}
+	};
 	const host = device.tailscaleIp || device.lanIp;
-	const rdpTarget = resolveRdpTarget(device, { viewerSiteId, viewerRoaming, viewerLanIp });
+	const viewerContext = { viewerSiteId, viewerRoaming, viewerLanIp };
+	const onSameLan = isDeviceOnSameLan(device, viewerContext);
+	const reachableHost = resolveReachableHost(device, viewerContext);
+	const rdpTarget = resolveRdpTarget(device, viewerContext);
+	const rdpReachable = Boolean(rdpTarget && (rdpTarget.viaRemote || onSameLan || !isPrivateLanIp(rdpTarget.host)));
 	const hasWallpaper = Boolean(device.wallpaperDataUrl);
 	const osFullLabel = device.osVersion || osLabel;
 	const isConsole = device.deviceType === 'console' || Boolean(device.consolePlatform);
@@ -213,23 +270,23 @@ export function DeviceTile({
 
 	const enabledShortcuts: Array<{ key: string; label: string; title?: string; icon: React.ReactNode; onClick: () => void }> = [];
 	if (device.online) {
-		if (host && showSsh && onSsh && (isComputer || device.deviceType === 'router')) {
+		if (reachableHost && showSsh && onSsh && (isComputer || device.deviceType === 'router')) {
 			enabledShortcuts.push({
 				key: 'ssh',
 				label: 'SSH',
 				icon: <Terminal className="h-3.5 w-3.5" />,
-				onClick: () => onSsh(host),
+				onClick: () => onSsh(reachableHost),
 			});
 		}
-		if (host && showVscode && onVscode && isComputer) {
+		if (reachableHost && showVscode && onVscode && isComputer) {
 			enabledShortcuts.push({
 				key: 'vscode',
 				label: 'Code',
 				icon: <Code2 className="h-3.5 w-3.5" />,
-				onClick: () => onVscode(host),
+				onClick: () => onVscode(reachableHost),
 			});
 		}
-		if (rdpTarget && showRdp && onRdp && isComputer) {
+		if (rdpTarget && rdpReachable && showRdp && onRdp && isComputer) {
 			const rdpTitle =
 				rdpTarget.mode === 'cloudflare'
 					? `RDP • Cloudflare (${rdpTarget.host})`
@@ -244,8 +301,8 @@ export function DeviceTile({
 				onClick: () => onRdp(rdpTarget.host, rdpTarget),
 			});
 		}
-		if (host && onOpenUrl && ['router', 'nas', 'printer', 'iot', 'camera'].includes(device.deviceType)) {
-			const webUrl = `http://${host}`;
+		if (reachableHost && onOpenUrl && ['router', 'nas', 'printer', 'iot', 'camera'].includes(device.deviceType)) {
+			const webUrl = `http://${reachableHost}`;
 			enabledShortcuts.push({
 				key: 'web',
 				label: 'Web',
@@ -420,13 +477,59 @@ export function DeviceTile({
 						<div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
 							<div className="min-w-0">
 								<div className="text-[9px] font-bold tracking-wider uppercase text-white/50">{t('devices.infoIp')}</div>
-								<div className="truncate font-mono text-xs font-semibold text-white">{device.lanIp || '-'}</div>
-								{device.tailscaleIp && <div className="truncate font-mono text-[10px] text-purple-300">TS {device.tailscaleIp}</div>}
+								{device.lanIp ? (
+									<button
+										type="button"
+										onClick={() => copyValue('ip', device.lanIp)}
+										title={copiedKey === 'ip' ? 'Copied!' : `Copy ${device.lanIp}`}
+										className="group/copy inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left transition hover:text-(--accent)"
+									>
+										<span className="truncate font-mono text-xs font-semibold text-white group-hover/copy:text-(--accent)">{device.lanIp}</span>
+										{copiedKey === 'ip' ? (
+											<Check className="h-3 w-3 shrink-0 text-emerald-400" />
+										) : (
+											<Copy className="h-3 w-3 shrink-0 text-white/45 transition group-hover/copy:text-(--accent)" />
+										)}
+									</button>
+								) : (
+									<div className="truncate font-mono text-xs font-semibold text-white">-</div>
+								)}
+								{device.tailscaleIp && (
+									<button
+										type="button"
+										onClick={() => copyValue('ts', device.tailscaleIp)}
+										title={copiedKey === 'ts' ? 'Copied!' : `Copy ${device.tailscaleIp}`}
+										className="group/copy flex max-w-full cursor-pointer items-center gap-1 text-left transition"
+									>
+										<span className="truncate font-mono text-[10px] text-purple-300 group-hover/copy:text-purple-200">TS {device.tailscaleIp}</span>
+										{copiedKey === 'ts' ? (
+											<Check className="h-2.5 w-2.5 shrink-0 text-emerald-400" />
+										) : (
+											<Copy className="h-2.5 w-2.5 shrink-0 text-purple-300/60 transition group-hover/copy:text-purple-200" />
+										)}
+									</button>
+								)}
 							</div>
 
 							<div className="min-w-0">
 								<div className="text-[9px] font-bold tracking-wider uppercase text-white/50">{t('devices.infoMac')}</div>
-								<div className="truncate font-mono text-xs text-white/90">{device.macAddress}</div>
+								{device.macAddress ? (
+									<button
+										type="button"
+										onClick={() => copyValue('mac', device.macAddress)}
+										title={copiedKey === 'mac' ? 'Copied!' : `Copy ${device.macAddress}`}
+										className="group/copy inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left transition hover:text-(--accent)"
+									>
+										<span className="truncate font-mono text-xs text-white/90 group-hover/copy:text-(--accent)">{device.macAddress}</span>
+										{copiedKey === 'mac' ? (
+											<Check className="h-3 w-3 shrink-0 text-emerald-400" />
+										) : (
+											<Copy className="h-3 w-3 shrink-0 text-white/45 transition group-hover/copy:text-(--accent)" />
+										)}
+									</button>
+								) : (
+									<div className="truncate font-mono text-xs text-white/90">-</div>
+								)}
 								<div className="truncate text-[10px] text-white/55">
 									{siteName} • {osFullLabel}
 									{device.appVersion ? ` • Pulse v${device.appVersion}` : ''}
@@ -585,13 +688,25 @@ export function DeviceTile({
 					/* OFFLINE / REST MODE */
 					!canWake ? (
 						<div className="flex h-8 w-full items-center justify-between gap-2 text-[11px] text-(--text-muted)">
-							<span className="truncate font-mono">{device.lanIp || device.macAddress}</span>
+							<button
+								type="button"
+								onClick={() => copyValue('bottom-off', device.lanIp || device.macAddress)}
+								title={copiedKey === 'bottom-off' ? 'Copied!' : `Copy ${device.lanIp || device.macAddress}`}
+								className="group/copy inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full px-1.5 py-1 transition hover:bg-(--background)/55 hover:text-(--text)"
+							>
+								<span className="truncate font-mono">{device.lanIp || device.macAddress}</span>
+								{copiedKey === 'bottom-off' ? (
+									<Check className="h-3 w-3 shrink-0 text-[var(--accent-green)]" />
+								) : (
+									<Copy className="h-3 w-3 shrink-0 opacity-55 transition group-hover/copy:opacity-100" />
+								)}
+							</button>
 							<div className="flex shrink-0 items-center gap-1.5">
-								{host && onOpenUrl && ['router', 'nas', 'printer', 'iot', 'camera'].includes(device.deviceType) && (
+								{reachableHost && onOpenUrl && ['router', 'nas', 'printer', 'iot', 'camera'].includes(device.deviceType) && (
 									<button
 										type="button"
-										title={`${t('scanner.openInBrowser')} (http://${host})`}
-										onClick={() => onOpenUrl(`http://${host}`)}
+										title={`${t('scanner.openInBrowser')} (http://${reachableHost})`}
+										onClick={() => onOpenUrl(`http://${reachableHost}`)}
 										className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-(--border)/14 bg-(--background)/55 px-2.5 text-[11px] font-semibold text-(--text-muted) transition hover:border-(--accent)/45 hover:text-(--text)"
 									>
 										<ExternalLink className="h-3 w-3" />
@@ -625,10 +740,10 @@ export function DeviceTile({
 					/* ONLINE PS3 (HEN / webMAN MOD): webMAN Quick Link + Restart / Shutdown */
 					<>
 						<div className="flex min-w-0 flex-1 items-center gap-1.5">
-							{host && (
+							{reachableHost && (
 								<button
 									type="button"
-									onClick={() => (onOpenUrl ? onOpenUrl(`http://${host}/`) : window.open(`http://${host}/`, '_blank', 'noopener,noreferrer'))}
+									onClick={() => (onOpenUrl ? onOpenUrl(`http://${reachableHost}/`) : window.open(`http://${reachableHost}/`, '_blank', 'noopener,noreferrer'))}
 									className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-(--border)/14 bg-(--background)/55 px-2.5 text-[11px] font-semibold text-(--text-muted) transition hover:border-(--accent)/45 hover:bg-(--accent)/15 hover:text-(--text)"
 								>
 									<ExternalLink className="h-3.5 w-3.5" />
@@ -682,7 +797,19 @@ export function DeviceTile({
 									</button>
 								))
 							) : (
-								<span className="truncate font-mono text-[11px] text-(--text-muted)">{device.lanIp || device.macAddress}</span>
+								<button
+									type="button"
+									onClick={() => copyValue('bottom-on', device.lanIp || device.macAddress)}
+									title={copiedKey === 'bottom-on' ? 'Copied!' : `Copy ${device.lanIp || device.macAddress}`}
+									className="group/copy inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full px-1.5 py-1 text-[11px] text-(--text-muted) transition hover:bg-(--background)/55 hover:text-(--text)"
+								>
+									<span className="truncate font-mono">{device.lanIp || device.macAddress}</span>
+									{copiedKey === 'bottom-on' ? (
+										<Check className="h-3 w-3 shrink-0 text-[var(--accent-green)]" />
+									) : (
+										<Copy className="h-3 w-3 shrink-0 opacity-55 transition group-hover/copy:opacity-100" />
+									)}
+								</button>
 							)}
 						</div>
 

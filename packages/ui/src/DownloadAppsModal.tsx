@@ -2,7 +2,7 @@
 
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Download, ExternalLink, Loader2, Monitor, RefreshCw, Smartphone } from 'lucide-react';
 import type { PulseTranslator } from '@xernerx/pulse-shared';
 import { Badge, Button, Modal } from '@xernerx/react-ui';
@@ -86,9 +86,14 @@ export function DownloadAppsModal({ open, onClose, apiBaseUrl = '', currentDeskt
 	const [loading, setLoading] = useState(false);
 	const [data, setData] = useState<LatestReleasesPayload | null>(null);
 	const detectedOs = detectHostOs();
+	const onReleasesLoadedRef = useRef(onReleasesLoaded);
+	onReleasesLoadedRef.current = onReleasesLoaded;
+	const inFlightRef = useRef(false);
 
 	const fetchLatest = useCallback(
 		async (bypassCache = false) => {
+			if (inFlightRef.current) return;
+			inFlightRef.current = true;
 			setLoading(true);
 			const base = apiBaseUrl ? `${apiBaseUrl.replace(/\/+$/, '')}/api/releases/latest` : '/api/releases/latest';
 			const endpoint = bypassCache ? `${base}?t=${Date.now()}` : base;
@@ -104,7 +109,7 @@ export function DownloadAppsModal({ open, onClose, apiBaseUrl = '', currentDeskt
 					payload.desktop?.assets.macos?.url ||
 					payload.desktop?.assets.linux?.url ||
 					payload.desktop?.htmlUrl;
-				onReleasesLoaded?.({
+				onReleasesLoadedRef.current?.({
 					latestDesktopVersion: latestVer,
 					desktopUpdateAvailable: isNewerSemver(latestVer, currentDesktopVersion),
 					desktopDownloadUrl: primary,
@@ -119,10 +124,11 @@ export function DownloadAppsModal({ open, onClose, apiBaseUrl = '', currentDeskt
 						}
 				);
 			} finally {
+				inFlightRef.current = false;
 				setLoading(false);
 			}
 		},
-		[apiBaseUrl, currentDesktopVersion, detectedOs, onReleasesLoaded]
+		[apiBaseUrl, currentDesktopVersion, detectedOs]
 	);
 
 	useEffect(() => {
@@ -180,7 +186,15 @@ export function DownloadAppsModal({ open, onClose, apiBaseUrl = '', currentDeskt
 							</div>
 
 							{currentDesktopVersion && (
-								<Button size="sm" variant="secondary" loading={loading} onClick={() => void fetchLatest(true)} title={t('update.checkBtn')} className="shrink-0">
+								<Button
+									size="sm"
+									variant="secondary"
+									disabled={loading}
+									onClick={() => void fetchLatest(true)}
+									title={t('update.checkBtn')}
+									aria-label={t('update.checkBtn')}
+									className="shrink-0"
+								>
 									<RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
 								</Button>
 							)}

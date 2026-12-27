@@ -3,11 +3,33 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
+import { ChevronRight, Cloud, Monitor, Network, Plus, Radar, Server, Zap } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { DeviceOs, DeviceType } from '@xernerx/pulse-shared';
 import { RADII, SPACING } from '../theme/tokens';
 import { useXernerxTheme } from '../theme/ThemeProvider';
 import { CloseIcon, NetworkIcon, PlusIcon, SearchIcon } from './PulseIcons';
+
+export type CommandPaletteIconName = 'zap' | 'network' | 'devices' | 'servers' | 'scanner' | 'plus' | 'cloud';
+
+function CommandPaletteItemIcon({ name, color }: { name: CommandPaletteIconName; color: string }) {
+	switch (name) {
+		case 'zap':
+			return <Zap size={14} color={color} strokeWidth={2.1} />;
+		case 'network':
+			return <Network size={14} color={color} strokeWidth={2} />;
+		case 'devices':
+			return <Monitor size={14} color={color} strokeWidth={2} />;
+		case 'servers':
+			return <Server size={14} color={color} strokeWidth={2} />;
+		case 'scanner':
+			return <Radar size={14} color={color} strokeWidth={2} />;
+		case 'plus':
+			return <Plus size={15} color={color} strokeWidth={2.3} />;
+		case 'cloud':
+			return <Cloud size={14} color={color} strokeWidth={2} />;
+	}
+}
 
 export interface CommandPaletteFilterChip {
 	id: string;
@@ -25,7 +47,7 @@ export interface CommandPaletteItem {
 	deviceKind?: 'managed' | 'generic';
 	deviceType?: DeviceType;
 	deviceOs?: DeviceOs;
-	iconText: string;
+	icon: CommandPaletteIconName;
 	keywords?: string;
 	onSelect: () => void;
 }
@@ -259,7 +281,7 @@ export function PulseCommandPalette({
 														},
 													]}
 												>
-													<Text style={[styles.resultIconText, { color: palette.accentReadable }]}>{item.iconText}</Text>
+													<CommandPaletteItemIcon name={item.icon} color={palette.accentReadable} />
 												</View>
 												<View style={styles.resultTextCol}>
 													<View style={styles.resultLabelRow}>
@@ -284,7 +306,7 @@ export function PulseCommandPalette({
 														</Text>
 													) : null}
 												</View>
-												<Text style={[styles.arrow, { color: palette.textMuted }]}>›</Text>
+												<ChevronRight size={16} color={palette.textMuted} strokeWidth={2} style={{ opacity: 0.65 }} />
 											</Pressable>
 										))}
 									</View>

@@ -243,6 +243,49 @@ function isSameIpv4Slash24(ipA?: string | null, ipB?: string | null): boolean {
 	return a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 }
 
+export function isPrivateLanIp(ip?: string | null): boolean {
+	if (!ip) return false;
+	const v = ip.trim().toLowerCase();
+	if (!v) return false;
+	if (v === 'localhost' || v === '::1' || v.startsWith('fe80:') || v.startsWith('fc') || v.startsWith('fd')) {
+		return true;
+	}
+	const parts = v.split('.');
+	if (parts.length !== 4) return false;
+	const nums = parts.map((p) => Number(p));
+	if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+	const [a, b] = nums;
+	if (a === 10 || a === 127 || a === 0) return true;
+	if (a === 192 && b === 168) return true;
+	if (a === 172 && b >= 16 && b <= 31) return true;
+	if (a === 169 && b === 254) return true;
+	return false;
+}
+
+export function isDeviceOnSameLan(device: Pick<Device, 'siteId' | 'lanIp' | 'roaming'>, options?: { viewerSiteId?: string | null; viewerRoaming?: boolean; viewerLanIp?: string | null }): boolean {
+	return Boolean(!options?.viewerRoaming && !device.roaming && options?.viewerSiteId && options.viewerSiteId === device.siteId && isSameIpv4Slash24(options?.viewerLanIp, device.lanIp));
+}
+
+/**
+ * Resolves a directly reachable host for LAN/direct actions (SSH, VS Code, local Web UI, webMAN).
+ * Returns `null` when the viewer is remote and the device only has a private RFC1918 LAN IP.
+ */
+export function resolveReachableHost(
+	device: Pick<Device, 'siteId' | 'lanIp' | 'tailscaleIp' | 'roaming'>,
+	options?: { viewerSiteId?: string | null; viewerRoaming?: boolean; viewerLanIp?: string | null }
+): string | null {
+	if (isDeviceOnSameLan(device, options) && device.lanIp) {
+		return device.lanIp;
+	}
+	if (device.tailscaleIp) {
+		return device.tailscaleIp;
+	}
+	if (device.lanIp && !isPrivateLanIp(device.lanIp)) {
+		return device.lanIp;
+	}
+	return null;
+}
+
 /**
  * Picks the smartest RDP target for a device:
  * - Same LAN (viewer & target are on the same site, neither is roaming, and their LAN IPs share the same /24 subnet) -> direct LAN RDP (1ms)
@@ -253,9 +296,7 @@ export function resolveRdpTarget(
 	options?: { viewerSiteId?: string | null; viewerRoaming?: boolean; viewerLanIp?: string | null; preferRemote?: boolean }
 ): ResolvedRdpTarget | null {
 	const defaultPort = device.rdpPort || 3389;
-	const onSameLan = Boolean(
-		!options?.preferRemote && !options?.viewerRoaming && !device.roaming && options?.viewerSiteId && options.viewerSiteId === device.siteId && isSameIpv4Slash24(options?.viewerLanIp, device.lanIp)
-	);
+	const onSameLan = !options?.preferRemote && isDeviceOnSameLan(device, options);
 
 	if (onSameLan && device.lanIp) {
 		return {

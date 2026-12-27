@@ -2936,7 +2936,7 @@ export default function DesktopAppPage() {
 														isPinging={Boolean(pingingIds[device.id])}
 														pendingActionLabel={getPendingActionLabel(device.id)}
 														showSsh={Boolean(window.pulseDesktop && actionButtons.ssh)}
-														showVscode={Boolean(window.pulseDesktop && actionButtons.vscode)}
+														showVscode={Boolean(window.pulseDesktop && actionButtons.vscode && systemInfo?.hasVscode !== false)}
 														showRdp={Boolean(window.pulseDesktop && (actionButtons.rdp || device.rdpHost))}
 														viewerSiteId={state.roaming ? null : state.siteId || (!user ? device.siteId : null)}
 														viewerRoaming={Boolean(state.roaming)}
@@ -3081,7 +3081,11 @@ export default function DesktopAppPage() {
 														onPowerDevice={user ? (d, action) => requestPower(d, action) : undefined}
 														onUpdateDevice={user ? (d) => requestRemoteUpdate(d) : undefined}
 														onSshDevice={window.pulseDesktop ? (d, host) => window.pulseDesktop?.launchSsh({ host, user: d.sshUser, port: d.sshPort }) : undefined}
-														onVscodeDevice={window.pulseDesktop ? (d, host) => window.pulseDesktop?.launchVscode({ host, user: d.sshUser }) : undefined}
+														onVscodeDevice={
+															window.pulseDesktop && actionButtons.vscode && systemInfo?.hasVscode !== false
+																? (d, host) => window.pulseDesktop?.launchVscode({ host, user: d.sshUser })
+																: undefined
+														}
 														onRdpDevice={(d) => void handleLaunchRdp(d)}
 														onConfigureRdpDevice={(d) => setRdpConfigDevice(d)}
 														onOpenExplorer={
@@ -3365,7 +3369,7 @@ export default function DesktopAppPage() {
 										</div>
 
 										<Button size="sm" loading={scanning} onClick={handleRunScan} className="rounded-xl px-3.5">
-											<Radar className={`h-3.5 w-3.5 ${scanning ? 'animate-spin' : ''}`} />
+											{!scanning && <Radar className="h-3.5 w-3.5" />}
 											<span>{scanning ? t('scanner.scanning') : t('scanner.startScan')}</span>
 										</Button>
 									</div>
@@ -3827,12 +3831,14 @@ export default function DesktopAppPage() {
 											label={t('machine.showSshLabel')}
 											description={t('machine.showSshDesc')}
 										/>
-										<Toggle
-											checked={actionButtons.vscode}
-											onCheckedChange={(v) => void handleToggleActionButton('vscode', v)}
-											label={t('machine.showVscodeLabel')}
-											description={t('machine.showVscodeDesc')}
-										/>
+										{systemInfo?.hasVscode !== false && (
+											<Toggle
+												checked={actionButtons.vscode}
+												onCheckedChange={(v) => void handleToggleActionButton('vscode', v)}
+												label={t('machine.showVscodeLabel')}
+												description={t('machine.showVscodeDesc')}
+											/>
+										)}
 										<Toggle
 											checked={actionButtons.rdp}
 											onCheckedChange={(v) => void handleToggleActionButton('rdp', v)}
