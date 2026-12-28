@@ -181,6 +181,85 @@ describe('Relay Core multi-site bridge dispatch & policy enforcement', () => {
 		bridge2.close();
 	});
 
+	it('fans out Wake-on-LAN to ALL online WOL bridges on the site in parallel', async () => {
+		let receivedByA = 0;
+		let receivedByB = 0;
+
+		const bridgeA = await connectMockDevice(
+			wsBaseUrl,
+			{
+				userId: 'user-dummi',
+				deviceId: 'dev-fanout-a',
+				siteId: 'site-fanout',
+				name: 'Cloud Bridge A',
+				deviceType: 'server',
+				os: 'linux',
+				macAddress: 'AA:BB:CC:DD:EE:11',
+				capabilities: { wolBridge: true, lanScanner: true, remotePower: false, autostart: true, wolConfigured: true },
+				powerPolicy: { allowSleep: false, allowRestart: false, allowShutdown: false },
+			},
+			(msg, ws) => {
+				if (msg.type === 'command:wake') {
+					receivedByA += 1;
+					ws.send(JSON.stringify({ type: 'command:result', requestId: msg.requestId, ok: true, data: { packetsSent: 3 } }));
+				}
+			}
+		);
+
+		const bridgeB = await connectMockDevice(
+			wsBaseUrl,
+			{
+				userId: 'user-dummi',
+				deviceId: 'dev-fanout-b',
+				siteId: 'site-fanout',
+				name: 'Home LAN Bridge B',
+				deviceType: 'server',
+				os: 'linux',
+				macAddress: 'AA:BB:CC:DD:EE:22',
+				capabilities: { wolBridge: true, lanScanner: true, remotePower: false, autostart: true, wolConfigured: true },
+				powerPolicy: { allowSleep: false, allowRestart: false, allowShutdown: false },
+			},
+			(msg, ws) => {
+				if (msg.type === 'command:wake') {
+					receivedByB += 1;
+					ws.send(JSON.stringify({ type: 'command:result', requestId: msg.requestId, ok: true, data: { packetsSent: 3 } }));
+				}
+			}
+		);
+
+		const res = await fetch(`${baseUrl}/internal/dispatch`, {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				'x-relay-secret': INTERNAL_SECRET,
+			},
+			body: JSON.stringify({
+				command: 'wake',
+				userId: 'user-dummi',
+				siteId: 'site-fanout',
+				macAddress: '11:22:33:44:55:66',
+			}),
+		});
+
+		const body = (await res.json()) as {
+			ok: boolean;
+			bridgeDeviceIds?: string[];
+			bridgeNames?: string[];
+			attempts?: number;
+		};
+
+		expect(res.status).toBe(200);
+		expect(body.ok).toBe(true);
+		expect(receivedByA).toBe(1);
+		expect(receivedByB).toBe(1);
+		expect(body.attempts).toBe(2);
+		expect(body.bridgeDeviceIds).toHaveLength(2);
+		expect(body.bridgeNames).toEqual(expect.arrayContaining(['Cloud Bridge A', 'Home LAN Bridge B']));
+
+		bridgeA.close();
+		bridgeB.close();
+	});
+
 	it('enforces server powerPolicy (blocks shutdown with 403, allows restart) and supports remote LAN scan', async () => {
 		const workServer = await connectMockDevice(
 			wsBaseUrl,

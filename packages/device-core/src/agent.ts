@@ -161,6 +161,7 @@ export function createDeviceAgent(initialConfig: DeviceAgentConfig) {
 				});
 				log(
 					`Sent WOL Magic Packet to ${res.macAddress} via ${res.broadcastIp}:${res.port}` +
+						(res.interfacesUsed && res.interfacesUsed.length > 0 ? ` [${res.interfacesUsed.join(', ')}]` : '') +
 						(msg.broadcastIp && msg.broadcastIp !== effectiveBroadcast ? ` (overrode stale ${msg.broadcastIp})` : '')
 				);
 				sendCommandResult({

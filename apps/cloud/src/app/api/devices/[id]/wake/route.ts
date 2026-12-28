@@ -66,10 +66,13 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 		return NextResponse.json({ error: body.error || 'Wake-on-LAN dispatch failed' }, { status: status >= 400 ? status : 502 });
 	}
 
+	const viaLabel = body.bridgeNames && body.bridgeNames.length > 0 ? ` via ${body.bridgeNames.join(', ')}` : '';
 	return NextResponse.json({
 		ok: true,
 		bridgeDeviceId: body.bridgeDeviceId,
+		bridgeDeviceIds: body.bridgeDeviceIds,
+		bridgeNames: body.bridgeNames,
 		attempts: body.attempts,
-		message: `Magic Packet dispatched for ${device.name} (${device.macAddress})`,
+		message: `Magic Packet dispatched for ${device.name} (${device.macAddress})${viaLabel}`,
 	});
 }

@@ -468,7 +468,30 @@ export default function MobileDashboardScreen() {
 		}));
 		showToast('pending', t('action.wakePending', { name: device.name }));
 		try {
-			await client.wakeDevice(device);
+			const res = await client.wakeDevice(device);
+			if (res.bridgeNames && res.bridgeNames.length > 0) {
+				showToast('pending', `${t('action.wakePending', { name: device.name })} (${res.bridgeNames.join(', ')})`);
+			}
+			// Follow-up bridge pings so generic / pre-login PCs flip online quickly
+			if (!device.id.startsWith('local_')) {
+				const checkOnline = async () => {
+					try {
+						const pingRes = await client.pingSite(device.siteId, [device.id]);
+						const hit = pingRes.results.find((r) => r.deviceId === device.id);
+						if (hit?.online) {
+							patchDeviceState(device.id, {
+								online: true,
+								lastSeenAt: new Date().toISOString(),
+								...(hit.resolvedIp ? { lanIp: hit.resolvedIp } : {}),
+							});
+						}
+					} catch {
+						// best effort
+					}
+				};
+				setTimeout(() => void checkOnline(), 8_000);
+				setTimeout(() => void checkOnline(), 20_000);
+			}
 		} catch (err) {
 			setPendingActions((prev) => {
 				const next = { ...prev };

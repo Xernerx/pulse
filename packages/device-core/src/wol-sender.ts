@@ -1,5 +1,6 @@
 import dgram from 'node:dgram';
 import { buildMagicPacket, normalizeMacAddress } from '@xernerx/pulse-shared';
+import { getAllPhysicalNetworkInfos } from './telemetry.js';
 
 export interface SendMagicPacketOptions {
 	broadcastIp?: string;
@@ -53,50 +54,41 @@ function delay(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/**
- * Sends Wake-on-LAN Magic Packets over UDP broadcast (default 3 packets to port 9).
- */
-export async function sendMagicPacket(macAddress: string, options: SendMagicPacketOptions = {}): Promise<{ macAddress: string; broadcastIp: string; port: number; packetsSent: number }> {
-	const normalizedMac = normalizeMacAddress(macAddress);
-	const packet = Buffer.from(buildMagicPacket(normalizedMac));
-	const broadcastIp = options.broadcastIp?.trim() || '255.255.255.255';
-	const port = options.port ?? 9;
-	const count = Math.max(1, Math.min(options.count ?? 3, 10));
-	const intervalMs = options.intervalMs ?? 80;
-
+async function sendBurstOnSocket(packet: Buffer, targets: Array<{ ip: string; port: number }>, sourceIp?: string, count = 3, intervalMs = 80): Promise<number> {
 	const socket = dgram.createSocket('udp4');
-
+	let sent = 0;
 	try {
 		await new Promise<void>((resolve, reject) => {
 			socket.once('error', reject);
-			socket.bind(0, () => {
+			const onBound = () => {
 				try {
 					socket.setBroadcast(true);
 					resolve();
 				} catch (err) {
 					reject(err);
 				}
-			});
+			};
+			if (sourceIp) {
+				socket.bind(0, sourceIp, onBound);
+			} else {
+				socket.bind(0, onBound);
+			}
 		});
 
 		for (let i = 0; i < count; i++) {
-			await new Promise<void>((resolve, reject) => {
-				socket.send(packet, 0, packet.length, port, broadcastIp, (err) => {
-					if (err) reject(err);
-					else resolve();
+			for (const target of targets) {
+				await new Promise<void>((resolve) => {
+					socket.send(packet, 0, packet.length, target.port, target.ip, (err) => {
+						if (!err) sent += 1;
+						resolve();
+					});
 				});
-			});
+			}
 			if (i < count - 1 && intervalMs > 0) {
 				await delay(intervalMs);
 			}
 		}
-
-		return {
-			macAddress: normalizedMac,
-			broadcastIp,
-			port,
-			packetsSent: count,
-		};
+		return sent;
 	} finally {
 		try {
 			socket.close();
@@ -104,4 +96,63 @@ export async function sendMagicPacket(macAddress: string, options: SendMagicPack
 			// ignore close errors
 		}
 	}
+}
+
+/**
+ * Sends Wake-on-LAN Magic Packets over UDP broadcast bound explicitly to every active
+ * physical LAN interface (so Docker bridges, Tailscale, WSL, or Hyper-V NICs never hijack
+ * the broadcast route), targeting both the subnet broadcast and `255.255.255.255` on ports 9 & 7.
+ */
+export async function sendMagicPacket(
+	macAddress: string,
+	options: SendMagicPacketOptions = {}
+): Promise<{ macAddress: string; broadcastIp: string; port: number; packetsSent: number; interfacesUsed?: string[] }> {
+	const normalizedMac = normalizeMacAddress(macAddress);
+	const packet = Buffer.from(buildMagicPacket(normalizedMac));
+	const requestedBroadcast = options.broadcastIp?.trim();
+	const primaryPort = options.port ?? 9;
+	const ports = primaryPort === 9 ? [9, 7] : [primaryPort, 9];
+	const count = Math.max(1, Math.min(options.count ?? 3, 10));
+	const intervalMs = options.intervalMs ?? 80;
+
+	const physicalIfaces = getAllPhysicalNetworkInfos();
+	let totalSent = 0;
+	const interfacesUsed: string[] = [];
+	let primaryBroadcast = requestedBroadcast || physicalIfaces[0]?.broadcastIp || '255.255.255.255';
+
+	if (physicalIfaces.length > 0) {
+		primaryBroadcast = resolveBridgeBroadcastIp(requestedBroadcast, physicalIfaces[0]);
+		for (const iface of physicalIfaces) {
+			const effectiveBroadcast = resolveBridgeBroadcastIp(requestedBroadcast, iface);
+			const ips = Array.from(new Set([effectiveBroadcast, iface.broadcastIp, '255.255.255.255'].filter(Boolean)));
+			const targets = ips.flatMap((ip) => ports.map((port) => ({ ip, port })));
+			try {
+				const sent = await sendBurstOnSocket(packet, targets, iface.lanIp, count, intervalMs);
+				if (sent > 0) {
+					totalSent += sent;
+					interfacesUsed.push(`${iface.interfaceName}(${iface.lanIp}->${effectiveBroadcast})`);
+				}
+			} catch {
+				// try next interface
+			}
+		}
+	}
+
+	if (totalSent === 0) {
+		const fallbackIps = Array.from(new Set([primaryBroadcast, '255.255.255.255'].filter(Boolean)));
+		const targets = fallbackIps.flatMap((ip) => ports.map((port) => ({ ip, port })));
+		totalSent = await sendBurstOnSocket(packet, targets, undefined, count, intervalMs);
+	}
+
+	if (totalSent === 0) {
+		throw new Error(`Failed to send WOL Magic Packet to ${normalizedMac}`);
+	}
+
+	return {
+		macAddress: normalizedMac,
+		broadcastIp: primaryBroadcast,
+		port: primaryPort,
+		packetsSent: totalSent,
+		interfacesUsed,
+	};
 }

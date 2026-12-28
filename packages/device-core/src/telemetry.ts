@@ -78,16 +78,38 @@ export function detectOsInfo(): DetectedOsInfo {
 	};
 }
 
-/**
- * Returns the primary active non-internal IPv4 network interface (prefers Ethernet over Wi-Fi/virtual).
- */
-export function getPrimaryNetworkInfo(): PrimaryNetworkInfo | null {
+export function isVirtualInterfaceName(name: string): boolean {
+	const lower = name.toLowerCase();
+	return (
+		lower.includes('tailscale') ||
+		lower.includes('vethernet') ||
+		lower.includes('vmware') ||
+		lower.includes('virtual') ||
+		lower.includes('docker') ||
+		lower.includes('wsl') ||
+		lower.includes('hyper-v') ||
+		lower.includes('zerotier') ||
+		lower.includes('podman') ||
+		lower.includes('flannel') ||
+		lower.includes('virbr') ||
+		lower.startsWith('br-') ||
+		lower.startsWith('veth') ||
+		lower.startsWith('cni') ||
+		lower.startsWith('utun') ||
+		lower.startsWith('tun') ||
+		lower.startsWith('tap') ||
+		lower.startsWith('wg')
+	);
+}
+
+function collectScoredNetworkInfos(): Array<PrimaryNetworkInfo & { score: number; virtual: boolean }> {
 	const interfaces = os.networkInterfaces();
-	const candidates: Array<PrimaryNetworkInfo & { score: number }> = [];
+	const candidates: Array<PrimaryNetworkInfo & { score: number; virtual: boolean }> = [];
 
 	for (const [name, entries] of Object.entries(interfaces)) {
 		if (!entries) continue;
 		const lower = name.toLowerCase();
+		const virtual = isVirtualInterfaceName(name);
 		for (const entry of entries) {
 			if (entry.family !== 'IPv4' || entry.internal) continue;
 			if (!entry.mac || entry.mac === '00:00:00:00:00:00' || !isValidMacAddress(entry.mac)) {
@@ -95,23 +117,14 @@ export function getPrimaryNetworkInfo(): PrimaryNetworkInfo | null {
 			}
 
 			let score = 10;
-			if (lower.includes('ethernet') || lower.startsWith('eth') || lower.startsWith('en')) {
+			if (!virtual && (lower.includes('ethernet') || lower.startsWith('eth') || lower.startsWith('en'))) {
 				score += 30;
 			}
-			if (lower.includes('wi-fi') || lower.includes('wifi') || lower.startsWith('wlan')) {
+			if (!virtual && (lower.includes('wi-fi') || lower.includes('wifi') || lower.startsWith('wlan') || lower.startsWith('wl'))) {
 				score += 15;
 			}
-			if (
-				lower.includes('tailscale') ||
-				lower.includes('vethernet') ||
-				lower.includes('vmware') ||
-				lower.includes('virtual') ||
-				lower.includes('docker') ||
-				lower.includes('wsl') ||
-				lower.includes('hyper-v') ||
-				lower.includes('zerotier')
-			) {
-				score -= 25;
+			if (virtual) {
+				score -= 40;
 			}
 			if (entry.address.startsWith('169.254.')) {
 				score -= 40;
@@ -124,11 +137,37 @@ export function getPrimaryNetworkInfo(): PrimaryNetworkInfo | null {
 				broadcastIp: computeBroadcastIp(entry.address, entry.netmask),
 				macAddress: normalizeMacAddress(entry.mac),
 				score,
+				virtual,
 			});
 		}
 	}
 
 	candidates.sort((a, b) => b.score - a.score);
+	return candidates;
+}
+
+/**
+ * Returns all active non-virtual physical IPv4 network interfaces (Ethernet / Wi-Fi),
+ * excluding Docker bridges, veth pairs, Tailscale, WSL, Hyper-V, etc.
+ */
+export function getAllPhysicalNetworkInfos(): PrimaryNetworkInfo[] {
+	const scored = collectScoredNetworkInfos();
+	const physical = scored.filter((c) => !c.virtual && !c.lanIp.startsWith('169.254.'));
+	const list = physical.length > 0 ? physical : scored.slice(0, 1);
+	return list.map(({ interfaceName, lanIp, netmask, broadcastIp, macAddress }) => ({
+		interfaceName,
+		lanIp,
+		netmask,
+		broadcastIp,
+		macAddress,
+	}));
+}
+
+/**
+ * Returns the primary active non-internal IPv4 network interface (prefers Ethernet over Wi-Fi/virtual).
+ */
+export function getPrimaryNetworkInfo(): PrimaryNetworkInfo | null {
+	const candidates = collectScoredNetworkInfos();
 	if (candidates.length === 0) return null;
 	const best = candidates[0]!;
 	return {

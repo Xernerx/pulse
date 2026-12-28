@@ -3,12 +3,13 @@ import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { jwtVerify } from 'jose';
-import type { WebSocket } from 'ws';
+import type { RawData, WebSocket } from 'ws';
 import {
 	RelayClientToServerMessageSchema,
 	RelayDeviceToServerMessageSchema,
 	RelayDispatchRequestSchema,
 	RelayPanelToServerMessageSchema,
+	isPrivateLanIp,
 	type DeviceCapabilities,
 	type DeviceOs,
 	type DeviceTelemetry,
@@ -418,7 +419,7 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 			}
 		});
 
-		socket.on('message', async (rawData) => {
+		socket.on('message', async (rawData: RawData) => {
 			let json: unknown;
 			try {
 				json = JSON.parse(rawData.toString('utf8'));
@@ -557,7 +558,7 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 			}
 		});
 
-		socket.on('message', async (rawData) => {
+		socket.on('message', async (rawData: RawData) => {
 			let json: unknown;
 			try {
 				json = JSON.parse(rawData.toString('utf8'));
@@ -759,7 +760,7 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 			} satisfies RelayServerToClientMessage)
 		);
 
-		socket.on('message', (rawData) => {
+		socket.on('message', (rawData: RawData) => {
 			let json: unknown;
 			try {
 				json = JSON.parse(rawData.toString('utf8'));
@@ -872,13 +873,20 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 				(d) => d.userId === payload.userId && d.siteId === payload.siteId && !d.roaming && d.capabilities.wolBridge && d.deviceId !== payload.targetDeviceId
 			);
 
-			if (payload.preferredBridgeDeviceId) {
-				candidates.sort((a, b) => {
-					if (a.deviceId === payload.preferredBridgeDeviceId) return -1;
-					if (b.deviceId === payload.preferredBridgeDeviceId) return 1;
-					return 0;
-				});
-			}
+			const requestedPrefix = payload.broadcastIp?.trim().split('.').slice(0, 3).join('.');
+			const scoreBridge = (d: ConnectedDevice): number => {
+				let score = 0;
+				if (payload.preferredBridgeDeviceId && d.deviceId === payload.preferredBridgeDeviceId) score += 100;
+				const lanIp = d.telemetry?.lanIp?.trim();
+				if (lanIp) {
+					if (isPrivateLanIp(lanIp)) score += 20;
+					if (requestedPrefix && requestedPrefix !== '255.255.255' && lanIp.startsWith(`${requestedPrefix}.`)) {
+						score += 40;
+					}
+				}
+				return score;
+			};
+			candidates.sort((a, b) => scoreBridge(b) - scoreBridge(a));
 
 			if (candidates.length === 0) {
 				return reply.code(503).send({
@@ -888,39 +896,45 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 				});
 			}
 
-			let lastError = 'All WOL bridges failed';
-			let attempts = 0;
+			// Fan out in parallel to ALL online non-roaming WOL bridges on this site.
+			// UDP Magic Packets have no ACK, so stopping at the first bridge returning ok=true
+			// would silently drop the wake whenever a cloud/other-subnet/virtual-NIC bridge answers first.
+			const outcomes = await Promise.all(
+				candidates.map(async (bridge) => {
+					const requestId = crypto.randomUUID();
+					const result = await sendCommandToDevice(
+						bridge,
+						{
+							type: 'command:wake',
+							requestId,
+							macAddress: payload.macAddress,
+							broadcastIp: payload.broadcastIp,
+							port: 9,
+						},
+						requestId
+					);
+					return { bridge, result };
+				})
+			);
 
-			for (const bridge of candidates) {
-				attempts += 1;
-				const requestId = crypto.randomUUID();
-				const result = await sendCommandToDevice(
-					bridge,
-					{
-						type: 'command:wake',
-						requestId,
-						macAddress: payload.macAddress,
-						broadcastIp: payload.broadcastIp,
-						port: 9,
-					},
-					requestId
-				);
-
-				if (result.ok) {
-					return {
-						ok: true,
-						bridgeDeviceId: bridge.deviceId,
-						attempts,
-						data: result.data,
-					};
-				}
-				lastError = result.error || lastError;
+			const succeeded = outcomes.filter((o) => o.result.ok);
+			if (succeeded.length > 0) {
+				const primary = succeeded[0]!;
+				return {
+					ok: true,
+					bridgeDeviceId: primary.bridge.deviceId,
+					bridgeDeviceIds: succeeded.map((s) => s.bridge.deviceId),
+					bridgeNames: succeeded.map((s) => s.bridge.name),
+					attempts: candidates.length,
+					data: primary.result.data,
+				};
 			}
 
+			const lastError = outcomes[outcomes.length - 1]?.result.error || 'All WOL bridges failed';
 			return reply.code(502).send({
 				ok: false,
 				statusCode: 502,
-				attempts,
+				attempts: candidates.length,
 				error: lastError,
 			});
 		}

@@ -34,6 +34,7 @@ export interface WakeResult {
 	ok: boolean;
 	route: 'local' | 'relay';
 	bridgeDeviceId?: string;
+	bridgeNames?: string[];
 	message?: string;
 }
 
@@ -251,11 +252,12 @@ export function createWolClient(options: PulseClientOptions) {
 				}
 			}
 
-			const res = await request<{ ok: boolean; bridgeDeviceId?: string; message?: string }>(`/api/devices/${encodeURIComponent(device.id)}/wake`, { method: 'POST' });
+			const res = await request<{ ok: boolean; bridgeDeviceId?: string; bridgeNames?: string[]; message?: string }>(`/api/devices/${encodeURIComponent(device.id)}/wake`, { method: 'POST' });
 			return {
 				ok: res.ok,
 				route: 'relay',
 				bridgeDeviceId: res.bridgeDeviceId,
+				bridgeNames: res.bridgeNames,
 				message: res.message,
 			};
 		},

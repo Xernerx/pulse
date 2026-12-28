@@ -887,7 +887,10 @@ export default function PulseCloudDashboard() {
 		}));
 		showToast('pending', t('action.wakePending', { name: device.name }));
 		try {
-			await clientRef.current.wakeDevice(device);
+			const res = await clientRef.current.wakeDevice(device);
+			if (res.bridgeNames && res.bridgeNames.length > 0) {
+				showToast('pending', `${t('action.wakePending', { name: device.name })} (${res.bridgeNames.join(', ')})`);
+			}
 		} catch (err) {
 			setPendingActions((prev) => {
 				const next = { ...prev };

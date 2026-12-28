@@ -1045,6 +1045,8 @@ export type RelayDispatchRequest = z.infer<typeof RelayDispatchRequestSchema>;
 export const RelayDispatchResponseSchema = z.object({
 	ok: z.boolean(),
 	bridgeDeviceId: z.string().optional(),
+	bridgeDeviceIds: z.array(z.string()).optional(),
+	bridgeNames: z.array(z.string()).optional(),
 	attempts: z.number().int().optional(),
 	statusCode: z.number().int().optional(),
 	error: z.string().optional(),
