@@ -33,6 +33,18 @@ import { createRelayServer } from '@xernerx/pulse-relay-core';
 import type { ConsolePlatform, DeviceCapabilities, DeviceType, PowerAction, PowerPolicy, PulseLocalePreference } from '@xernerx/pulse-shared';
 import { disableBootAgentConfig, getBootServiceStatus, readBootAgentLiveStatus, setWindowsBootService, syncBootAgentConfig } from './boot-service';
 import { createCloudflareManager, extractCloudflareTunnelToken, type CloudflareTunnelStatus } from './cloudflare';
+import {
+	applyStagedUpdate,
+	checkDesktopRelease,
+	downloadAndInstallUpdate,
+	getCachedUpdateInfo,
+	hasStagedUpdate,
+	maybeApplyStagedUpdateWhileHidden,
+	runStartupUpdater,
+	stageUpdateBinary,
+	type DesktopUpdateCheckResult,
+	type UpdaterContext,
+} from './updater';
 
 protocol.registerSchemesAsPrivileged([
 	{
@@ -92,6 +104,7 @@ const DEFAULT_STATE: DesktopPersistedState = {
 };
 
 let mainWindow: BrowserWindow | null = null;
+let updaterSplash: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
 let activeAgent: DeviceAgent | null = null;
@@ -105,6 +118,112 @@ let cachedWolStatus: Awaited<ReturnType<typeof getWindowsWolStatus>> | null = nu
 let wolStatusPromise: Promise<Awaited<ReturnType<typeof getWindowsWolStatus>>> | null = null;
 let cachedWallpaper: { filePath: string; mtimeMs: number; size: number; dataUrl: string } | null = null;
 let cloudflareManager: ReturnType<typeof createCloudflareManager> | null = null;
+
+function logUpdater(message: string) {
+	try {
+		const logFile = path.join(app.getPath('userData'), 'pulse-updater.log');
+		fs.appendFileSync(logFile, `[${new Date().toISOString()}] ${message}\n`, 'utf8');
+	} catch {}
+	if (!app.isPackaged) {
+		console.log(`[pulse-updater] ${message}`);
+	}
+}
+
+async function showUpdaterSplash(): Promise<void> {
+	if (updaterSplash && !updaterSplash.isDestroyed()) return;
+	const windowIconPath = path.resolve(__dirname, '../public/brand/icon.png');
+	const splashHtmlPath = path.resolve(__dirname, '../public/brand/updater.html');
+	if (!fs.existsSync(splashHtmlPath)) return;
+
+	updaterSplash = new BrowserWindow({
+		width: 420,
+		height: 260,
+		center: true,
+		frame: false,
+		transparent: true,
+		resizable: false,
+		alwaysOnTop: true,
+		skipTaskbar: true,
+		backgroundColor: '#00000000',
+		icon: fs.existsSync(windowIconPath) ? windowIconPath : undefined,
+		webPreferences: {
+			preload: path.join(__dirname, 'preload.js'),
+			contextIsolation: true,
+			nodeIntegration: false,
+		},
+	});
+
+	await new Promise<void>((resolve) => {
+		if (!updaterSplash || updaterSplash.isDestroyed()) return resolve();
+		const timeout = setTimeout(() => resolve(), 2500);
+		updaterSplash.webContents.once('did-finish-load', () => {
+			clearTimeout(timeout);
+			resolve();
+		});
+		void updaterSplash.loadFile(splashHtmlPath).catch(() => {
+			clearTimeout(timeout);
+			resolve();
+		});
+	});
+}
+
+function closeUpdaterSplash() {
+	if (updaterSplash && !updaterSplash.isDestroyed()) {
+		updaterSplash.destroy();
+	}
+	updaterSplash = null;
+}
+
+const updaterContext: UpdaterContext = {
+	getWin: () => mainWindow,
+	getApiBaseUrl: () => loadState().apiBaseUrl || DEFAULT_STATE.apiBaseUrl,
+	isWindowHidden: () => !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible(),
+	onStartupUpdateFound: async () => {
+		await showUpdaterSplash();
+	},
+	onUpdateStateChange: (info) => {
+		refreshTrayMenu(info);
+	},
+	sendStatus: (message) => {
+		logUpdater(`STATUS: ${message}`);
+		if (updaterSplash && !updaterSplash.isDestroyed()) {
+			updaterSplash.webContents.send('pulse:startupStatus', message);
+		}
+	},
+	sendError: (message) => {
+		logUpdater(`ERROR: ${message}`);
+		if (updaterSplash && !updaterSplash.isDestroyed()) {
+			updaterSplash.webContents.send('pulse:startupError', message);
+		}
+	},
+	log: logUpdater,
+	prepareQuit: async () => {
+		isQuitting = true;
+		stopBootStatusMirror();
+		try {
+			cloudflareManager?.stopAll();
+		} catch {}
+		try {
+			activeAgent?.stop();
+			activeAgent = null;
+		} catch {}
+		try {
+			if (localRelayServer) {
+				await localRelayServer.stop();
+				localRelayServer = null;
+			}
+		} catch {}
+		try {
+			if (tray) {
+				tray.destroy();
+				tray = null;
+			}
+		} catch {}
+		try {
+			app.releaseSingleInstanceLock();
+		} catch {}
+	},
+};
 
 function getCloudflareManager() {
 	if (!cloudflareManager) {
@@ -604,20 +723,51 @@ function createMainWindow(startHidden = false) {
 		if (!isQuitting) {
 			event.preventDefault();
 			mainWindow?.hide();
+			// If an update was already downloaded in the background, silently apply & relaunch in tray now.
+			void maybeApplyStagedUpdateWhileHidden(updaterContext);
 		}
 	});
 }
 
-function createTray() {
-	tray = new Tray(createTrayIcon());
-	tray.setToolTip('Xernerx Pulse — WOL & Device Mesh');
-	const contextMenu = Menu.buildFromTemplate([
+function refreshTrayMenu(updateInfo?: DesktopUpdateCheckResult) {
+	if (!tray) return;
+	const info = updateInfo ?? getCachedUpdateInfo();
+	const items: Electron.MenuItemConstructorOptions[] = [
 		{
 			label: 'Open Xernerx Pulse',
 			click: () => {
 				showMainWindow();
 			},
 		},
+	];
+
+	if (info.outdated && info.downloaded && info.latestVersion) {
+		items.push({
+			label: `Update v${info.latestVersion} installeren & herstarten`,
+			click: () => {
+				const staged = hasStagedUpdate();
+				if (staged.ready && staged.path) {
+					void applyStagedUpdate(updaterContext, staged.path, staged.version, { relaunchHidden: updaterContext.isWindowHidden() });
+				} else {
+					void downloadAndInstallUpdate(updaterContext, info);
+				}
+			},
+		});
+	} else {
+		items.push({
+			label: 'Controleren op updates',
+			click: () => {
+				void checkDesktopRelease({ apiBaseUrl: updaterContext.getApiBaseUrl(), log: logUpdater }).then((res) => {
+					refreshTrayMenu(res);
+					if (res.outdated && res.downloadUrl && !res.downloaded && !res.downloading) {
+						void stageUpdateBinary(updaterContext, res, { foreground: false, showSplashStatus: false });
+					}
+				});
+			},
+		});
+	}
+
+	items.push(
 		{ type: 'separator' },
 		{
 			label: 'Afsluiten',
@@ -627,9 +777,16 @@ function createTray() {
 				void localRelayServer?.stop();
 				app.quit();
 			},
-		},
-	]);
-	tray.setContextMenu(contextMenu);
+		}
+	);
+
+	tray.setContextMenu(Menu.buildFromTemplate(items));
+}
+
+function createTray() {
+	tray = new Tray(createTrayIcon());
+	tray.setToolTip('Xernerx Pulse — WOL & Device Mesh');
+	refreshTrayMenu();
 	tray.on('click', () => {
 		showMainWindow();
 	});
@@ -876,9 +1033,13 @@ function registerIpcHandlers() {
 		});
 	});
 
-	ipcMain.handle('pulse:scanLocalLan', async () => {
+	ipcMain.handle('pulse:scanLocalLan', async (_event, options?: { subnet?: string }) => {
 		const netInfo = getPrimaryNetworkInfo();
-		return scanLocalNetwork({ excludeMac: netInfo?.macAddress });
+		const subnet = typeof options?.subnet === 'string' && options.subnet.trim() ? options.subnet.trim() : undefined;
+		return scanLocalNetwork({
+			excludeMac: netInfo?.macAddress,
+			...(subnet ? { subnet, timeoutMs: 22_000 } : {}),
+		});
 	});
 
 	ipcMain.handle('pulse:pingDevices', async (_event, targets: PingTarget[]) => {
@@ -1059,9 +1220,47 @@ function registerIpcHandlers() {
 		await shell.openExternal(smbUrl);
 		return { ok: true, path: smbUrl };
 	});
+
+	ipcMain.handle('pulse:getUpdateStatus', () => getCachedUpdateInfo());
+
+	ipcMain.handle('pulse:checkForUpdate', async () => {
+		const res = await checkDesktopRelease({ apiBaseUrl: updaterContext.getApiBaseUrl(), log: logUpdater });
+		refreshTrayMenu(res);
+		if (res.outdated && res.downloadUrl && !res.downloaded && !res.downloading) {
+			void stageUpdateBinary(updaterContext, res, { foreground: false, showSplashStatus: false });
+		}
+		return res;
+	});
+
+	ipcMain.handle('pulse:installUpdate', async (_event, targetInfo?: DesktopUpdateCheckResult) => {
+		return downloadAndInstallUpdate(updaterContext, targetInfo);
+	});
+
+	ipcMain.handle('pulse:restartApp', async () => {
+		const staged = hasStagedUpdate();
+		if (app.isPackaged && staged.ready && staged.path) {
+			return applyStagedUpdate(updaterContext, staged.path, staged.version, { relaunchHidden: false });
+		}
+		await updaterContext.prepareQuit();
+		const filteredArgs = process.argv.slice(1).filter((a) => a !== '--hidden');
+		const relaunchArgs = filteredArgs.includes('--relaunch') ? filteredArgs : [...filteredArgs, '--relaunch'];
+		app.relaunch({ args: relaunchArgs });
+		app.exit(0);
+		return true;
+	});
 }
 
-const gotSingleInstanceLock = app.requestSingleInstanceLock();
+let gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock && (process.argv.includes('--relaunch') || process.argv.includes('--updated'))) {
+	const deadline = Date.now() + 3000;
+	while (!gotSingleInstanceLock && Date.now() < deadline) {
+		try {
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+		} catch {}
+		gotSingleInstanceLock = app.requestSingleInstanceLock();
+	}
+}
+
 if (!gotSingleInstanceLock) {
 	app.quit();
 } else {
@@ -1069,12 +1268,21 @@ if (!gotSingleInstanceLock) {
 		showMainWindow();
 	});
 
-	app.whenReady().then(() => {
+	app.whenReady().then(async () => {
 		Menu.setApplicationMenu(null);
 		if (!process.env.ELECTRON_RENDERER_URL) {
 			registerStaticExportProtocol();
 		}
 		registerIpcHandlers();
+
+		const startedHidden = process.argv.includes('--hidden') || Boolean(app.getLoginItemSettings().wasOpenedAsHidden);
+
+		const installingStartupUpdate = await runStartupUpdater(updaterContext, { startedHidden });
+		if (installingStartupUpdate) {
+			return;
+		}
+		closeUpdaterSplash();
+
 		createTray();
 
 		const initial = loadState();
@@ -1085,7 +1293,6 @@ if (!gotSingleInstanceLock) {
 			void syncCloudflareFromState(initial);
 		}
 
-		const startedHidden = process.argv.includes('--hidden') || Boolean(app.getLoginItemSettings().wasOpenedAsHidden);
 		if (startedHidden) {
 			if (process.platform === 'darwin') {
 				app.dock?.hide();

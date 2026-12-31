@@ -56,7 +56,12 @@ export async function fetchRelayServerPresence(userId: string): Promise<Map<stri
 
 export async function dispatchToRelay(payload: RelayDispatchRequest): Promise<{ status: number; body: RelayDispatchResponse }> {
 	const { internalUrl, internalSecret } = getRelayConfig();
-	const timeoutMs = payload.command === 'panel-rpc' ? (payload.timeoutMs ?? 20_000) + 2_000 : 12_000;
+	const timeoutMs =
+		payload.command === 'panel-rpc'
+			? (payload.timeoutMs ?? 20_000) + 2_000
+			: payload.command === 'scan' && payload.subnet
+				? (payload.timeoutMs ?? 22_000) + 6_000
+				: 12_000;
 
 	try {
 		const res = await fetch(`${internalUrl}/internal/dispatch`, {

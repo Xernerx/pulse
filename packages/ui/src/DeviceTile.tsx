@@ -8,6 +8,7 @@ import {
 	Bell,
 	BellRing,
 	Camera,
+	Cast,
 	Check,
 	Cloud,
 	Code2,
@@ -19,12 +20,14 @@ import {
 	Gamepad2,
 	Globe,
 	HardDrive,
+	Home,
 	Info,
 	Laptop,
 	Loader2,
 	Lock,
 	Monitor,
 	Moon,
+	Pencil,
 	Power,
 	Printer,
 	RotateCw,
@@ -54,6 +57,7 @@ import {
 	type PulseTranslator,
 	type ResolvedRdpTarget,
 } from '@xernerx/pulse-shared';
+import { Button, Card } from '@xernerx/react-ui';
 
 export interface DeviceTileProps {
 	device: Device;
@@ -80,6 +84,7 @@ export interface DeviceTileProps {
 	onConfigureRdp?: () => void;
 	onOpenUrl?: (url: string) => void;
 	onToggleNotify?: () => void;
+	onEdit?: () => void;
 	onUpdate?: () => void;
 	isUpdating?: boolean;
 	onDelete: () => void;
@@ -102,8 +107,14 @@ function getFallbackBackdrop(device: Device): string {
 	if (device.deviceType === 'tv') {
 		return 'radial-gradient(circle at 22% 20%, rgba(236, 72, 153, 0.34), transparent 58%), radial-gradient(circle at 82% 80%, rgba(139, 124, 246, 0.32), transparent 58%), linear-gradient(135deg, #190e1d 0%, #121024 100%)';
 	}
+	if (device.deviceType === 'media') {
+		return 'radial-gradient(circle at 20% 20%, rgba(168, 85, 247, 0.36), transparent 58%), radial-gradient(circle at 85% 80%, rgba(244, 63, 94, 0.28), transparent 58%), linear-gradient(135deg, #160f22 0%, #1d1018 100%)';
+	}
+	if (device.deviceType === 'smarthome') {
+		return 'radial-gradient(circle at 20% 20%, rgba(16, 185, 129, 0.34), transparent 58%), radial-gradient(circle at 85% 80%, rgba(245, 158, 11, 0.28), transparent 58%), linear-gradient(135deg, #0d1a16 0%, #19150d 100%)';
+	}
 	if (device.deviceType === 'iot') {
-		return 'radial-gradient(circle at 20% 20%, rgba(245, 158, 11, 0.32), transparent 58%), radial-gradient(circle at 85% 80%, rgba(16, 185, 129, 0.26), transparent 58%), linear-gradient(135deg, #19150d 0%, #0f1916 100%)';
+		return 'radial-gradient(circle at 20% 20%, rgba(245, 158, 11, 0.32), transparent 58%), radial-gradient(circle at 85% 80%, rgba(56, 189, 248, 0.26), transparent 58%), linear-gradient(135deg, #19150d 0%, #0f161c 100%)';
 	}
 	if (device.deviceType === 'phone' || device.deviceType === 'tablet') {
 		return 'radial-gradient(circle at 20% 20%, rgba(56, 189, 248, 0.34), transparent 58%), radial-gradient(circle at 85% 80%, rgba(168, 85, 247, 0.28), transparent 58%), linear-gradient(135deg, #0d1522 0%, #161124 100%)';
@@ -132,6 +143,8 @@ export function DeviceTypeIcon({ type, className = 'h-4 w-4' }: { type: Device['
 	if (type === 'phone') return <Smartphone className={className} />;
 	if (type === 'tablet') return <Tablet className={className} />;
 	if (type === 'tv') return <Tv className={className} />;
+	if (type === 'media') return <Cast className={className} />;
+	if (type === 'smarthome') return <Home className={className} />;
 	if (type === 'iot') return <Cpu className={className} />;
 	if (type === 'printer') return <Printer className={className} />;
 	if (type === 'camera') return <Camera className={className} />;
@@ -167,11 +180,11 @@ function HoverIconChip({ label, align = 'right', children }: { label: string; al
 	return (
 		<span
 			title={label}
-			className="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded-full border border-white/15 bg-black/50 text-white/85 backdrop-blur-md transition hover:border-white/35 hover:text-white"
+			className="group/tip relative inline-flex h-6 w-6 items-center justify-center rounded-[0.4375rem] [corner-shape:squircle] border border-white/15 bg-black/50 text-white/85 backdrop-blur-md transition hover:border-white/35 hover:text-white"
 		>
 			{children}
 			<span
-				className={`pointer-events-none absolute bottom-full z-30 mb-1.5 whitespace-nowrap rounded-lg border border-white/15 bg-zinc-950/95 px-2 py-1 text-[10px] font-semibold text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover/tip:opacity-100 ${
+				className={`pointer-events-none absolute bottom-full z-30 mb-1.5 whitespace-nowrap rounded-[0.5rem] [corner-shape:squircle] border border-white/15 bg-zinc-950/95 px-2 py-1 text-[10px] font-semibold text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover/tip:opacity-100 ${
 					align === 'left' ? 'left-0' : 'right-0'
 				}`}
 			>
@@ -206,6 +219,7 @@ export function DeviceTile({
 	onConfigureRdp,
 	onOpenUrl,
 	onToggleNotify,
+	onEdit,
 	onUpdate,
 	isUpdating = false,
 	onDelete,
@@ -301,7 +315,7 @@ export function DeviceTile({
 				onClick: () => onRdp(rdpTarget.host, rdpTarget),
 			});
 		}
-		if (reachableHost && onOpenUrl && ['router', 'nas', 'printer', 'iot', 'camera'].includes(device.deviceType)) {
+		if (reachableHost && onOpenUrl && ['router', 'nas', 'printer', 'smarthome', 'iot', 'camera', 'media'].includes(device.deviceType)) {
 			const webUrl = `http://${reachableHost}`;
 			enabledShortcuts.push({
 				key: 'web',
@@ -318,10 +332,10 @@ export function DeviceTile({
 	const canShowPower = device.online && showPowerControls && Boolean(onPower);
 
 	return (
-		<div
-			className={`group flex flex-col overflow-hidden rounded-3xl border bg-(--foreground)/35 backdrop-blur-md transition-all ${
-				device.online ? 'border-(--accent)/35 shadow-[0_0_24px_-12px_var(--accent)]' : 'border-(--border)/12 hover:border-(--border)/25'
-			}`}
+		<Card
+			padded={false}
+			variant={device.online ? 'primary' : 'default'}
+			className="group flex flex-col overflow-hidden"
 		>
 			{/* Hero Wallpaper Banner + Frosted Info Overlay */}
 			<div className="relative h-40 w-full overflow-hidden bg-zinc-950">
@@ -342,12 +356,12 @@ export function DeviceTile({
 				<div className="absolute inset-x-3 top-3 z-20 flex items-center justify-between gap-2">
 					<div className="flex min-w-0 items-center gap-1.5">
 						{pendingActionLabel ? (
-							<span className="inline-flex items-center gap-1.5 rounded-full border border-(--accent)/55 bg-black/70 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-md">
+							<span className="inline-flex items-center gap-1.5 rounded-[0.5rem] [corner-shape:squircle] border border-(--accent)/55 bg-black/70 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-md">
 								<Loader2 className="h-3 w-3 animate-spin text-(--accent)" />
 								<span>{pendingActionLabel}</span>
 							</span>
 						) : (
-							<span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/55 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-md">
+							<span className="inline-flex items-center gap-1.5 rounded-[0.5rem] [corner-shape:squircle] border border-white/15 bg-black/55 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-md">
 								<span
 									className={`h-2 w-2 rounded-full ${
 										device.online
@@ -365,7 +379,7 @@ export function DeviceTile({
 						{nowPlaying && device.online && (
 							<span
 								title={nowPlaying}
-								className="hidden max-w-[140px] items-center gap-1 truncate rounded-full border border-blue-400/30 bg-blue-500/20 px-2 py-0.5 text-[10px] font-bold text-blue-200 backdrop-blur-md sm:inline-flex"
+								className="hidden max-w-[140px] items-center gap-1 truncate rounded-[0.5rem] [corner-shape:squircle] border border-blue-400/30 bg-blue-500/20 px-2 py-0.5 text-[10px] font-bold text-blue-200 backdrop-blur-md sm:inline-flex"
 							>
 								<Gamepad2 className="h-3 w-3 shrink-0" />
 								<span className="truncate">{nowPlaying}</span>
@@ -375,17 +389,17 @@ export function DeviceTile({
 						{device.roaming ? (
 							<span
 								title="Roaming"
-								className="inline-flex items-center gap-1 rounded-full border border-sky-400/35 bg-sky-500/20 px-2 py-0.5 text-[10px] font-bold text-sky-200 backdrop-blur-md"
+								className="inline-flex items-center gap-1 rounded-[0.5rem] [corner-shape:squircle] border border-sky-400/35 bg-sky-500/20 px-2 py-0.5 text-[10px] font-bold text-sky-200 backdrop-blur-md"
 							>
 								Roaming
 							</span>
 						) : device.capabilities.wolBridge ? (
 							<span
 								title={t('devices.bridge')}
-								className="group/bridge relative inline-flex h-6 w-6 items-center justify-center rounded-full border border-emerald-400/30 bg-emerald-500/20 text-emerald-200 backdrop-blur-md"
+								className="group/bridge relative inline-flex h-6 w-6 items-center justify-center rounded-[0.4375rem] [corner-shape:squircle] border border-emerald-400/30 bg-emerald-500/20 text-emerald-200 backdrop-blur-md"
 							>
 								<Shield className="h-3 w-3" />
-								<span className="pointer-events-none absolute top-full left-0 z-30 mt-1.5 whitespace-nowrap rounded-lg border border-white/15 bg-zinc-950/95 px-2 py-1 text-[10px] font-semibold text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover/bridge:opacity-100">
+								<span className="pointer-events-none absolute top-full left-0 z-30 mt-1.5 whitespace-nowrap rounded-[0.5rem] [corner-shape:squircle] border border-white/15 bg-zinc-950/95 px-2 py-1 text-[10px] font-semibold text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover/bridge:opacity-100">
 									{t('devices.bridge')}
 								</span>
 							</span>
@@ -396,7 +410,7 @@ export function DeviceTile({
 						{device.appVersion && (
 							<span
 								title={`Xernerx Pulse v${device.appVersion}`}
-								className="inline-flex h-6 items-center rounded-full border border-white/15 bg-black/55 px-2 font-mono text-[10px] font-semibold text-white/80 backdrop-blur-md"
+								className="inline-flex h-6 items-center rounded-[0.5rem] [corner-shape:squircle] border border-white/15 bg-black/55 px-2 font-mono text-[10px] font-semibold text-white/80 backdrop-blur-md"
 							>
 								v{device.appVersion}
 							</span>
@@ -408,7 +422,7 @@ export function DeviceTile({
 								aria-label={device.notifyOnStatusChange ? t('devices.notifyDisable') : t('devices.notifyEnable')}
 								aria-pressed={Boolean(device.notifyOnStatusChange)}
 								onClick={onToggleNotify}
-								className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border backdrop-blur-md transition ${
+								className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-[0.5rem] [corner-shape:squircle] border backdrop-blur-md transition ${
 									device.notifyOnStatusChange
 										? 'border-(--accent) bg-(--accent) text-(--accent-contrast)'
 										: 'border-white/15 bg-black/55 text-white/80 hover:border-(--accent)/60 hover:bg-(--accent)/30 hover:text-white'
@@ -424,7 +438,7 @@ export function DeviceTile({
 							aria-label={t('devices.infoToggle')}
 							aria-pressed={infoOpen}
 							onClick={() => setInfoOpen((prev) => !prev)}
-							className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border backdrop-blur-md transition ${
+							className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-[0.5rem] [corner-shape:squircle] border backdrop-blur-md transition ${
 								infoOpen
 									? 'border-(--accent) bg-(--accent) text-(--accent-contrast)'
 									: 'border-white/15 bg-black/55 text-white/85 hover:border-(--accent)/60 hover:bg-(--accent)/30 hover:text-white'
@@ -433,12 +447,24 @@ export function DeviceTile({
 							{infoOpen ? <X className="h-3.5 w-3.5" /> : <Info className="h-3.5 w-3.5" />}
 						</button>
 
+						{onEdit && (
+							<button
+								type="button"
+								title="Edit"
+								aria-label="Edit"
+								onClick={onEdit}
+								className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[0.5rem] [corner-shape:squircle] border border-white/15 bg-black/55 text-white/80 backdrop-blur-md transition hover:border-(--accent)/60 hover:bg-(--accent)/30 hover:text-white"
+							>
+								<Pencil className="h-3.5 w-3.5" />
+							</button>
+						)}
+
 						<button
 							type="button"
 							title={t('common.delete')}
 							aria-label={t('common.delete')}
 							onClick={onDelete}
-							className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-black/55 text-white/75 backdrop-blur-md transition hover:border-red-400/50 hover:bg-red-500/30 hover:text-red-200"
+							className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[0.5rem] [corner-shape:squircle] border border-white/15 bg-black/55 text-white/75 backdrop-blur-md transition hover:border-red-400/50 hover:bg-red-500/30 hover:text-red-200"
 						>
 							<Trash2 className="h-3.5 w-3.5" />
 						</button>
@@ -451,7 +477,7 @@ export function DeviceTile({
 						<div className="flex min-w-0 items-center gap-2">
 							<div
 								title={deviceTypeLabel}
-								className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border backdrop-blur-md ${
+								className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[0.625rem] [corner-shape:squircle] border backdrop-blur-md ${
 									device.online ? 'border-white/20 bg-white/12 text-white' : 'border-white/12 bg-black/50 text-white/75'
 								}`}
 							>
@@ -653,7 +679,7 @@ export function DeviceTile({
 												type="button"
 												title={device.rdpHost ? `${t('rdp.configureBtn')}: ${device.rdpHost}` : t('rdp.configureBtn')}
 												onClick={onConfigureRdp}
-												className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition ${
+												className={`inline-flex cursor-pointer items-center gap-1 rounded-[0.4375rem] [corner-shape:squircle] border px-2 py-0.5 text-[10px] font-semibold transition ${
 													device.rdpHost
 														? 'border-(--accent)/55 bg-(--accent)/25 text-white hover:bg-(--accent)/40'
 														: 'border-white/15 bg-white/10 text-white/90 hover:border-(--accent)/60 hover:bg-(--accent)/30'
@@ -668,7 +694,7 @@ export function DeviceTile({
 												type="button"
 												disabled={isPinging}
 												onClick={onPing}
-												className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-white/15 bg-white/10 px-2.5 py-0.5 text-[10px] font-semibold text-white transition hover:border-(--accent)/60 hover:bg-(--accent)/30 disabled:opacity-50"
+												className="inline-flex cursor-pointer items-center gap-1 rounded-[0.4375rem] [corner-shape:squircle] border border-white/15 bg-white/10 px-2.5 py-0.5 text-[10px] font-semibold text-white transition hover:border-(--accent)/60 hover:bg-(--accent)/30 disabled:opacity-50"
 											>
 												<Activity className={`h-3 w-3 ${isPinging ? 'animate-spin' : ''}`} />
 												<span>{isPinging ? t('devices.pinging') : t('devices.ping')}</span>
@@ -688,67 +714,56 @@ export function DeviceTile({
 					/* OFFLINE / REST MODE */
 					!canWake ? (
 						<div className="flex h-8 w-full items-center justify-between gap-2 text-[11px] text-(--text-muted)">
-							<button
-								type="button"
+							<Button
+								size="xs"
+								variant="secondary"
+								ghost
 								onClick={() => copyValue('bottom-off', device.lanIp || device.macAddress)}
 								title={copiedKey === 'bottom-off' ? 'Copied!' : `Copy ${device.lanIp || device.macAddress}`}
-								className="group/copy inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full px-1.5 py-1 transition hover:bg-(--background)/55 hover:text-(--text)"
+								className="min-w-0 font-mono"
 							>
-								<span className="truncate font-mono">{device.lanIp || device.macAddress}</span>
-								{copiedKey === 'bottom-off' ? (
-									<Check className="h-3 w-3 shrink-0 text-[var(--accent-green)]" />
-								) : (
-									<Copy className="h-3 w-3 shrink-0 opacity-55 transition group-hover/copy:opacity-100" />
-								)}
-							</button>
+								<span className="truncate">{device.lanIp || device.macAddress}</span>
+								{copiedKey === 'bottom-off' ? <Check className="h-3 w-3 shrink-0 text-[var(--accent-green)]" /> : <Copy className="h-3 w-3 shrink-0 opacity-60" />}
+							</Button>
 							<div className="flex shrink-0 items-center gap-1.5">
-								{reachableHost && onOpenUrl && ['router', 'nas', 'printer', 'iot', 'camera'].includes(device.deviceType) && (
-									<button
-										type="button"
+								{reachableHost && onOpenUrl && ['router', 'nas', 'printer', 'smarthome', 'iot', 'camera', 'media'].includes(device.deviceType) && (
+									<Button
+										size="sm"
+										variant="secondary"
 										title={`${t('scanner.openInBrowser')} (http://${reachableHost})`}
 										onClick={() => onOpenUrl(`http://${reachableHost}`)}
-										className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-(--border)/14 bg-(--background)/55 px-2.5 text-[11px] font-semibold text-(--text-muted) transition hover:border-(--accent)/45 hover:text-(--text)"
 									>
 										<ExternalLink className="h-3 w-3" />
 										<span>Web</span>
-									</button>
+									</Button>
 								)}
 								{onPing && host && (
-									<button
-										type="button"
-										disabled={isPinging}
-										onClick={onPing}
-										className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-(--border)/14 bg-(--background)/55 px-2.5 text-[11px] font-semibold text-(--text-muted) transition hover:border-(--accent)/45 hover:text-(--text)"
-									>
+									<Button size="sm" variant="secondary" disabled={isPinging} onClick={onPing}>
 										<Activity className={`h-3 w-3 ${isPinging ? 'animate-spin text-(--accent)' : ''}`} />
 										<span>{t('devices.ping')}</span>
-									</button>
+									</Button>
 								)}
 							</div>
 						</div>
 					) : (
-						<button
-							type="button"
-							onClick={onWake}
-							className="flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-(--accent) px-3 text-xs font-semibold text-(--accent-contrast) shadow-xs transition hover:bg-(--hover-accent)"
-						>
+						<Button size="sm" variant="primary" onClick={onWake} className="w-full">
 							<Zap className="h-3.5 w-3.5" />
 							<span>{device.consolePlatform ? `Wake ${device.consolePlatform.toUpperCase()}` : wakeLabel}</span>
-						</button>
+						</Button>
 					)
 				) : isPs3 ? (
 					/* ONLINE PS3 (HEN / webMAN MOD): webMAN Quick Link + Restart / Shutdown */
 					<>
 						<div className="flex min-w-0 flex-1 items-center gap-1.5">
 							{reachableHost && (
-								<button
-									type="button"
+								<Button
+									size="sm"
+									variant="secondary"
 									onClick={() => (onOpenUrl ? onOpenUrl(`http://${reachableHost}/`) : window.open(`http://${reachableHost}/`, '_blank', 'noopener,noreferrer'))}
-									className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-(--border)/14 bg-(--background)/55 px-2.5 text-[11px] font-semibold text-(--text-muted) transition hover:border-(--accent)/45 hover:bg-(--accent)/15 hover:text-(--text)"
 								>
 									<ExternalLink className="h-3.5 w-3.5" />
 									<span>webMAN</span>
-								</button>
+								</Button>
 							)}
 							{typeof device.telemetry?.cpuTempC === 'number' && (
 								<span className="truncate font-mono text-[11px] text-(--text-muted)">
@@ -758,24 +773,12 @@ export function DeviceTile({
 						</div>
 						{onPower && (
 							<div className="flex shrink-0 items-center gap-1">
-								<button
-									type="button"
-									title={t('devices.restart')}
-									aria-label={t('devices.restart')}
-									onClick={() => onPower('restart')}
-									className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-(--border)/14 bg-(--background)/55 text-(--text-muted) transition hover:border-(--accent)/45 hover:bg-(--accent)/15 hover:text-(--text)"
-								>
+								<Button size="icon-sm" variant="secondary" title={t('devices.restart')} aria-label={t('devices.restart')} onClick={() => onPower('restart')}>
 									<RotateCw className="h-3.5 w-3.5" />
-								</button>
-								<button
-									type="button"
-									title={t('devices.shutdown')}
-									aria-label={t('devices.shutdown')}
-									onClick={() => onPower('shutdown')}
-									className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-[var(--accent-red)]/30 bg-[var(--accent-red)]/12 text-[var(--accent-red)] transition hover:bg-[var(--accent-red)]/25"
-								>
+								</Button>
+								<Button size="icon-sm" variant="danger" title={t('devices.shutdown')} aria-label={t('devices.shutdown')} onClick={() => onPower('shutdown')}>
 									<Power className="h-3.5 w-3.5" />
-								</button>
+								</Button>
 							</div>
 						)}
 					</>
@@ -785,94 +788,81 @@ export function DeviceTile({
 						<div className="flex min-w-0 flex-1 items-center gap-1.5">
 							{enabledShortcuts.length > 0 ? (
 								enabledShortcuts.map((shortcut) => (
-									<button
-										key={shortcut.key}
-										type="button"
-										title={shortcut.title}
-										onClick={shortcut.onClick}
-										className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-(--border)/14 bg-(--background)/55 px-2.5 text-[11px] font-semibold text-(--text-muted) transition hover:border-(--accent)/45 hover:bg-(--accent)/15 hover:text-(--text)"
-									>
+									<Button key={shortcut.key} size="sm" variant="secondary" title={shortcut.title} onClick={shortcut.onClick}>
 										{shortcut.icon}
 										<span>{shortcut.label}</span>
-									</button>
+									</Button>
 								))
 							) : (
-								<button
-									type="button"
+								<Button
+									size="xs"
+									variant="secondary"
+									ghost
 									onClick={() => copyValue('bottom-on', device.lanIp || device.macAddress)}
 									title={copiedKey === 'bottom-on' ? 'Copied!' : `Copy ${device.lanIp || device.macAddress}`}
-									className="group/copy inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full px-1.5 py-1 text-[11px] text-(--text-muted) transition hover:bg-(--background)/55 hover:text-(--text)"
+									className="min-w-0 font-mono"
 								>
-									<span className="truncate font-mono">{device.lanIp || device.macAddress}</span>
-									{copiedKey === 'bottom-on' ? (
-										<Check className="h-3 w-3 shrink-0 text-[var(--accent-green)]" />
-									) : (
-										<Copy className="h-3 w-3 shrink-0 opacity-55 transition group-hover/copy:opacity-100" />
-									)}
-								</button>
+									<span className="truncate">{device.lanIp || device.macAddress}</span>
+									{copiedKey === 'bottom-on' ? <Check className="h-3 w-3 shrink-0 text-[var(--accent-green)]" /> : <Copy className="h-3 w-3 shrink-0 opacity-60" />}
+								</Button>
 							)}
 						</div>
 
 						{canShowPower && onPower ? (
 							<div className="flex shrink-0 items-center gap-1">
 								{device.capabilities.remoteUpdate && onUpdate && (
-									<button
-										type="button"
+									<Button
+										size="icon-sm"
+										variant="secondary"
 										disabled={isUpdating}
 										title="Remote Update (Headless)"
 										aria-label="Remote Update"
 										onClick={onUpdate}
-										className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-(--accent)/35 bg-(--accent)/14 text-(--accent) transition hover:bg-(--accent)/25 disabled:cursor-not-allowed disabled:opacity-50"
+										className="border-(--accent)/35 bg-(--accent)/14 text-(--accent) hover:bg-(--accent)/25"
 									>
 										{isUpdating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-									</button>
+									</Button>
 								)}
-								<button
-									type="button"
+								<Button
+									size="icon-sm"
+									variant="secondary"
 									disabled={!device.powerPolicy.allowSleep}
 									title={device.powerPolicy.allowSleep ? t('devices.sleep') : `${t('devices.sleep')} (locked)`}
 									aria-label={t('devices.sleep')}
 									onClick={() => onPower('sleep')}
-									className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-(--border)/14 bg-(--background)/55 text-(--text-muted) transition hover:border-(--accent)/45 hover:bg-(--accent)/15 hover:text-(--text) disabled:cursor-not-allowed disabled:opacity-35"
 								>
 									{device.powerPolicy.allowSleep ? <Moon className="h-3.5 w-3.5" /> : <Lock className="h-3 w-3" />}
-								</button>
-								<button
-									type="button"
+								</Button>
+								<Button
+									size="icon-sm"
+									variant="secondary"
 									disabled={!device.powerPolicy.allowRestart}
 									title={device.powerPolicy.allowRestart ? t('devices.restart') : `${t('devices.restart')} (locked)`}
 									aria-label={t('devices.restart')}
 									onClick={() => onPower('restart')}
-									className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-(--border)/14 bg-(--background)/55 text-(--text-muted) transition hover:border-(--accent)/45 hover:bg-(--accent)/15 hover:text-(--text) disabled:cursor-not-allowed disabled:opacity-35"
 								>
 									{device.powerPolicy.allowRestart ? <RotateCw className="h-3.5 w-3.5" /> : <Lock className="h-3 w-3" />}
-								</button>
-								<button
-									type="button"
+								</Button>
+								<Button
+									size="icon-sm"
+									variant="danger"
 									disabled={!device.powerPolicy.allowShutdown}
 									title={device.powerPolicy.allowShutdown ? t('devices.shutdown') : `${t('devices.shutdown')} (locked)`}
 									aria-label={t('devices.shutdown')}
 									onClick={() => onPower('shutdown')}
-									className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-[var(--accent-red)]/30 bg-[var(--accent-red)]/12 text-[var(--accent-red)] transition hover:bg-[var(--accent-red)]/25 disabled:cursor-not-allowed disabled:opacity-35"
 								>
 									{device.powerPolicy.allowShutdown ? <Power className="h-3.5 w-3.5" /> : <Lock className="h-3 w-3" />}
-								</button>
+								</Button>
 							</div>
 						) : onPing && host ? (
-							<button
-								type="button"
-								disabled={isPinging}
-								title={t('devices.ping')}
-								onClick={onPing}
-								className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-(--border)/14 bg-(--background)/55 px-2.5 text-[11px] font-semibold text-(--text-muted) transition hover:border-(--accent)/45 hover:bg-(--accent)/15 hover:text-(--text) disabled:opacity-50"
-							>
+							<Button size="sm" variant="secondary" disabled={isPinging} title={t('devices.ping')} onClick={onPing}>
 								<Activity className={`h-3.5 w-3.5 ${isPinging ? 'animate-spin text-(--accent)' : ''}`} />
 								<span>{t('devices.ping')}</span>
-							</button>
+							</Button>
 						) : null}
 					</>
 				)}
 			</div>
-		</div>
+		</Card>
 	);
 }

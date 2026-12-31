@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import { NextResponse } from 'next/server';
-import type { DiscoveredLanDevice } from '@xernerx/pulse-shared';
+import { isSyntheticRoutedMac, parseIpRangeInput, type DiscoveredLanDevice } from '@xernerx/pulse-shared';
 import { authenticateRequest } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/db';
 import { dispatchToRelay } from '@/lib/relay';
@@ -18,6 +18,28 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 		return NextResponse.json({ error: 'Invalid site ID' }, { status: 400 });
 	}
 
+	let rawSubnet: string | undefined;
+	try {
+		const rawBody = await request.text();
+		if (rawBody.trim()) {
+			const parsedBody = JSON.parse(rawBody) as { subnet?: unknown };
+			if (typeof parsedBody.subnet === 'string' && parsedBody.subnet.trim()) {
+				rawSubnet = parsedBody.subnet.trim();
+			}
+		}
+	} catch {
+		return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 });
+	}
+
+	let validatedSubnet: string | undefined;
+	if (rawSubnet) {
+		const parsedRange = parseIpRangeInput(rawSubnet);
+		if (!parsedRange.ok) {
+			return NextResponse.json({ error: parsedRange.error }, { status: 400 });
+		}
+		validatedSubnet = rawSubnet;
+	}
+
 	await connectToDatabase();
 	const site = await NetworkSiteModel.findOne({ _id: id, userId: auth.userId });
 	if (!site) {
@@ -28,7 +50,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 		command: 'scan',
 		userId: auth.userId,
 		siteId: site._id.toString(),
-		timeoutMs: 3500,
+		timeoutMs: validatedSubnet ? 22_000 : 3500,
+		...(validatedSubnet ? { subnet: validatedSubnet } : {}),
 	});
 
 	if (!body.ok) {
@@ -40,9 +63,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 
 	const rawDevices = (body.data as { devices?: DiscoveredLanDevice[] } | undefined)?.devices ?? [];
 
-	// Auto-update stored LAN IP for any saved device whose MAC moved after a DHCP lease change
+	// Auto-update stored LAN IP for any saved device whose real MAC moved after a DHCP lease change
 	const ipUpdates: Array<Promise<unknown>> = [];
 	for (const discovered of rawDevices) {
+		if (isSyntheticRoutedMac(discovered.macAddress)) continue;
 		const saved = savedByMac.get(discovered.macAddress.toUpperCase());
 		if (saved && discovered.ip && saved.lanIp !== discovered.ip) {
 			ipUpdates.push(DeviceModel.updateOne({ _id: saved._id }, { $set: { lanIp: discovered.ip } }).exec());

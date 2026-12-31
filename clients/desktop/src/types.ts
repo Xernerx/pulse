@@ -104,6 +104,34 @@ export interface AgentStatusSnapshot {
 	lastError?: string;
 }
 
+export type DesktopUpdateStatus = 'checking' | 'waiting-for-assets' | 'downloading' | 'ready' | 'installing' | 'up-to-date' | 'error';
+
+export interface DesktopUpdateCheckResult {
+	outdated: boolean;
+	currentVersion: string;
+	latestVersion: string | null;
+	tagName: string | null;
+	publishedAt: string | null;
+	downloadUrl: string | null;
+	fileName: string | null;
+	size: number | null;
+	downloaded: boolean;
+	downloading: boolean;
+	progress: number;
+	status: DesktopUpdateStatus;
+}
+
+export interface DesktopUpdateProgress {
+	status: DesktopUpdateStatus;
+	progress: number;
+	downloadedBytes?: number;
+	totalBytes?: number;
+	version?: string | null;
+	message?: string;
+	error?: string;
+	downloaded?: boolean;
+}
+
 export interface PulseDesktopBridge {
 	windowMinimize: () => Promise<void>;
 	windowMaximize: () => Promise<boolean>;
@@ -127,7 +155,7 @@ export interface PulseDesktopBridge {
 	getAgentStatus: () => Promise<AgentStatusSnapshot>;
 	restartAgent: () => Promise<AgentStatusSnapshot>;
 	sendLocalWol: (macAddress: string, broadcastIp?: string) => Promise<{ packetsSent: number }>;
-	scanLocalLan: () => Promise<DiscoveredLanDevice[]>;
+	scanLocalLan: (options?: { subnet?: string }) => Promise<DiscoveredLanDevice[]>;
 	pingDevices: (
 		targets: Array<{ deviceId: string; ip?: string; macAddress?: string; ports?: number[]; forceSweep?: boolean }>
 	) => Promise<Array<{ deviceId: string; ip?: string; resolvedIp?: string; online: boolean; latencyMs?: number }>>;
@@ -155,6 +183,13 @@ export interface PulseDesktopBridge {
 	updateCloudflareBinary: () => Promise<CloudflareTunnelStatusSnapshot>;
 	onCloudflareStatus: (listener: (status: CloudflareTunnelStatusSnapshot) => void) => () => void;
 	onAgentStatus: (listener: (status: AgentStatusSnapshot) => void) => () => void;
+	getUpdateStatus: () => Promise<DesktopUpdateCheckResult>;
+	checkForUpdate: () => Promise<DesktopUpdateCheckResult>;
+	installUpdate: (targetInfo?: Partial<DesktopUpdateCheckResult>) => Promise<boolean>;
+	restartApp: () => Promise<boolean>;
+	onUpdateProgress: (listener: (payload: DesktopUpdateProgress) => void) => () => void;
+	onStartupStatus: (listener: (message: string) => void) => () => void;
+	onStartupError: (listener: (message: string) => void) => () => void;
 }
 
 declare global {

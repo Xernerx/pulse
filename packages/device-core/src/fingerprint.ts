@@ -4,12 +4,12 @@ import http from 'node:http';
 import https from 'node:https';
 import os from 'node:os';
 import { promisify } from 'node:util';
-import type { DeviceOs, DeviceType, DiscoveredService } from '@xernerx/pulse-shared';
+import type { DetectionConfidence, DeviceOs, DeviceType, DiscoveredService, NetworkConnectionType } from '@xernerx/pulse-shared';
 import { checkTcpPort } from './telemetry.js';
 
 const execFileAsync = promisify(execFile);
 
-export type VendorCategory = 'apple' | 'samsung' | 'google' | 'hue' | 'router' | 'nas' | 'pc' | 'iot' | 'console' | 'printer' | 'mobile' | 'tv' | 'camera' | 'audio';
+export type VendorCategory = 'apple' | 'samsung' | 'google' | 'hue' | 'router' | 'nas' | 'pc' | 'smarthome' | 'iot' | 'console' | 'printer' | 'mobile' | 'tv' | 'media' | 'camera' | 'audio';
 
 export interface VendorLookupResult {
 	vendor?: string;
@@ -37,6 +37,7 @@ const OUI_TABLE: Record<string, { vendor: string; category: VendorCategory }> = 
 	'6C:40:08': { vendor: 'Apple', category: 'apple' },
 	'70:56:81': { vendor: 'Apple', category: 'apple' },
 	'78:4F:43': { vendor: 'Apple', category: 'apple' },
+	'80:BE:05': { vendor: 'Apple', category: 'apple' },
 	'80:E6:50': { vendor: 'Apple', category: 'apple' },
 	'88:66:5A': { vendor: 'Apple', category: 'apple' },
 	'8C:85:90': { vendor: 'Apple', category: 'apple' },
@@ -171,12 +172,21 @@ const OUI_TABLE: Record<string, { vendor: string; category: VendorCategory }> = 
 	'44:4E:6D': { vendor: 'AVM FRITZ!Box', category: 'router' },
 	'C8:0E:14': { vendor: 'AVM FRITZ!Box', category: 'router' },
 	'DC:39:6F': { vendor: 'AVM FRITZ!Box', category: 'router' },
+	'00:5F:67': { vendor: 'TP-Link', category: 'router' },
+	'1C:3B:F3': { vendor: 'TP-Link', category: 'router' },
+	'20:23:51': { vendor: 'TP-Link', category: 'router' },
+	'30:68:93': { vendor: 'TP-Link', category: 'router' },
+	'40:ED:00': { vendor: 'TP-Link', category: 'router' },
 	'50:C7:BF': { vendor: 'TP-Link', category: 'router' },
 	'60:32:B1': { vendor: 'TP-Link', category: 'router' },
 	'98:DA:C4': { vendor: 'TP-Link', category: 'router' },
 	'B0:95:75': { vendor: 'TP-Link', category: 'router' },
 	'C0:06:C3': { vendor: 'TP-Link', category: 'router' },
 	'E8:48:B8': { vendor: 'TP-Link', category: 'router' },
+	'C0:74:AD': { vendor: 'Grandstream GWN', category: 'router' },
+	'EC:74:D7': { vendor: 'Grandstream GWN', category: 'router' },
+	'00:0B:82': { vendor: 'Grandstream', category: 'router' },
+	'18:B1:69': { vendor: 'SonicWall', category: 'router' },
 	'00:14:6C': { vendor: 'Netgear', category: 'router' },
 	'28:C6:8E': { vendor: 'Netgear', category: 'router' },
 	'A0:40:A0': { vendor: 'Netgear', category: 'router' },
@@ -226,20 +236,22 @@ const OUI_TABLE: Record<string, { vendor: string; category: VendorCategory }> = 
 	'00:1F:32': { vendor: 'Nintendo', category: 'console' },
 	'E4:70:B8': { vendor: 'Valve Steam Deck', category: 'console' },
 
-	// Smart TVs & Media Streamers
+	// Smart TVs
 	'00:E0:91': { vendor: 'LG Smart TV', category: 'tv' },
 	'14:C9:13': { vendor: 'LG Smart TV', category: 'tv' },
 	'3C:BD:D8': { vendor: 'LG Smart TV', category: 'tv' },
 	'A8:23:FE': { vendor: 'LG Smart TV', category: 'tv' },
 	'64:BC:0C': { vendor: 'LG Smart TV', category: 'tv' },
-	'00:04:4B': { vendor: 'Nvidia Shield', category: 'tv' },
-	'48:B0:2D': { vendor: 'Nvidia Shield', category: 'tv' },
-	'D8:31:34': { vendor: 'Roku', category: 'tv' },
-	'B0:A7:37': { vendor: 'Roku', category: 'tv' },
-	'FC:65:DE': { vendor: 'Amazon Fire TV', category: 'tv' },
-	'68:54:FD': { vendor: 'Amazon Fire TV', category: 'tv' },
+	// Media Streamers & Set-Top Boxes
+	'00:04:4B': { vendor: 'Nvidia Shield', category: 'media' },
+	'48:B0:2D': { vendor: 'Nvidia Shield', category: 'media' },
+	'D8:31:34': { vendor: 'Roku', category: 'media' },
+	'B0:A7:37': { vendor: 'Roku', category: 'media' },
+	'FC:65:DE': { vendor: 'Amazon Fire TV', category: 'media' },
+	'68:54:FD': { vendor: 'Amazon Fire TV', category: 'media' },
+	'38:5F:66': { vendor: 'Cisco SPVTG (TV Box)', category: 'media' },
 
-	// Smart Home / IoT
+	// IoT (Espressif / ESP)
 	'24:2F:D0': { vendor: 'Espressif / IoT', category: 'iot' },
 	'24:0A:C4': { vendor: 'Espressif (ESP32)', category: 'iot' },
 	'30:AE:A4': { vendor: 'Espressif (ESP32)', category: 'iot' },
@@ -251,15 +263,17 @@ const OUI_TABLE: Record<string, { vendor: string; category: VendorCategory }> = 
 	'EC:FA:BC': { vendor: 'Espressif (ESP)', category: 'iot' },
 	'3C:61:05': { vendor: 'Espressif (ESP32)', category: 'iot' },
 	'84:CC:A8': { vendor: 'Espressif (ESP)', category: 'iot' },
-	'E8:DB:84': { vendor: 'Shelly Smart Home', category: 'iot' },
-	'98:CD:AC': { vendor: 'Shelly Smart Home', category: 'iot' },
-	'48:55:19': { vendor: 'Shelly Smart Home', category: 'iot' },
-	'54:48:E6': { vendor: 'Aqara Smart Home', category: 'iot' },
-	'D0:73:D5': { vendor: 'LIFX', category: 'iot' },
-	'00:55:DA': { vendor: 'Nanoleaf', category: 'iot' },
-	'A4:C1:38': { vendor: 'Tuya / Smart Life', category: 'iot' },
-	'D4:A6:51': { vendor: 'Tuya / Smart Life', category: 'iot' },
-	'B0:41:1D': { vendor: 'IKEA Smart Home', category: 'iot' },
+	// Smart Home
+	'E8:DB:84': { vendor: 'Shelly Smart Home', category: 'smarthome' },
+	'98:CD:AC': { vendor: 'Shelly Smart Home', category: 'smarthome' },
+	'48:55:19': { vendor: 'Shelly Smart Home', category: 'smarthome' },
+	'54:48:E6': { vendor: 'Aqara Smart Home', category: 'smarthome' },
+	'D0:73:D5': { vendor: 'LIFX', category: 'smarthome' },
+	'00:55:DA': { vendor: 'Nanoleaf', category: 'smarthome' },
+	'A4:C1:38': { vendor: 'Tuya / Smart Life', category: 'smarthome' },
+	'D4:A6:51': { vendor: 'Tuya / Smart Life', category: 'smarthome' },
+	'B0:41:1D': { vendor: 'IKEA Smart Home', category: 'smarthome' },
+	'64:61:84': { vendor: 'VELUX', category: 'smarthome' },
 
 	// Cameras / NVR / Security
 	'EC:71:DB': { vendor: 'Reolink Camera', category: 'camera' },
@@ -283,8 +297,10 @@ const OUI_TABLE: Record<string, { vendor: string; category: VendorCategory }> = 
 	'94:9F:3E': { vendor: 'Sonos', category: 'audio' },
 	'B8:E9:37': { vendor: 'Sonos', category: 'audio' },
 	'08:DF:1F': { vendor: 'Bose', category: 'audio' },
+	'28:11:A5': { vendor: 'Bose', category: 'audio' },
 	'2C:41:A1': { vendor: 'Bose', category: 'audio' },
 	'00:05:CD': { vendor: 'Denon / Marantz', category: 'audio' },
+	'90:56:82': { vendor: 'BluOS / Bluesound', category: 'audio' },
 
 	// Printers & 3D Printers
 	'00:1B:A9': { vendor: 'Brother Printer', category: 'printer' },
@@ -298,6 +314,10 @@ const OUI_TABLE: Record<string, { vendor: string; category: VendorCategory }> = 
 
 export function lookupMacVendor(mac: string): VendorLookupResult {
 	const upper = mac.trim().toUpperCase();
+	// Synthetic locally-administered L3 placeholder MAC (routed host without observable ARP MAC)
+	if (upper.startsWith('02:00:')) {
+		return { isPrivateMac: false };
+	}
 	const prefix = upper.slice(0, 8);
 	const firstByte = Number.parseInt(upper.slice(0, 2), 16);
 	// IEEE 802 locally administered bit (bit 1 of first octet) => randomized / private Wi-Fi MAC
@@ -862,12 +882,92 @@ async function probeIcmpTtl(ip: string): Promise<number | null> {
 	}
 }
 
+interface SamsungTizenApiInfo {
+	name?: string;
+	modelName?: string;
+	os?: string;
+	networkType?: NetworkConnectionType;
+	powerState?: string;
+}
+
+async function probeSamsungTizenApi(ip: string, timeoutMs = 500): Promise<SamsungTizenApiInfo | null> {
+	return new Promise((resolve) => {
+		let settled = false;
+		const finish = (val: SamsungTizenApiInfo | null) => {
+			if (settled) return;
+			settled = true;
+			resolve(val);
+		};
+		const req = http.get(
+			{
+				hostname: ip,
+				port: 8001,
+				path: '/api/v2/',
+				timeout: timeoutMs,
+				headers: { Accept: 'application/json', 'User-Agent': 'XernerxPulse/1.0' },
+			},
+			(res) => {
+				if ((res.statusCode ?? 500) >= 400) {
+					res.resume();
+					finish(null);
+					return;
+				}
+				let body = '';
+				res.setEncoding('utf8');
+				res.on('data', (chunk: string) => {
+					body += chunk;
+					if (body.length > 16_384) res.destroy();
+				});
+				res.on('end', () => {
+					try {
+						const data = JSON.parse(body) as {
+							name?: string;
+							device?: {
+								name?: string;
+								modelName?: string;
+								OS?: string;
+								networkType?: string;
+								PowerState?: string;
+							};
+						};
+						const dev = data.device || {};
+						const rawNet = String(dev.networkType || '').toLowerCase();
+						const networkType: NetworkConnectionType | undefined =
+							rawNet === 'wireless' || rawNet.includes('wifi') || rawNet.includes('wi-fi')
+								? 'wifi'
+								: rawNet === 'wired' || rawNet.includes('eth') || rawNet.includes('lan')
+									? 'ethernet'
+									: undefined;
+						finish({
+							name: (dev.name || data.name || '').trim() || undefined,
+							modelName: (dev.modelName || '').trim() || undefined,
+							os: (dev.OS || '').trim() || undefined,
+							networkType,
+							powerState: (dev.PowerState || '').trim() || undefined,
+						});
+					} catch {
+						finish(null);
+					}
+				});
+				res.on('error', () => finish(null));
+			}
+		);
+		req.on('timeout', () => {
+			req.destroy();
+			finish(null);
+		});
+		req.on('error', () => finish(null));
+	});
+}
+
 export interface FingerprintResult {
 	hostname?: string;
 	osHint: DeviceOs;
 	osVersionHint?: string;
 	vendorHint?: string;
 	deviceTypeHint: DeviceType;
+	connectionType?: NetworkConnectionType;
+	connectionConfidence?: DetectionConfidence;
 	services: DiscoveredService[];
 }
 
@@ -900,7 +1000,7 @@ export async function fingerprintLanDevice(params: {
 	const ssh = hasPort(22);
 	const vnc = hasPort(5900);
 	const rtsp = hasPort(554);
-	const synology = hasPort(5000) || hasPort(5001);
+	const synologyPorts = hasPort(5000) && hasPort(5001);
 	const proxmox = hasPort(8006);
 	const homeAssistant = hasPort(8123);
 	const cups = hasPort(631);
@@ -924,17 +1024,19 @@ export async function fingerprintLanDevice(params: {
 		services,
 	});
 
-	// 1. Router / Gateway / Modem / AP (runs BEFORE SMB so routers running Samba stay 'router')
+	// 1. Router / Gateway / Modem / Switch / AP (runs BEFORE SMB & SSH so switches/APs stay 'router')
 	const isGateway =
 		Boolean(gatewayIp && ip === gatewayIp) ||
 		vendorInfo.category === 'router' ||
-		/\b(mymodem|fritz!?box|gateway|router|openwrt|unifi|edgerouter|mikrotik|routeros|sagemcom|technicolor|bbox|telenet|proximus|ziggo|pfsense|opnsense|asuswrt|draytek)\b/i.test(combinedText);
+		/\b(mymodem|fritz!?box|gateway|router|openwrt|unifi|edgerouter|mikrotik|routeros|sagemcom|technicolor|bbox|telenet|proximus|ziggo|pfsense|opnsense|asuswrt|draytek|gwn\s*project|grandstream|omada|tp-?link|tl-sg\d+|sonicwall|access\s*point|managed\s*switch)\b/i.test(
+			combinedText
+		);
 	if (isGateway) {
 		const routerLabel =
 			primaryHttpTitle && !/^mymodem$/i.test(primaryHttpTitle)
 				? primaryHttpTitle
 				: vendorInfo.vendor && !/router|modem/i.test(vendorInfo.vendor)
-					? `${vendorInfo.vendor} (Router)`
+					? `${vendorInfo.vendor} (Network)`
 					: 'Router / Modem';
 		return withMeta({
 			hostname: rawBestName || primaryHttpTitle || vendorInfo.vendor || 'Router / Gateway',
@@ -951,7 +1053,7 @@ export async function fingerprintLanDevice(params: {
 			hostname: !rawBestName || isHexId ? 'Philips Hue Bridge' : rawBestName,
 			osHint: 'linux',
 			osVersionHint: 'Philips Hue Bridge',
-			deviceTypeHint: 'iot',
+			deviceTypeHint: 'smarthome',
 		});
 	}
 
@@ -961,34 +1063,49 @@ export async function fingerprintLanDevice(params: {
 			hostname: ssdp?.friendlyName || `Google Nest Hub (${ip})`,
 			osHint: 'linux',
 			osVersionHint: 'Google Fuchsia (Nest Hub)',
-			deviceTypeHint: 'iot',
+			deviceTypeHint: 'smarthome',
 		});
 	}
 
 	// 4. Smart TVs & Media Streamers (Samsung Tizen, LG webOS, Google Cast / Android TV, Roku, Fire TV, Nvidia Shield)
 	if (tizenPort || /\btizen\b/i.test(combinedText) || (vendorInfo.category === 'samsung' && /\b(tv|qled|oled|frame|crystal|smart|upnp|tizen)\b/i.test(combinedText))) {
+		const tizen = tizenPort ? await probeSamsungTizenApi(ip, 550) : null;
+		const modelPart = tizen?.modelName ? `Samsung ${tizen.modelName}` : 'Samsung';
+		const osPart = tizen?.os || 'Tizen';
+		const powerPart = tizen?.powerState ? ` · ${tizen.powerState}` : '';
+		const osVersionHint = tizen?.modelName ? `${modelPart} (${osPart}${powerPart})` : `Samsung ${osPart} TV${powerPart}`;
 		return withMeta({
-			hostname: bestName || 'Samsung Smart TV',
+			hostname: tizen?.name || bestName || 'Samsung Smart TV',
 			osHint: 'linux',
-			osVersionHint: 'Samsung Tizen TV',
+			osVersionHint,
 			deviceTypeHint: 'tv',
+			...(tizen?.networkType ? { connectionType: tizen.networkType, connectionConfidence: 'verified' as DetectionConfidence } : {}),
 		});
 	}
 	if (/webos|lg\s*tv/i.test(combinedText) || vendorInfo.category === 'tv') {
 		return withMeta({
 			hostname: bestName || (vendorInfo.vendor ? `${vendorInfo.vendor} (${ip})` : `Smart TV (${ip})`),
 			osHint: 'linux',
-			osVersionHint: vendorInfo.vendor || 'Smart TV / Media',
+			osVersionHint: vendorInfo.vendor || 'Smart TV',
 			deviceTypeHint: 'tv',
+		});
+	}
+	if (vendorInfo.category === 'media' || /\b(chromecast|digibox|digicorder|nvidia\s*shield|fire\s*tv|roku|set-?top|tv\s*box)\b/i.test(combinedText)) {
+		return withMeta({
+			hostname: bestName || (vendorInfo.vendor ? `${vendorInfo.vendor} (${ip})` : `Media Player (${ip})`),
+			osHint: 'linux',
+			osVersionHint: vendorInfo.vendor || 'Media Player',
+			deviceTypeHint: 'media',
 		});
 	}
 	if (castPort || mdns?.services.has('_googlecast._tcp') || vendorInfo.category === 'google') {
 		const isNestSpeakerOrHub = /nest|home\s*mini|hub|speaker/i.test(combinedText);
+		const isActualTv = /\btv\b/i.test(combinedText) && !/apple[\s_-]*tv|fire\s*tv/i.test(combinedText);
 		return withMeta({
 			hostname: bestName || (vendorInfo.vendor ? `${vendorInfo.vendor} (${ip})` : `Google Cast (${ip})`),
 			osHint: 'linux',
-			osVersionHint: castPort || mdns?.services.has('_googlecast._tcp') ? 'Google Cast / Android TV' : 'Google / Nest',
-			deviceTypeHint: isNestSpeakerOrHub ? 'iot' : 'tv',
+			osVersionHint: castPort || mdns?.services.has('_googlecast._tcp') ? (isActualTv ? 'Google Cast / Android TV' : 'Google Cast / Media') : 'Google / Nest',
+			deviceTypeHint: isNestSpeakerOrHub ? 'smarthome' : isActualTv ? 'tv' : 'media',
 		});
 	}
 
@@ -1002,8 +1119,16 @@ export async function fingerprintLanDevice(params: {
 		});
 	}
 
-	// 6. Apple iOS / iPadOS (lockdownd :62078 is definitive even with Private Wi-Fi MAC!)
+	// 6. Apple tvOS / iOS / iPadOS (lockdownd :62078 runs on Apple TV, iPad, and iPhone — check Apple TV BEFORE iPhone!)
 	if (iosLockdown) {
+		if (/apple[\s_-]*tv/i.test(combinedText)) {
+			return withMeta({
+				hostname: bestName || `Apple TV (${ip})`,
+				osHint: 'macos',
+				osVersionHint: 'tvOS (Apple TV)',
+				deviceTypeHint: 'media',
+			});
+		}
 		const isIpad = /ipad/i.test(combinedText);
 		return withMeta({
 			hostname: bestName || (isIpad ? `iPad (${ip})` : `iPhone (${ip})`),
@@ -1013,13 +1138,24 @@ export async function fingerprintLanDevice(params: {
 		});
 	}
 
+	// 6.5. BluOS / Bose / Sonos / Denon / Marantz Network Audio (runs BEFORE Apple AirPlay so AirPlay speakers aren't tagged as macOS / Apple TV!)
+	if (vendorInfo.category === 'audio' || /\b(bluos|bluesound|lenbrook|sonos|bose|denon|marantz|heos)\b/i.test(combinedText)) {
+		const isBluOs = /\b(bluos|bluesound|lenbrook)\b/i.test(combinedText) || vendorInfo.vendor === 'BluOS / Bluesound';
+		return withMeta({
+			hostname: bestName || (vendorInfo.vendor ? `${vendorInfo.vendor} (${ip})` : `Speaker (${ip})`),
+			osHint: 'linux',
+			osVersionHint: isBluOs ? 'BluOS Audio' : vendorInfo.vendor ? `${vendorInfo.vendor} Audio` : 'Network Audio',
+			deviceTypeHint: 'audio',
+		});
+	}
+
 	// 7. Apple macOS / Apple TV / HomePod
 	if (
 		vendorInfo.category === 'apple' ||
 		afp ||
 		mdns?.services.has('_companion-link._tcp') ||
 		mdns?.services.has('_airplay._tcp') ||
-		/\b(macbook|imac|mac-?mini|mac-?studio|mac-?pro|apple-?tv|homepod)\b/i.test(combinedText)
+		/\b(macbook|imac|mac-?mini|mac-?studio|mac-?pro|apple[\s_-]*tv|homepod)\b/i.test(combinedText)
 	) {
 		if (rdp) {
 			return withMeta({
@@ -1037,17 +1173,17 @@ export async function fingerprintLanDevice(params: {
 				deviceTypeHint: 'audio',
 			});
 		}
-		const isAppleTv = /apple-?tv/i.test(combinedText) || (mdns?.services.has('_airplay._tcp') && !smb && !ssh && !afp);
+		const isAppleTv = /apple[\s_-]*tv/i.test(combinedText) || (mdns?.services.has('_airplay._tcp') && !smb && !ssh && !afp);
 		const isLaptop = /macbook/i.test(combinedText);
 		return withMeta({
 			hostname: bestName || (isAppleTv ? `Apple TV (${ip})` : `Apple Mac (${ip})`),
 			osHint: 'macos',
 			osVersionHint: isAppleTv ? 'tvOS (Apple TV)' : 'macOS (Apple)',
-			deviceTypeHint: isAppleTv ? 'tv' : isLaptop ? 'laptop' : 'desktop',
+			deviceTypeHint: isAppleTv ? 'media' : isLaptop ? 'laptop' : 'desktop',
 		});
 	}
 
-	// 8. Proxmox VE / Home Assistant / NAS / Homelab servers
+	// 8. Proxmox VE / Home Assistant / Smart Home Controllers (Duotecno, VELUX) / NAS
 	if (proxmox || /proxmox/i.test(httpServersText)) {
 		return withMeta({
 			hostname: bestName || `Proxmox (${ip})`,
@@ -1061,10 +1197,27 @@ export async function fingerprintLanDevice(params: {
 			hostname: bestName || `Home Assistant (${ip})`,
 			osHint: 'linux',
 			osVersionHint: 'Home Assistant',
-			deviceTypeHint: 'iot',
+			deviceTypeHint: 'smarthome',
 		});
 	}
-	if (synology || vendorInfo.category === 'nas' || /\b(synology|diskstation|qnap|truenas|unraid|openmediavault|mycloud|asustor)\b/i.test(combinedText)) {
+	if (/\b(duotecno|velux|loxone|niko\s*home|flexio)\b/i.test(combinedText) || vendorInfo.vendor === 'VELUX') {
+		const isDuotecno = /\bduotecno\b/i.test(combinedText);
+		const isVelux = /\bvelux\b/i.test(combinedText) || vendorInfo.vendor === 'VELUX';
+		return withMeta({
+			hostname: bestName || (isVelux ? `VELUX (${ip})` : isDuotecno ? `Duotecno (${ip})` : `Smart Home (${ip})`),
+			osHint: 'linux',
+			osVersionHint: isVelux ? 'VELUX Smart Home' : isDuotecno ? primaryHttpTitle || 'Duotecno Home Automation' : primaryHttpTitle || vendorInfo.vendor || 'Smart Home',
+			deviceTypeHint: 'smarthome',
+		});
+	}
+	const isSynologyTitle = /\b(synology|diskstation|dsm)\b/i.test(combinedText);
+	const isSynologyHeuristic = synologyPorts && !primaryHttpTitle;
+	if (
+		isSynologyTitle ||
+		isSynologyHeuristic ||
+		vendorInfo.category === 'nas' ||
+		/\b(synology|diskstation|qnap|truenas|unraid|openmediavault|mycloud|asustor)\b/i.test(combinedText)
+	) {
 		return withMeta({
 			hostname: bestName || (vendorInfo.vendor ? `${vendorInfo.vendor} NAS` : `NAS (${ip})`),
 			osHint: 'linux',
@@ -1089,32 +1242,46 @@ export async function fingerprintLanDevice(params: {
 		});
 	}
 
-	// 10. Sonos & Network Audio
-	if (vendorInfo.category === 'audio' || /\b(sonos|bose|denon|marantz|heos)\b/i.test(combinedText)) {
+	// 11. Smart Home hubs/lighting & IoT embedded panels (Espressif / Tasmota / WLED / ESPHome)
+	if (
+		vendorInfo.category === 'smarthome' ||
+		mdns?.services.has('_hap._tcp') ||
+		/\b(shelly|zigbee2mqtt|tuya|aqara|lifx|nanoleaf|govee|switchbot|homekit|tapo|matter)\b/i.test(combinedText)
+	) {
 		return withMeta({
-			hostname: bestName || (vendorInfo.vendor ? `${vendorInfo.vendor} (${ip})` : `Speaker (${ip})`),
+			hostname: bestName || (vendorInfo.vendor ? `${vendorInfo.vendor} (${ip})` : `Smart Home (${ip})`),
 			osHint: 'linux',
-			osVersionHint: vendorInfo.vendor ? `${vendorInfo.vendor} Audio` : 'Network Audio',
-			deviceTypeHint: 'audio',
+			osVersionHint: primaryHttpTitle || vendorInfo.vendor || 'Smart Home',
+			deviceTypeHint: 'smarthome',
 		});
 	}
-
-	// 11. Smart Home / IoT web panels & Espressif / Shelly / Tasmota / WLED / Aqara / Tuya
 	if (
 		vendorInfo.category === 'iot' ||
-		mdns?.services.has('_hap._tcp') ||
-		/\b(esphome|tasmota|wled|shelly|espressif|zigbee2mqtt|tuya|aqara|sonoff|lifx|nanoleaf|govee|switchbot|homekit)\b/i.test(combinedText)
+		/\b(esphome|tasmota|wled|espressif|sonoff)\b/i.test(combinedText)
 	) {
 		return withMeta({
 			hostname: bestName || (vendorInfo.vendor ? `${vendorInfo.vendor} (${ip})` : `IoT Device (${ip})`),
 			osHint: 'linux',
-			osVersionHint: primaryHttpTitle || vendorInfo.vendor || 'Smart Home / IoT',
+			osVersionHint: primaryHttpTitle || vendorInfo.vendor || 'IoT',
 			deviceTypeHint: 'iot',
 		});
 	}
 
-	// 12. Windows PC (RDP :3389, MSRPC :135, or SMB :445 with NetBIOS/non-Apple)
+	// 12. Windows PC / Windows Server (RDP :3389, MSRPC :135, or SMB :445 with NetBIOS/non-Apple)
 	if (rdp || msrpc || (smb && (netbiosName || !ssh))) {
+		const isWindowsServer =
+			/\b(iis\s*windows|windows\s*server|microsoft-iis|dc0?\d|ad0?\d|hyper-?v)\b/i.test(combinedText) ||
+			/^server([-_.\s]|$)/i.test((bestName || '').trim()) ||
+			/\bserver\b/i.test(rawBestName || '');
+		if (isWindowsServer) {
+			const hasIis = /\biis\b/i.test(combinedText);
+			return withMeta({
+				hostname: bestName || (vendorInfo.vendor ? `${vendorInfo.vendor} Server (${ip})` : `Windows Server (${ip})`),
+				osHint: 'windows',
+				osVersionHint: hasIis ? 'Windows Server (IIS)' : vendorInfo.vendor ? `Windows Server (${vendorInfo.vendor})` : 'Windows Server',
+				deviceTypeHint: 'server',
+			});
+		}
 		const isLaptop = /\b(laptop|notebook|thinkpad|xps|surface|zenbook|vivobook|spectre|blade)\b/i.test(combinedText);
 		return withMeta({
 			hostname: bestName || (vendorInfo.vendor ? `${vendorInfo.vendor} PC (${ip})` : undefined),

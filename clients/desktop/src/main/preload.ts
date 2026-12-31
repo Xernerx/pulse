@@ -23,7 +23,7 @@ const pulseDesktopApi = {
 	getAgentStatus: () => ipcRenderer.invoke('pulse:getAgentStatus'),
 	restartAgent: () => ipcRenderer.invoke('pulse:restartAgent'),
 	sendLocalWol: (macAddress: string, broadcastIp?: string) => ipcRenderer.invoke('pulse:sendLocalWol', macAddress, broadcastIp),
-	scanLocalLan: () => ipcRenderer.invoke('pulse:scanLocalLan'),
+	scanLocalLan: (options?: { subnet?: string }) => ipcRenderer.invoke('pulse:scanLocalLan', options),
 	pingDevices: (targets: Array<{ deviceId: string; ip?: string; macAddress?: string; ports?: number[]; forceSweep?: boolean }>) => ipcRenderer.invoke('pulse:pingDevices', targets),
 	pollConsoles: (targets: Array<{ deviceId: string; ip: string; consolePlatform: string }>) => ipcRenderer.invoke('pulse:pollConsoles', targets),
 	wakeConsole: (params: { ip: string; consolePlatform: string; psnCredential?: string }) => ipcRenderer.invoke('pulse:wakeConsole', params),
@@ -49,6 +49,44 @@ const pulseDesktopApi = {
 		ipcRenderer.on('pulse:agentStatus', wrapped);
 		return () => ipcRenderer.removeListener('pulse:agentStatus', wrapped);
 	},
+	getUpdateStatus: () => ipcRenderer.invoke('pulse:getUpdateStatus'),
+	checkForUpdate: () => ipcRenderer.invoke('pulse:checkForUpdate'),
+	installUpdate: (targetInfo?: Record<string, unknown>) => ipcRenderer.invoke('pulse:installUpdate', targetInfo),
+	restartApp: () => ipcRenderer.invoke('pulse:restartApp'),
+	onUpdateProgress: (listener: (payload: unknown) => void) => {
+		const wrapped = (_event: unknown, payload: unknown) => listener(payload);
+		ipcRenderer.on('pulse:updateProgress', wrapped);
+		return () => ipcRenderer.removeListener('pulse:updateProgress', wrapped);
+	},
+	onStartupStatus: (listener: (message: string) => void) => {
+		const wrapped = (_event: unknown, message: string) => listener(message);
+		ipcRenderer.on('pulse:startupStatus', wrapped);
+		return () => ipcRenderer.removeListener('pulse:startupStatus', wrapped);
+	},
+	onStartupError: (listener: (message: string) => void) => {
+		const wrapped = (_event: unknown, message: string) => listener(message);
+		ipcRenderer.on('pulse:startupError', wrapped);
+		return () => ipcRenderer.removeListener('pulse:startupError', wrapped);
+	},
 };
 
 contextBridge.exposeInMainWorld('pulseDesktop', pulseDesktopApi);
+
+// Standard Xernerx Desktop Electron bridge consumed by @xernerx/react-components (HeaderWindowControls & ThemeScript)
+contextBridge.exposeInMainWorld('electron', {
+	isXernerxDesktop: true,
+	metadata: { windowControls: 'minimal' },
+	getMetadata: async () => ({ windowControls: 'minimal' }),
+	minimize: () => ipcRenderer.invoke('pulse:windowMinimize'),
+	maximize: () => ipcRenderer.invoke('pulse:windowMaximize'),
+	isMaximized: () => ipcRenderer.invoke('pulse:windowIsMaximized'),
+	close: () => ipcRenderer.invoke('pulse:windowClose'),
+	checkForUpdate: () => ipcRenderer.invoke('pulse:checkForUpdate'),
+	installUpdate: (targetInfo?: Record<string, unknown>) => ipcRenderer.invoke('pulse:installUpdate', targetInfo),
+	onUpdateProgress: (listener: (payload: unknown) => void) => {
+		const wrapped = (_event: unknown, payload: unknown) => listener(payload);
+		ipcRenderer.on('pulse:updateProgress', wrapped);
+		return () => ipcRenderer.removeListener('pulse:updateProgress', wrapped);
+	},
+	restart: () => ipcRenderer.invoke('pulse:restartApp'),
+});

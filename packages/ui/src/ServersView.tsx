@@ -5,7 +5,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, ExternalLink, Loader2, Pencil, Plus, Server, Terminal, Trash2 } from 'lucide-react';
 import { normalizePanelUrl, resolvePanelTarget, type Device, type PanelServer, type SyncPanelServerSharesInput } from '@xernerx/pulse-shared';
-import { Badge, Button, Input, Modal } from '@xernerx/react-ui';
+import { Badge, Button, Card, Input } from '@xernerx/react-ui';
+import { Modal } from './Modal';
 
 export type PanelNavTab = 'overview' | 'projects' | 'containers' | 'files' | 'resources' | 'users' | 'settings';
 
@@ -273,7 +274,7 @@ function ServerStatusHeroRow({
 	const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '');
 
 	return (
-		<div onClick={onOpen} className="group cursor-pointer rounded-3xl px-3 py-4 -mx-3 transition hover:bg-(--foreground)/30 border-b border-(--border)/12 last:border-b-0">
+		<Card interactive onClick={onOpen} className="group cursor-pointer">
 			{/* Compact Server Identity Header */}
 			<div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-1">
 				<div className="flex min-w-0 items-center gap-2.5">
@@ -288,43 +289,46 @@ function ServerStatusHeroRow({
 				</div>
 				<div className="flex items-center gap-1">
 					{canEdit && onEdit && (
-						<button
-							type="button"
+						<Button
+							size="icon-sm"
+							variant="secondary"
+							ghost
 							title="Edit server name / domain"
 							onClick={(e) => {
 								e.stopPropagation();
 								onEdit();
 							}}
-							className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-(--text-muted) transition hover:bg-(--foreground)/50 hover:text-(--text)"
 						>
 							<Pencil className="h-3.5 w-3.5" />
-						</button>
+						</Button>
 					)}
 					{onOpenExternal && (
-						<button
-							type="button"
+						<Button
+							size="icon-sm"
+							variant="secondary"
+							ghost
 							title="Open in browser"
 							onClick={(e) => {
 								e.stopPropagation();
 								onOpenExternal();
 							}}
-							className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-(--text-muted) transition hover:bg-(--foreground)/50 hover:text-(--text)"
 						>
 							<ExternalLink className="h-3.5 w-3.5" />
-						</button>
+						</Button>
 					)}
 					{canRemove && onRemove && (
-						<button
-							type="button"
+						<Button
+							size="icon-sm"
+							variant="danger"
+							ghost
 							title="Remove server"
 							onClick={(e) => {
 								e.stopPropagation();
 								onRemove();
 							}}
-							className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-(--text-muted) transition hover:bg-(--foreground)/50 hover:text-[var(--accent-red)]"
 						>
 							<Trash2 className="h-3.5 w-3.5" />
-						</button>
+						</Button>
 					)}
 					<span className="inline-flex items-center gap-1 pl-1 text-xs font-semibold text-(--text-muted) transition group-hover:text-(--accent)">
 						Open <ChevronRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
@@ -405,7 +409,7 @@ function ServerStatusHeroRow({
 					<HeroSparkline id={`${safeId}-netout`} values={hist.length ? hist.map((p) => p.netTxBytesPerSec) : [0, 0]} color="#8b7cf6" />
 				</div>
 			</div>
-		</div>
+		</Card>
 	);
 }
 
@@ -869,15 +873,18 @@ export function ServersView({
 	// VIEW 2: Inside a selected server (pure edge-to-edge embedded Panel filling the full inset viewport)
 	if (active) {
 		return (
-			<div className="flex h-full w-full flex-col">
+			<div
+				className="flex w-full flex-col overflow-hidden"
+				style={{ height: 'calc(100dvh - 3.25rem - env(safe-area-inset-top, 0rem))' }}
+			>
 				{viewMode === 'relay' && active.cloudServer && renderRelayFallback ? (
 					<div className="min-h-0 flex-1 overflow-y-auto" style={{ padding: 'var(--ui-gap)' }}>
 						<div className="mx-auto w-full max-w-(--page-width)">{renderRelayFallback(active.cloudServer)}</div>
 					</div>
 				) : active.directUrl ? (
-					<div className="relative min-h-0 flex-1 overflow-hidden bg-transparent">
+					<div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-transparent">
 						{!canEmbedWithoutMixedContent(active.directUrl) && (
-							<div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-(--border)/15 bg-(--background)/80 px-4 py-2 text-xs text-(--text-muted)">
+							<div className="m-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-2xl border border-(--border)/15 bg-(--background)/80 px-4 py-2 text-xs text-(--text-muted)">
 								<span>
 									Browser blocks plain <code>http://</code> iframes on <code>https://</code> pages. Use Pulse Desktop, set an HTTPS Cloudflare domain, or switch to Relay mode.
 								</span>
@@ -898,7 +905,7 @@ export function ServersView({
 							key={`${active.id}:${iframeReloadNonce}`}
 							src={buildEmbedUrl(active.directUrl, iframeReloadNonce)}
 							title={`Xernerx Panel — ${active.name}`}
-							className="h-full w-full border-0 bg-transparent"
+							className="block min-h-0 w-full flex-1 border-0 bg-transparent"
 							referrerPolicy="origin"
 							allow="clipboard-read; clipboard-write"
 							onLoad={handleIframeLoad}
@@ -966,7 +973,7 @@ export function ServersView({
 					</div>
 				</div>
 			) : (
-				<div className="space-y-2">
+				<div className="space-y-3">
 					{combined.map((item) => (
 						<ServerStatusHeroRow
 							key={item.id}

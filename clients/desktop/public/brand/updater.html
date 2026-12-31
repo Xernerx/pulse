@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8" />
+		<title>Updating Xernerx Pulse</title>
+		<style>
+			* {
+				box-sizing: border-box;
+				margin: 0;
+				padding: 0;
+			}
+
+			body {
+				height: 100vh;
+				width: 100vw;
+				display: flex;
+				align-items: center;
+				justify-content: center;
+				background: transparent;
+				font-family:
+					system-ui,
+					-apple-system,
+					BlinkMacSystemFont,
+					'Segoe UI',
+					Roboto,
+					sans-serif;
+				user-select: none;
+				overflow: hidden;
+				-webkit-app-region: drag;
+			}
+
+			.card {
+				width: 380px;
+				padding: 28px 26px 24px;
+				border-radius: 24px;
+				background: rgba(14, 14, 20, 0.94);
+				border: 1px solid rgba(139, 124, 246, 0.28);
+				box-shadow:
+					0 24px 64px rgba(0, 0, 0, 0.55),
+					0 0 0 1px rgba(255, 255, 255, 0.05) inset;
+				display: flex;
+				flex-direction: column;
+				align-items: center;
+				text-align: center;
+				gap: 14px;
+			}
+
+			.icon-wrap {
+				width: 64px;
+				height: 64px;
+				border-radius: 999px;
+				display: flex;
+				align-items: center;
+				justify-content: center;
+				background: radial-gradient(circle at 30% 30%, rgba(139, 124, 246, 0.28), rgba(139, 124, 246, 0.06));
+				border: 1px solid rgba(139, 124, 246, 0.35);
+				animation: pulseGlow 2.2s ease-in-out infinite;
+			}
+
+			.icon-wrap img {
+				width: 48px;
+				height: 48px;
+				border-radius: 999px;
+				display: block;
+			}
+
+			@keyframes pulseGlow {
+				0%,
+				100% {
+					box-shadow: 0 0 0 0 rgba(139, 124, 246, 0.35);
+				}
+				50% {
+					box-shadow: 0 0 24px 4px rgba(139, 124, 246, 0.45);
+				}
+			}
+
+			.title {
+				color: #f4f4f6;
+				font-size: 16px;
+				font-weight: 700;
+				letter-spacing: -0.01em;
+			}
+
+			.status {
+				color: #b4a9ff;
+				font-size: 12.5px;
+				font-weight: 600;
+				min-height: 18px;
+			}
+
+			.error {
+				color: #fb7185;
+				font-size: 12px;
+				font-weight: 600;
+				display: none;
+			}
+
+			.bar-track {
+				width: 100%;
+				height: 6px;
+				border-radius: 999px;
+				background: rgba(255, 255, 255, 0.08);
+				overflow: hidden;
+			}
+
+			.bar-fill {
+				height: 100%;
+				width: 8%;
+				border-radius: 999px;
+				background: linear-gradient(90deg, #7c6bf2, #a89bff);
+				transition: width 180ms ease-out;
+			}
+
+			.bar-fill.indeterminate {
+				width: 45%;
+				animation: slide 1.1s ease-in-out infinite;
+			}
+
+			@keyframes slide {
+				0% {
+					transform: translateX(-110%);
+				}
+				100% {
+					transform: translateX(260%);
+				}
+			}
+		</style>
+	</head>
+	<body>
+		<div class="card">
+			<div class="icon-wrap">
+				<img src="./icon.png" alt="Xernerx Pulse" />
+			</div>
+			<div class="title">Xernerx Pulse</div>
+			<div id="status" class="status">Updating Xernerx Pulse…</div>
+			<div class="bar-track">
+				<div id="bar" class="bar-fill indeterminate"></div>
+			</div>
+			<div id="error" class="error"></div>
+		</div>
+
+		<script>
+			const statusEl = document.getElementById('status');
+			const barEl = document.getElementById('bar');
+			const errorEl = document.getElementById('error');
+
+			if (window.pulseDesktop) {
+				window.pulseDesktop.onStartupStatus?.((message) => {
+					if (statusEl && message) statusEl.textContent = message;
+				});
+				window.pulseDesktop.onStartupError?.((message) => {
+					if (errorEl && message) {
+						errorEl.textContent = message;
+						errorEl.style.display = 'block';
+					}
+				});
+				window.pulseDesktop.onUpdateProgress?.((payload) => {
+					if (!payload) return;
+					if (payload.message && statusEl) {
+						statusEl.textContent = payload.message;
+					}
+					if (barEl) {
+						if (payload.status === 'downloading') {
+							barEl.classList.remove('indeterminate');
+							barEl.style.width = Math.max(4, Math.min(99, payload.progress || 4)) + '%';
+						} else if (payload.status === 'installing' || payload.status === 'ready') {
+							barEl.classList.remove('indeterminate');
+							barEl.style.width = '100%';
+						}
+					}
+				});
+			}
+		</script>
+	</body>
+</html>

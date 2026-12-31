@@ -1,7 +1,7 @@
 /** @format */
 
 import React from 'react';
-import { Camera, Cpu, Gamepad2, Globe, HardDrive, Laptop, Monitor, Network, Plus, Printer, Radar, Router, Search, Server, Smartphone, Speaker, Tablet, Terminal, Tv, X } from 'lucide-react-native';
+import { Camera, Cast, Cpu, Gamepad2, Globe, HardDrive, Home, Laptop, Monitor, Network, Plus, Printer, Radar, Router, Search, Server, Smartphone, Speaker, Tablet, Terminal, Tv, X } from 'lucide-react-native';
 import Svg, { Rect } from 'react-native-svg';
 
 export interface IconProps {
@@ -94,9 +94,11 @@ export function DeviceTypeIcon({ type, size = 16, color, strokeWidth = 2 }: Icon
 	if (type === 'phone') return <Smartphone size={size} color={color} strokeWidth={strokeWidth} />;
 	if (type === 'tablet') return <Tablet size={size} color={color} strokeWidth={strokeWidth} />;
 	if (type === 'tv') return <Tv size={size} color={color} strokeWidth={strokeWidth} />;
+	if (type === 'media') return <Cast size={size} color={color} strokeWidth={strokeWidth} />;
 	if (type === 'printer') return <Printer size={size} color={color} strokeWidth={strokeWidth} />;
 	if (type === 'camera') return <Camera size={size} color={color} strokeWidth={strokeWidth} />;
 	if (type === 'audio') return <Speaker size={size} color={color} strokeWidth={strokeWidth} />;
+	if (type === 'smarthome') return <Home size={size} color={color} strokeWidth={strokeWidth} />;
 	if (type === 'iot') return <Cpu size={size} color={color} strokeWidth={strokeWidth} />;
 	return <Monitor size={size} color={color} strokeWidth={strokeWidth} />;
 }

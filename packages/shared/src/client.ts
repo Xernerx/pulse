@@ -188,9 +188,11 @@ export function createWolClient(options: PulseClientOptions) {
 			});
 		},
 
-		async scanSite(siteId: string): Promise<SiteScanResult> {
+		async scanSite(siteId: string, subnet?: string): Promise<SiteScanResult> {
+			const trimmed = subnet?.trim();
 			return request(`/api/sites/${encodeURIComponent(siteId)}/scan`, {
 				method: 'POST',
+				...(trimmed ? { body: JSON.stringify({ subnet: trimmed }) } : {}),
 			});
 		},
 

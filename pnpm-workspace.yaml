@@ -10,8 +10,8 @@ allowBuilds:
     esbuild: true
     mongodb-memory-server: true
 
-overrides:
-    '@xernerx/styles': 'file:./vendor/xernerx-styles-0.1.0.tgz'
-    '@xernerx/react-providers': 'file:./vendor/xernerx-react-providers-0.1.0.tgz'
-    '@xernerx/react-ui': 'file:./vendor/xernerx-react-ui-0.1.0.tgz'
-    '@xernerx/react-components': 'file:./vendor/xernerx-react-components-0.1.0.tgz'
+minimumReleaseAgeExclude:
+    - '@xernerx/react-components@0.1.2'
+    - '@xernerx/react-providers@0.1.2'
+    - '@xernerx/react-ui@0.1.0'
+    - '@xernerx/styles@0.1.0'

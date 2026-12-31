@@ -132,7 +132,15 @@ export function parsePs3WebmanCpursx(html: string, ip: string): Ps3WebmanInfo {
 		nowPlaying = 'XMB';
 	}
 
-	const isWebman = Boolean(cpuMatch || rsxMatch || fanMatch || /webman|cpursx|rsx/i.test(html));
+	const hasWebmanBrand = /\bwebman(?:\s+mod)?\b/i.test(stripped);
+	const hasPs3Endpoints = /href=["']\/(?:restart|shutdown|refresh|setup|mount|play|cpursx)\.ps3/i.test(html);
+	const hasDualTemps = Boolean(cpuMatch && rsxMatch);
+	const isWebman = Boolean(
+		hasDualTemps ||
+			(rsxMatch && (fanMatch || hasWebmanBrand)) ||
+			(hasWebmanBrand && (hasPs3Endpoints || Boolean(cpuMatch) || Boolean(fanMatch))) ||
+			hasPs3Endpoints
+	);
 
 	return {
 		ip,

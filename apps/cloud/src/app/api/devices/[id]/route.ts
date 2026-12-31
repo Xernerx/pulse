@@ -69,7 +69,13 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
 		if (data.name !== undefined) device.name = data.name;
 		if (data.hostname !== undefined) device.hostname = data.hostname;
-		if (data.deviceType !== undefined) device.deviceType = data.deviceType;
+		if (data.deviceType !== undefined) {
+			device.deviceType = data.deviceType;
+			if (data.deviceType !== 'console' && data.consolePlatform === undefined) {
+				device.consolePlatform = undefined;
+				device.psnCredential = undefined;
+			}
+		}
 		if (data.os !== undefined) device.os = data.os;
 		if (data.osVersion !== undefined) device.osVersion = data.osVersion;
 		if (data.macAddress !== undefined) device.macAddress = data.macAddress;

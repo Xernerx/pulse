@@ -11,7 +11,7 @@ import {
 import { pingTargets, scanLocalNetwork, startDiscoveryBeacon } from './discovery.js';
 import { pollConsoles, sendPs3WebmanPower, wakePlayStation } from './playstation.js';
 import { executePowerAction, PowerPolicyDeniedError } from './power.js';
-import { collectTelemetry, detectOsInfo, getPrimaryNetworkInfo } from './telemetry.js';
+import { collectTelemetry, detectCurrentNetworkFingerprint, detectLocalNetworkLinkInfo, detectOsInfo, getCachedLocalNetworkLinkInfo, getPrimaryNetworkInfo } from './telemetry.js';
 import { resolveBridgeBroadcastIp, sendMagicPacket } from './wol-sender.js';
 
 export interface DeviceAgentConfig {
@@ -229,8 +229,9 @@ export function createDeviceAgent(initialConfig: DeviceAgentConfig) {
 				const devices = await scanLocalNetwork({
 					timeoutMs: msg.timeoutMs,
 					excludeMac: netInfo?.macAddress,
+					subnet: msg.subnet,
 				});
-				log(`LAN scan discovered ${devices.length} device(s)`);
+				log(`LAN scan${msg.subnet ? ` (${msg.subnet})` : ''} discovered ${devices.length} device(s)`);
 				sendCommandResult({
 					requestId: msg.requestId,
 					ok: true,
@@ -451,10 +452,19 @@ export function createDeviceAgent(initialConfig: DeviceAgentConfig) {
 			running = true;
 
 			if (config.enableBeacon !== false) {
+				let lastKnownSsid: string | undefined;
+				void detectLocalNetworkLinkInfo(true).catch(() => {});
+				void detectCurrentNetworkFingerprint(true)
+					.then((fp) => {
+						lastKnownSsid = fp.ssid;
+					})
+					.catch(() => {});
+
 				beaconHandle = startDiscoveryBeacon(() => {
 					const osInfo = detectOsInfo();
 					const netInfo = getPrimaryNetworkInfo();
 					if (!netInfo) return null;
+					const linkInfo = getCachedLocalNetworkLinkInfo();
 					return {
 						deviceId: config.deviceId,
 						name: config.name,
@@ -464,6 +474,10 @@ export function createDeviceAgent(initialConfig: DeviceAgentConfig) {
 						osVersion: osInfo.osVersion,
 						macAddress: netInfo.macAddress,
 						lanIp: netInfo.lanIp,
+						connectionType: linkInfo.connectionType,
+						ipAssignment: linkInfo.ipAssignment,
+						dhcpServerIp: linkInfo.dhcpServerIp,
+						ssid: linkInfo.connectionType === 'wifi' ? lastKnownSsid : undefined,
 					};
 				});
 			}

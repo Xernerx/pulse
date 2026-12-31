@@ -2,3 +2,17 @@
 
 @import '@xernerx/pulse-ui/globals.css';
 @source '../../../../packages/ui/src';
+
+/* Make AppShell header draggable in frameless Electron windows while keeping interactive controls clickable */
+html.is-electron [data-xrx-header] header {
+	-webkit-app-region: drag;
+}
+
+html.is-electron [data-xrx-header] header button,
+html.is-electron [data-xrx-header] header a,
+html.is-electron [data-xrx-header] header input,
+html.is-electron [data-xrx-header] header [role='button'],
+html.is-electron [data-xrx-header] header [data-window-controls],
+html.is-electron [data-xrx-header] header [data-window-controls-collapsible] {
+	-webkit-app-region: no-drag;
+}

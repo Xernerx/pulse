@@ -1101,7 +1101,7 @@ export default function MobileDashboardScreen() {
 													<Copy size={11} color={palette.textMuted} strokeWidth={2} />
 												)}
 											</Pressable>
-											{host && ['router', 'nas', 'printer', 'camera', 'iot', 'tv'].includes(device.deviceType) && (
+											{host && ['router', 'nas', 'printer', 'camera', 'smarthome', 'iot', 'tv', 'media'].includes(device.deviceType) && (
 												<Pressable
 													onPress={() => void Linking.openURL(`http://${host}/`).catch(() => {})}
 													style={[styles.compactPill, { flexDirection: 'row', gap: 4, backgroundColor: palette.accentSoft, borderColor: palette.accentBorder }]}

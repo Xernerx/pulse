@@ -319,7 +319,13 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 	await app.register(cors, { origin: true });
 	await app.register(websocket);
 
-	const sendCommandToDevice = (device: ConnectedDevice, message: RelayServerToDeviceMessage, requestId: string): Promise<RelayCommandResultMessage> => {
+	const sendCommandToDevice = (
+		device: ConnectedDevice,
+		message: RelayServerToDeviceMessage,
+		requestId: string,
+		timeoutOverrideMs?: number
+	): Promise<RelayCommandResultMessage> => {
+		const timeout = timeoutOverrideMs ?? commandTimeoutMs;
 		return new Promise((resolve) => {
 			const timer = setTimeout(() => {
 				pendingCommands.delete(requestId);
@@ -330,7 +336,7 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 					statusCode: 504,
 					error: `Bridge/device "${device.name}" timed out`,
 				});
-			}, commandTimeoutMs);
+			}, timeout);
 
 			pendingCommands.set(requestId, { resolve, timer });
 
@@ -1013,6 +1019,8 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 			}
 
 			let lastError = 'LAN scan failed on all site bridges';
+			const scanTimeoutMs = payload.timeoutMs ?? (payload.subnet ? 22_000 : 3500);
+			const waitTimeoutMs = payload.subnet ? Math.max(scanTimeoutMs + 5_000, commandTimeoutMs) : undefined;
 			for (const bridge of candidates) {
 				const requestId = crypto.randomUUID();
 				const result = await sendCommandToDevice(
@@ -1020,9 +1028,11 @@ export async function createRelayServer(config: RelayServerConfig): Promise<{
 					{
 						type: 'command:scan',
 						requestId,
-						timeoutMs: payload.timeoutMs ?? 3500,
+						timeoutMs: scanTimeoutMs,
+						...(payload.subnet ? { subnet: payload.subnet } : {}),
 					},
-					requestId
+					requestId,
+					waitTimeoutMs
 				);
 				if (result.ok) {
 					return {

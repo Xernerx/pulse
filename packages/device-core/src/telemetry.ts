@@ -3,7 +3,18 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import { promisify } from 'node:util';
-import { computeBroadcastIp, isValidMacAddress, normalizeMacAddress, type DeviceOs, type DeviceTelemetry, type DeviceType, type NetworkFingerprint, type StorageVolume } from '@xernerx/pulse-shared';
+import {
+	computeBroadcastIp,
+	isValidMacAddress,
+	normalizeMacAddress,
+	type DeviceOs,
+	type DeviceTelemetry,
+	type DeviceType,
+	type IpAssignmentMode,
+	type NetworkConnectionType,
+	type NetworkFingerprint,
+	type StorageVolume,
+} from '@xernerx/pulse-shared';
 
 const execFileAsync = promisify(execFile);
 
@@ -462,6 +473,140 @@ async function detectGatewayMacOs(): Promise<{ gatewayIp?: string; gatewayMac?: 
 	}
 }
 
+export interface LocalNetworkLinkInfo {
+	connectionType: NetworkConnectionType;
+	ipAssignment: IpAssignmentMode;
+	dhcpServerIp?: string;
+}
+
+let cachedLinkInfo: { value: LocalNetworkLinkInfo; expiresAt: number } | null = null;
+
+function inferConnectionTypeFromIfaceName(interfaceName?: string): NetworkConnectionType {
+	if (!interfaceName) return 'unknown';
+	const lower = interfaceName.toLowerCase();
+	if (lower.includes('wi-fi') || lower.includes('wifi') || lower.includes('wlan') || lower.includes('wireless') || /^wl/.test(lower)) {
+		return 'wifi';
+	}
+	if (lower.includes('ethernet') || /^eth\d*/.test(lower) || /^enp\d*/.test(lower) || /^eno\d*/.test(lower) || /^ens\d*/.test(lower)) {
+		return 'ethernet';
+	}
+	return 'unknown';
+}
+
+export function getCachedLocalNetworkLinkInfo(): LocalNetworkLinkInfo {
+	if (cachedLinkInfo) return cachedLinkInfo.value;
+	const netInfo = getPrimaryNetworkInfo();
+	return {
+		connectionType: inferConnectionTypeFromIfaceName(netInfo?.interfaceName),
+		ipAssignment: 'unknown',
+	};
+}
+
+export async function detectLocalNetworkLinkInfo(forceRefresh = false): Promise<LocalNetworkLinkInfo> {
+	if (!forceRefresh && cachedLinkInfo && Date.now() < cachedLinkInfo.expiresAt) {
+		return cachedLinkInfo.value;
+	}
+
+	const netInfo = getPrimaryNetworkInfo();
+	const fallbackConn = inferConnectionTypeFromIfaceName(netInfo?.interfaceName);
+	let connectionType: NetworkConnectionType = fallbackConn;
+	let ipAssignment: IpAssignmentMode = 'unknown';
+	let dhcpServerIp: string | undefined;
+
+	const platform = os.platform();
+	if (netInfo) {
+		if (platform === 'win32') {
+			try {
+				const psCmd =
+					`$ip = Get-NetIPAddress -IPAddress '${netInfo.lanIp}' -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1; ` +
+					`if ($ip) { ` +
+					`$ad = Get-NetAdapter -InterfaceIndex $ip.InterfaceIndex -ErrorAction SilentlyContinue | Select-Object -First 1; ` +
+					`$cfg = Get-CimInstance Win32_NetworkAdapterConfiguration -Filter "InterfaceIndex=$($ip.InterfaceIndex)" -ErrorAction SilentlyContinue | Select-Object -First 1; ` +
+					`[pscustomobject]@{ prefixOrigin = [string]$ip.PrefixOrigin; dhcpEnabled = [bool]$cfg.DHCPEnabled; dhcpServer = [string]$cfg.DHCPServer; media = [string]$ad.PhysicalMediaType; name = [string]$ad.Name } | ConvertTo-Json -Compress ` +
+					`}`;
+				const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psCmd], {
+					timeout: 3500,
+					windowsHide: true,
+				});
+				const trimmed = stdout.trim();
+				if (trimmed.startsWith('{')) {
+					const parsed = JSON.parse(trimmed) as {
+						prefixOrigin?: string;
+						dhcpEnabled?: boolean;
+						dhcpServer?: string;
+						media?: string;
+						name?: string;
+					};
+					const mediaStr = `${parsed.media || ''} ${parsed.name || ''}`.toLowerCase();
+					if (mediaStr.includes('802.11') || mediaStr.includes('wireless') || mediaStr.includes('wi-fi') || mediaStr.includes('wifi')) {
+						connectionType = 'wifi';
+					} else if (mediaStr.includes('802.3') || mediaStr.includes('ethernet')) {
+						connectionType = 'ethernet';
+					}
+					if (parsed.prefixOrigin?.toLowerCase() === 'dhcp' || parsed.dhcpEnabled === true) {
+						ipAssignment = 'dhcp';
+					} else if (parsed.prefixOrigin?.toLowerCase() === 'manual' || parsed.dhcpEnabled === false) {
+						ipAssignment = 'static';
+					}
+					if (parsed.dhcpServer && /^\d{1,3}(\.\d{1,3}){3}$/.test(parsed.dhcpServer.trim()) && parsed.dhcpServer.trim() !== '255.255.255.255') {
+						dhcpServerIp = parsed.dhcpServer.trim();
+					}
+				}
+			} catch {
+				// keep fallback
+			}
+		} else if (platform === 'linux') {
+			try {
+				if (fs.existsSync(`/sys/class/net/${netInfo.interfaceName}/wireless`)) {
+					connectionType = 'wifi';
+				} else if (fs.existsSync(`/sys/class/net/${netInfo.interfaceName}`)) {
+					connectionType = 'ethernet';
+				}
+			} catch {}
+			try {
+				const { stdout } = await execFileAsync('ip', ['-4', 'addr', 'show', 'dev', netInfo.interfaceName], { timeout: 1500 });
+				if (/\bdynamic\b/i.test(stdout)) {
+					ipAssignment = 'dhcp';
+				} else if (stdout.includes(netInfo.lanIp)) {
+					ipAssignment = 'static';
+				}
+			} catch {}
+		} else if (platform === 'darwin') {
+			try {
+				const { stdout } = await execFileAsync('networksetup', ['-listallhardwareports'], { timeout: 1500 });
+				const blocks = stdout.split(/\n\s*\n/);
+				for (const block of blocks) {
+					if (block.includes(`Device: ${netInfo.interfaceName}`)) {
+						if (/wi-fi|airport/i.test(block)) connectionType = 'wifi';
+						else if (/ethernet|thunderbolt|usb.*lan/i.test(block)) connectionType = 'ethernet';
+						break;
+					}
+				}
+			} catch {}
+			try {
+				const { stdout } = await execFileAsync('ipconfig', ['getpacket', netInfo.interfaceName], { timeout: 1500 });
+				if (/yiaddr\s*=/.test(stdout)) {
+					ipAssignment = 'dhcp';
+					const srvMatch = /server_identifier[^=]*=\s*(\d{1,3}(?:\.\d{1,3}){3})/.exec(stdout);
+					if (srvMatch?.[1]) dhcpServerIp = srvMatch[1];
+				} else {
+					ipAssignment = 'static';
+				}
+			} catch {
+				ipAssignment = 'static';
+			}
+		}
+	}
+
+	const value: LocalNetworkLinkInfo = {
+		connectionType,
+		ipAssignment,
+		...(dhcpServerIp ? { dhcpServerIp } : {}),
+	};
+	cachedLinkInfo = { value, expiresAt: Date.now() + 60_000 };
+	return value;
+}
+
 export async function detectCurrentNetworkFingerprint(forceRefresh = false): Promise<NetworkFingerprint> {
 	if (!forceRefresh && cachedFingerprint && Date.now() < cachedFingerprint.expiresAt) {
 		return cachedFingerprint.value;
@@ -474,6 +619,8 @@ export async function detectCurrentNetworkFingerprint(forceRefresh = false): Pro
 	let gatewayIp: string | undefined;
 	let gatewayMac: string | undefined;
 	let ssid: string | undefined;
+
+	const linkInfoPromise = detectLocalNetworkLinkInfo(forceRefresh).catch(() => getCachedLocalNetworkLinkInfo());
 
 	if (platform === 'win32') {
 		const [gw, wifiSsid] = await Promise.all([detectGatewayWindows(), detectSsidWindows()]);
@@ -491,11 +638,16 @@ export async function detectCurrentNetworkFingerprint(forceRefresh = false): Pro
 		gatewayMac = gw.gatewayMac;
 	}
 
+	const linkInfo = await linkInfoPromise;
+
 	const value: NetworkFingerprint = {
 		...(gatewayMac ? { gatewayMac } : {}),
 		...(gatewayIp ? { gatewayIp } : {}),
 		...(ssid ? { ssid } : {}),
 		...(subnetCidr ? { subnetCidr } : {}),
+		...(linkInfo.connectionType !== 'unknown' ? { connectionType: linkInfo.connectionType } : {}),
+		...(linkInfo.ipAssignment !== 'unknown' ? { ipAssignment: linkInfo.ipAssignment } : {}),
+		...(linkInfo.dhcpServerIp ? { dhcpServerIp: linkInfo.dhcpServerIp } : {}),
 	};
 
 	cachedFingerprint = { value, expiresAt: Date.now() + 10_000 };

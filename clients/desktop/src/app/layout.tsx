@@ -2,7 +2,7 @@
 
 import type { Metadata } from 'next';
 import { Cascadia_Code, Fredoka } from 'next/font/google';
-import { SystemThemeSync, THEME_INIT_SCRIPT } from '@xernerx/pulse-ui';
+import { THEME_INIT_SCRIPT, ThemeScript, XernerxProvider } from '@xernerx/pulse-ui';
 import './globals.css';
 
 const fredoka = Fredoka({
@@ -34,8 +34,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 				<script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
 			</head>
 			<body className="min-h-screen antialiased">
-				<SystemThemeSync />
-				{children}
+				<ThemeScript />
+				<XernerxProvider theme={{ defaultTheme: 'system', defaultAccent: '#8b7cf6' }} sidebar={{ defaultState: 'open', persistState: true }} shortcuts refresh>
+					{children}
+				</XernerxProvider>
 			</body>
 		</html>
 	);

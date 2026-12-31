@@ -3,7 +3,19 @@ import dgram from 'node:dgram';
 import dns from 'node:dns/promises';
 import os from 'node:os';
 import { promisify } from 'node:util';
-import { isValidMacAddress, normalizeMacAddress, type DeviceOs, type DeviceType, type DiscoveredLanDevice } from '@xernerx/pulse-shared';
+import {
+	isSyntheticRoutedMac,
+	isValidMacAddress,
+	normalizeMacAddress,
+	parseIpRangeInput,
+	type DetectionConfidence,
+	type DeviceOs,
+	type DeviceType,
+	type DiscoveredLanDevice,
+	type IpAssignmentMode,
+	type NetworkConnectionType,
+	type ParsedIpRange,
+} from '@xernerx/pulse-shared';
 import { checkTcpPort, detectCurrentNetworkFingerprint, getPrimaryNetworkInfo } from './telemetry.js';
 import { discoverPlayStations, pollPs3Webman } from './playstation.js';
 import { discoverMdnsDevices, discoverSsdpDevices, fingerprintLanDevice, probeDeviceServices } from './fingerprint.js';
@@ -22,6 +34,10 @@ export interface BeaconIdentity {
 	osVersion?: string;
 	macAddress: string;
 	lanIp?: string;
+	connectionType?: NetworkConnectionType;
+	ipAssignment?: IpAssignmentMode;
+	dhcpServerIp?: string;
+	ssid?: string;
 }
 
 export function startDiscoveryBeacon(getIdentity: () => BeaconIdentity | null, port = DISCOVERY_BEACON_PORT): { close: () => void } {
@@ -62,9 +78,20 @@ export function startDiscoveryBeacon(getIdentity: () => BeaconIdentity | null, p
 	};
 }
 
-export async function discoverBeaconDevices(timeoutMs = 1500, port = DISCOVERY_BEACON_PORT): Promise<DiscoveredLanDevice[]> {
+export async function discoverBeaconDevices(
+	timeoutMs = 1500,
+	port = DISCOVERY_BEACON_PORT,
+	targets?: { broadcastIps?: string[]; unicastIps?: string[] }
+): Promise<DiscoveredLanDevice[]> {
 	const netInfo = getPrimaryNetworkInfo();
-	const broadcastIp = netInfo?.broadcastIp ?? '255.255.255.255';
+	const defaultBroadcast = netInfo?.broadcastIp ?? '255.255.255.255';
+	const broadcastIps =
+		targets?.broadcastIps && targets.broadcastIps.length > 0
+			? targets.broadcastIps
+			: defaultBroadcast !== '255.255.255.255'
+				? [defaultBroadcast, '255.255.255.255']
+				: ['255.255.255.255'];
+	const unicastIps = targets?.unicastIps ?? [];
 	const found = new Map<string, DiscoveredLanDevice>();
 
 	const socket = dgram.createSocket('udp4');
@@ -98,6 +125,8 @@ export async function discoverBeaconDevices(timeoutMs = 1500, port = DISCOVERY_B
 				if (!isValidMacAddress(data.macAddress)) return;
 
 				const mac = normalizeMacAddress(data.macAddress);
+				const connType = data.connectionType && data.connectionType !== 'unknown' ? data.connectionType : undefined;
+				const ipAssign = data.ipAssignment && data.ipAssignment !== 'unknown' ? data.ipAssignment : undefined;
 				found.set(mac, {
 					ip: data.lanIp || rinfo.address,
 					macAddress: mac,
@@ -107,6 +136,10 @@ export async function discoverBeaconDevices(timeoutMs = 1500, port = DISCOVERY_B
 					deviceTypeHint: data.deviceType,
 					osHint: data.os,
 					osVersionHint: data.osVersion,
+					...(connType ? { connectionType: connType, connectionConfidence: 'verified' as DetectionConfidence } : {}),
+					...(ipAssign ? { ipAssignment: ipAssign, ipAssignmentConfidence: 'verified' as DetectionConfidence } : {}),
+					...(data.dhcpServerIp ? { dhcpServerIp: data.dhcpServerIp } : {}),
+					...(data.ssid ? { ssid: data.ssid } : {}),
 					source: 'beacon',
 				});
 			} catch {
@@ -118,9 +151,20 @@ export async function discoverBeaconDevices(timeoutMs = 1500, port = DISCOVERY_B
 			try {
 				socket.setBroadcast(true);
 				const payload = Buffer.from(BEACON_MAGIC);
-				socket.send(payload, port, broadcastIp);
-				if (broadcastIp !== '255.255.255.255') {
-					socket.send(payload, port, '255.255.255.255');
+				for (const bcast of broadcastIps) {
+					try {
+						socket.send(payload, port, bcast);
+					} catch {
+						// ignore per-target send errors
+					}
+				}
+				for (const ip of unicastIps) {
+					if (ip === netInfo?.lanIp) continue;
+					try {
+						socket.send(payload, port, ip);
+					} catch {
+						// ignore per-target send errors
+					}
 				}
 			} catch {
 				// ignore send errors
@@ -168,10 +212,257 @@ async function resolveHostnameSafe(ip: string): Promise<string | undefined> {
 	}
 }
 
-export async function scanLocalNetwork(options?: { timeoutMs?: number; excludeMac?: string }): Promise<DiscoveredLanDevice[]> {
+function inferConnectionAndIpAssignment(input: {
+	ip: string;
+	macAddress: string;
+	hostname?: string;
+	vendorHint?: string;
+	deviceTypeHint?: DeviceType;
+	osVersionHint?: string;
+	gatewayIp?: string;
+}): {
+	connectionType?: NetworkConnectionType;
+	connectionConfidence?: DetectionConfidence;
+	ipAssignment?: IpAssignmentMode;
+	ipAssignmentConfidence?: DetectionConfidence;
+} {
+	const out: {
+		connectionType?: NetworkConnectionType;
+		connectionConfidence?: DetectionConfidence;
+		ipAssignment?: IpAssignmentMode;
+		ipAssignmentConfidence?: DetectionConfidence;
+	} = {};
+
+	const isGateway = Boolean(input.gatewayIp && input.ip === input.gatewayIp);
+	const firstOctet = Number.parseInt(input.macAddress.slice(0, 2), 16);
+	const isPrivateMac = !isSyntheticRoutedMac(input.macAddress) && !Number.isNaN(firstOctet) && (firstOctet & 0x02) !== 0;
+	const combined = `${input.hostname || ''} ${input.vendorHint || ''} ${input.osVersionHint || ''}`.toLowerCase();
+
+	if (isGateway) {
+		out.connectionType = 'ethernet';
+		out.connectionConfidence = 'inferred';
+		out.ipAssignment = 'static';
+		out.ipAssignmentConfidence = 'inferred';
+		return out;
+	}
+
+	if (isPrivateMac) {
+		out.connectionType = 'wifi';
+		out.connectionConfidence = 'inferred';
+	} else if (
+		input.deviceTypeHint === 'phone' ||
+		input.deviceTypeHint === 'tablet' ||
+		/espressif|esp8266|esp32|tuya|shelly|nest\s*hub|chromecast|google\s*cast|iphone|ipad|android|extender|repeater|\bre\d{3}\b|ring\b|sonos|bose/.test(combined)
+	) {
+		out.connectionType = 'wifi';
+		out.connectionConfidence = 'inferred';
+	} else if (/philips\s*hue\s*bridge|hue\s*bridge|cisco\s*spvtg|tv\s*box/.test(combined)) {
+		out.connectionType = 'ethernet';
+		out.connectionConfidence = 'inferred';
+	}
+
+	return out;
+}
+
+function makeSyntheticRoutedMac(ip: string): string {
+	const parts = ip.split('.').map((p) => Number.parseInt(p, 10));
+	if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+		return '02:00:00:00:00:01';
+	}
+	const hex = parts.map((n) => n.toString(16).padStart(2, '0').toUpperCase());
+	return `02:00:${hex[0]}:${hex[1]}:${hex[2]}:${hex[3]}`;
+}
+
+async function runWithConcurrency<T, R>(items: T[], limit: number, worker: (item: T) => Promise<R>): Promise<R[]> {
+	if (items.length === 0) return [];
+	const results = new Array<R>(items.length);
+	let nextIdx = 0;
+	const workerCount = Math.min(limit, items.length);
+	await Promise.all(
+		Array.from({ length: workerCount }, async () => {
+			while (true) {
+				const idx = nextIdx;
+				nextIdx += 1;
+				if (idx >= items.length) break;
+				results[idx] = await worker(items[idx]!);
+			}
+		})
+	);
+	return results;
+}
+
+const CUSTOM_SCAN_QUICK_PORTS = [80, 443, 22, 445, 3389, 8080, 8443, 8001, 8008, 4050, 4060, 554, 9100, 62078];
+
+async function scanCustomIpRange(
+	parsed: ParsedIpRange,
+	options: { timeoutMs: number; excludeMac: string | null; primaryLanIp?: string }
+): Promise<DiscoveredLanDevice[]> {
+	const ipSet = new Set(parsed.ips);
+	const targetIps = parsed.ips.filter((ip) => ip !== options.primaryLanIp);
+	const deadlineAt = Date.now() + Math.max(options.timeoutMs, 12_000);
+
+	// 1. Send UDP Pulse Beacon (broadcast + unicast across the range — also warms ARP on directly attached VLANs/NICs)
+	//    and concurrently sweep target IPs via fast TCP probes + ICMP ping fallback.
+	const beaconPromise = discoverBeaconDevices(Math.min(options.timeoutMs, 2200), DISCOVERY_BEACON_PORT, {
+		broadcastIps: parsed.broadcastIps,
+		unicastIps: targetIps,
+	});
+	const netFpPromise = detectCurrentNetworkFingerprint().catch(() => null);
+
+	const liveByIp = new Map<string, { latencyMs?: number }>();
+	await runWithConcurrency(targetIps, 48, async (ip) => {
+		if (Date.now() > deadlineAt) return;
+		const tcp = await tcpProbeAny(ip, CUSTOM_SCAN_QUICK_PORTS, 260);
+		if (tcp.online) {
+			liveByIp.set(ip, { latencyMs: tcp.latencyMs });
+			return;
+		}
+		if (Date.now() > deadlineAt) return;
+		const icmp = await icmpPing(ip, 450);
+		if (icmp.online) {
+			liveByIp.set(ip, { latencyMs: icmp.latencyMs });
+		}
+	});
+
+	const [beaconDevices, netFp, arpOutput] = await Promise.all([
+		beaconPromise,
+		netFpPromise,
+		execFileAsync('arp', ['-a'], { timeout: 3000, windowsHide: true })
+			.then((res) => res.stdout)
+			.catch(() => ''),
+	]);
+
+	// Include any L2 ARP entries that fall inside the requested IP range (covers firewalled hosts on secondary NICs/VLANs)
+	const arpByIp = new Map<string, string>();
+	for (const entry of parseArpTable(arpOutput)) {
+		if (!ipSet.has(entry.ip)) continue;
+		if (options.excludeMac && entry.macAddress === options.excludeMac) continue;
+		arpByIp.set(entry.ip, entry.macAddress);
+		if (!liveByIp.has(entry.ip) && entry.ip !== options.primaryLanIp) {
+			liveByIp.set(entry.ip, {});
+		}
+	}
+
+	const merged = new Map<string, DiscoveredLanDevice>();
+	const coveredIps = new Set<string>();
+
+	for (const dev of beaconDevices) {
+		if (options.excludeMac && dev.macAddress === options.excludeMac) continue;
+		if (dev.ip && !ipSet.has(dev.ip)) continue;
+		merged.set(dev.macAddress, dev);
+		if (dev.ip) coveredIps.add(dev.ip);
+	}
+
+	await Promise.all(
+		Array.from(merged.values()).map(async (dev) => {
+			if (!dev.ip) return;
+			const { services } = await probeDeviceServices(dev.ip).catch(() => ({ services: [] }));
+			if (services.length > 0) {
+				dev.services = services;
+			}
+		})
+	);
+
+	const remainingIps = Array.from(liveByIp.keys())
+		.filter((ip) => !coveredIps.has(ip))
+		.slice(0, 128);
+
+	const enriched = await runWithConcurrency(remainingIps, 16, async (ip): Promise<DiscoveredLanDevice | null> => {
+		const realMac = arpByIp.get(ip);
+		const macAddress = realMac || makeSyntheticRoutedMac(ip);
+		if (options.excludeMac && macAddress === options.excludeMac) return null;
+		const latencyMs = liveByIp.get(ip)?.latencyMs;
+
+		const hasHttp80 = await checkTcpPort(ip, 80, 220);
+		if (hasHttp80) {
+			const ps3 = await pollPs3Webman(ip, 550);
+			if (ps3.webmanActive) {
+				return {
+					ip,
+					macAddress,
+					hostname: 'PlayStation 3',
+					kind: 'generic',
+					deviceTypeHint: 'console',
+					osHint: 'playstation',
+					osVersionHint: 'PS3 (HEN / webMAN)',
+					services: [{ protocol: 'http', port: 80, label: 'webMAN', url: `http://${ip}` }],
+					consolePlatformHint: 'ps3',
+					nowPlayingHint: ps3.nowPlaying,
+					latencyMs,
+					source: 'webman',
+				};
+			}
+		}
+
+		const dnsHostname = await resolveHostnameSafe(ip);
+		const fp = await fingerprintLanDevice({
+			ip,
+			macAddress,
+			dnsHostname,
+			gatewayIp: netFp?.gatewayIp,
+		});
+		const linkHints = inferConnectionAndIpAssignment({
+			ip,
+			macAddress,
+			hostname: fp.hostname,
+			vendorHint: fp.vendorHint,
+			deviceTypeHint: fp.deviceTypeHint,
+			osVersionHint: fp.osVersionHint,
+			gatewayIp: netFp?.gatewayIp,
+		});
+
+		return {
+			ip,
+			macAddress,
+			hostname: fp.hostname,
+			kind: 'generic',
+			deviceTypeHint: fp.deviceTypeHint,
+			osHint: fp.osHint,
+			osVersionHint: fp.osVersionHint,
+			vendorHint: fp.vendorHint,
+			...linkHints,
+			...(fp.connectionType ? { connectionType: fp.connectionType, connectionConfidence: fp.connectionConfidence } : {}),
+			services: fp.services.length > 0 ? fp.services : undefined,
+			latencyMs,
+			source: realMac ? 'arp' : 'ping',
+		};
+	});
+
+	for (const dev of enriched) {
+		if (!dev) continue;
+		merged.set(dev.macAddress, dev);
+	}
+
+	return Array.from(merged.values()).sort((a, b) => {
+		if (a.kind !== b.kind) return a.kind === 'managed' ? -1 : 1;
+		return a.ip.localeCompare(b.ip, undefined, { numeric: true });
+	});
+}
+
+export async function scanLocalNetwork(options?: { timeoutMs?: number; excludeMac?: string; subnet?: string }): Promise<DiscoveredLanDevice[]> {
 	const timeoutMs = options?.timeoutMs ?? 2000;
 	const excludeMac = options?.excludeMac ? normalizeMacAddress(options.excludeMac) : null;
 	const primaryNet = getPrimaryNetworkInfo();
+	const trimmedSubnet = options?.subnet?.trim();
+	let customFilterIps: Set<string> | null = null;
+
+	if (trimmedSubnet) {
+		const parsed = parseIpRangeInput(trimmedSubnet);
+		if (!parsed.ok) {
+			throw new Error(parsed.error);
+		}
+		const primaryParts = primaryNet?.lanIp?.split('.');
+		const primarySlash24 = primaryParts && primaryParts.length === 4 ? `${primaryParts[0]}.${primaryParts[1]}.${primaryParts[2]}` : null;
+		const isExactLocalSlash24 = Boolean(parsed.isSingleSlash24 && primarySlash24 && parsed.slash24Prefix === primarySlash24);
+		if (!isExactLocalSlash24) {
+			return scanCustomIpRange(parsed, {
+				timeoutMs: Math.max(timeoutMs, 18_000),
+				excludeMac,
+				primaryLanIp: primaryNet?.lanIp,
+			});
+		}
+		customFilterIps = new Set(parsed.ips);
+	}
 
 	const [beaconDevices, psDdpList, ssdpMap, mdnsMap, netFp] = await Promise.all([
 		discoverBeaconDevices(Math.min(timeoutMs, 1800)),
@@ -190,6 +481,7 @@ export async function scanLocalNetwork(options?: { timeoutMs?: number; excludeMa
 
 	for (const dev of beaconDevices) {
 		if (excludeMac && dev.macAddress === excludeMac) continue;
+		if (customFilterIps && dev.ip && !customFilterIps.has(dev.ip)) continue;
 		merged.set(dev.macAddress, dev);
 	}
 
@@ -204,7 +496,9 @@ export async function scanLocalNetwork(options?: { timeoutMs?: number; excludeMa
 		})
 	);
 
-	const arpEntries = parseArpTable(arpOutput).filter((e) => !merged.has(e.macAddress) && (!excludeMac || e.macAddress !== excludeMac));
+	const arpEntries = parseArpTable(arpOutput).filter(
+		(e) => !merged.has(e.macAddress) && (!excludeMac || e.macAddress !== excludeMac) && (!customFilterIps || customFilterIps.has(e.ip))
+	);
 
 	const limited = arpEntries.slice(0, 64);
 	const enriched = await Promise.all(
@@ -255,6 +549,15 @@ export async function scanLocalNetwork(options?: { timeoutMs?: number; excludeMa
 				ssdp: ssdpMap.get(entry.ip),
 				mdns: mdnsMap.get(entry.ip),
 			});
+			const linkHints = inferConnectionAndIpAssignment({
+				ip: entry.ip,
+				macAddress: entry.macAddress,
+				hostname: fp.hostname,
+				vendorHint: fp.vendorHint,
+				deviceTypeHint: fp.deviceTypeHint,
+				osVersionHint: fp.osVersionHint,
+				gatewayIp: netFp?.gatewayIp,
+			});
 			return {
 				ip: entry.ip,
 				macAddress: entry.macAddress,
@@ -264,6 +567,8 @@ export async function scanLocalNetwork(options?: { timeoutMs?: number; excludeMa
 				osHint: fp.osHint,
 				osVersionHint: fp.osVersionHint,
 				vendorHint: fp.vendorHint,
+				...linkHints,
+				...(fp.connectionType ? { connectionType: fp.connectionType, connectionConfidence: fp.connectionConfidence } : {}),
 				services: fp.services.length > 0 ? fp.services : undefined,
 				source: 'arp',
 			};
@@ -382,12 +687,13 @@ export async function resolveMacToIpMap(macAddresses: string[], options?: { forc
 	return resolved;
 }
 
-async function icmpPing(ip: string): Promise<{ online: boolean; latencyMs?: number }> {
+async function icmpPing(ip: string, timeoutMs = 800): Promise<{ online: boolean; latencyMs?: number }> {
 	const start = Date.now();
 	const isWin = os.platform() === 'win32';
-	const args = isWin ? ['-n', '1', '-w', '800', ip] : ['-c', '1', '-W', '1', ip];
+	const winWait = Math.max(200, Math.min(2000, Math.round(timeoutMs)));
+	const args = isWin ? ['-n', '1', '-w', String(winWait), ip] : ['-c', '1', '-W', '1', ip];
 	try {
-		const { stdout } = await execFileAsync('ping', args, { timeout: 1800, windowsHide: true });
+		const { stdout } = await execFileAsync('ping', args, { timeout: Math.max(1200, winWait + 700), windowsHide: true });
 		const out = String(stdout || '');
 		// On Windows, ping can exit 0 on "Destination host unreachable", so verify TTL= in reply
 		if (isWin && !/ttl=\d+/i.test(out)) {

@@ -18,17 +18,18 @@ import {
 	Monitor,
 	Moon,
 	Network,
-	PanelLeftClose,
-	PanelLeftOpen,
 	Plus,
 	Power,
 	Radar,
 	RefreshCw,
 	RotateCcw,
+	Search,
 	Server,
 	Shield,
 	Terminal,
 	Trash2,
+	Wifi,
+	X,
 	Zap,
 } from 'lucide-react';
 import {
@@ -36,6 +37,9 @@ import {
 	createWolClient,
 	detectSystemLocale,
 	getPasswordChecks,
+	isSyntheticRoutedMac,
+	mergeOfflineKnownDevices,
+	parseIpRangeInput,
 	type ConsolePlatform,
 	type Device,
 	type DeviceOs,
@@ -45,27 +49,51 @@ import {
 	type PanelServer,
 	type PowerAction,
 	type PulseLocale,
+	type UpdateDeviceInput,
 	type UserProfile,
 } from '@xernerx/pulse-shared';
 import {
+	Alert,
+	AppShell,
+	applyDeviceFilters,
 	Badge,
 	Button,
+	Card,
+	CommandPalette,
 	ConfirmModal,
+	DEFAULT_DEVICE_FILTERS,
+	DeviceFilterBar,
 	DeviceTile,
 	DeviceTypeIcon,
 	DownloadAppsModal,
-	HeaderSearch,
+	EditDeviceModal,
+	EmptyState,
+	extractIpv4Slash24,
+	groupDevicesBySubnet,
+	hasActiveDeviceFilters,
+	HeaderRefreshButton,
 	Input,
+	LoadingState,
+	loadSavedDeviceFilters,
 	Modal,
 	NetworkMesh,
-	PANEL_SIDEBAR_ITEMS,
-	RefreshStatusButton,
+	PageContainer,
+	saveDeviceFilters,
+	ScanExportButton,
 	Selector,
 	ServersView,
+	Tabs,
 	ToastBanner,
-	useRefreshTracker,
-	XernerxBanner,
+	Toggle,
+	useRefresh,
+	useSafeTheme,
+	useUniversalRefresh,
 	XernerxLogo,
+	XERNERX_INSET_VIEWPORT_STYLE,
+	type AppShellNavItem,
+	type CommandPaletteFilter,
+	type CommandPaletteItem,
+	type DeviceFiltersState,
 	type PanelEmbedState,
 	type PanelNavTab,
 	type PanelSidebarServer,
@@ -84,6 +112,24 @@ function formatUptime(seconds?: number): string {
 	if (days > 0) return `${days}d ${hours}h`;
 	if (hours > 0) return `${hours}h ${mins}m`;
 	return `${mins}m`;
+}
+
+function mergeRefreshedDevices(prev: Device[], incoming: Device[]): Device[] {
+	if (prev.length === 0) return incoming;
+	const prevById = new Map(prev.map((d) => [d.id, d]));
+	return incoming.map((d) => {
+		const old = prevById.get(d.id);
+		if (!old) return d;
+		if (d.kind === 'generic' || Boolean(d.consolePlatform)) {
+			return {
+				...d,
+				online: d.online || old.online,
+				lastSeenAt: d.online ? d.lastSeenAt : old.lastSeenAt || d.lastSeenAt,
+				telemetry: d.telemetry ?? old.telemetry,
+			};
+		}
+		return d;
+	});
 }
 
 export default function PulseCloudDashboard() {
@@ -106,6 +152,8 @@ export default function PulseCloudDashboard() {
 			{ value: 'phone', label: t('type.phone') },
 			{ value: 'tablet', label: t('type.tablet') },
 			{ value: 'tv', label: t('type.tv') },
+			{ value: 'media', label: t('type.media') },
+			{ value: 'smarthome', label: t('type.smarthome') },
 			{ value: 'iot', label: t('type.iot') },
 			{ value: 'printer', label: t('type.printer') },
 			{ value: 'camera', label: t('type.camera') },
@@ -157,7 +205,27 @@ export default function PulseCloudDashboard() {
 	const [networksView, setNetworksView] = useState<'mesh' | 'list'>('mesh');
 	const [searchOpen, setSearchOpen] = useState(false);
 	const [searchQuery, setSearchQuery] = useState('');
-	const [selectedSiteId, setSelectedSiteId] = useState<string>('all');
+	const [deviceFilters, setDeviceFilters] = useState<DeviceFiltersState>(DEFAULT_DEVICE_FILTERS);
+	useEffect(() => {
+		setDeviceFilters(loadSavedDeviceFilters());
+	}, []);
+	const selectedSiteId = deviceFilters.siteIds.length === 1 ? deviceFilters.siteIds[0]! : 'all';
+	const setSelectedSiteId = useCallback((siteId: string) => {
+		setDeviceFilters((prev) => {
+			const next: DeviceFiltersState = { ...prev, siteIds: siteId === 'all' || !siteId ? [] : [siteId] };
+			saveDeviceFilters(next);
+			return next;
+		});
+	}, []);
+	const updateDeviceFilters = useCallback((next: DeviceFiltersState) => {
+		setDeviceFilters(next);
+		saveDeviceFilters(next);
+	}, []);
+	const resetDeviceFilters = useCallback(() => {
+		setSearchQuery('');
+		setDeviceFilters({ ...DEFAULT_DEVICE_FILTERS });
+		saveDeviceFilters(DEFAULT_DEVICE_FILTERS);
+	}, []);
 
 	// Data
 	const [sites, setSites] = useState<NetworkSite[]>([]);
@@ -165,9 +233,8 @@ export default function PulseCloudDashboard() {
 	const [servers, setServers] = useState<PanelServer[]>([]);
 	const [panelSubTab, setPanelSubTab] = useState<PanelNavTab>('overview');
 	const [panelRefreshSignal, setPanelRefreshSignal] = useState(0);
-	const refreshTracker = useRefreshTracker();
-	const { beginTask, endTask, trackTask } = refreshTracker;
-	const pingTaskTokenRef = useRef<string | null>(null);
+	const { beginRefresh: beginTask, endRefresh: endTask, trackRefresh: trackTask, triggerRefresh } = useRefresh();
+	const { shape: themeShape } = useSafeTheme();
 	const scanTaskTokenRef = useRef<string | null>(null);
 	const panelReloadTaskTokenRef = useRef<string | null>(null);
 	const [selectedPanelServerId, setSelectedPanelServerId] = useState<string | null>(null);
@@ -180,6 +247,7 @@ export default function PulseCloudDashboard() {
 		canManageSettings: true,
 	});
 	const [loadingData, setLoadingData] = useState(false);
+	const [initialLoaded, setInitialLoaded] = useState(false);
 	const [toast, setToast] = useState<{ type: 'ok' | 'err' | 'pending'; text: string } | null>(null);
 	const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const [pendingActions, setPendingActions] = useState<Record<string, { action: 'wake' | PowerAction; name: string; phase: 'starting' | 'rebooting'; startedAt: number }>>({});
@@ -196,6 +264,7 @@ export default function PulseCloudDashboard() {
 
 	// Modals
 	const [showDownloads, setShowDownloads] = useState(false);
+	const [editingDevice, setEditingDevice] = useState<Device | null>(null);
 	const [showAddSite, setShowAddSite] = useState(false);
 	const [newSiteName, setNewSiteName] = useState('');
 	const [newSiteSubnet, setNewSiteSubnet] = useState('');
@@ -216,6 +285,8 @@ export default function PulseCloudDashboard() {
 
 	// Scanner tab
 	const [scanSiteId, setScanSiteId] = useState('');
+	const [scanSubnet, setScanSubnet] = useState('');
+	const [lastScannedSubnet, setLastScannedSubnet] = useState<string | null>(null);
 	const [scanning, setScanning] = useState(false);
 	const [scanResults, setScanResults] = useState<DiscoveredLanDevice[]>([]);
 
@@ -361,65 +432,62 @@ export default function PulseCloudDashboard() {
 		return () => clearInterval(timer);
 	}, [pendingActions, showToast, t]);
 
-	const pingGenericDevicesViaMesh = useCallback(async (list: Device[]) => {
-		const bySite = new Map<string, string[]>();
-		for (const d of list) {
-			if (d.kind !== 'generic' || d.consolePlatform) continue;
-			if (!d.lanIp && !d.tailscaleIp && !d.macAddress) continue;
-			const arr = bySite.get(d.siteId) ?? [];
-			arr.push(d.id);
-			bySite.set(d.siteId, arr);
-		}
-		if (bySite.size === 0) return;
-
-		const batches = await Promise.all(
-			Array.from(bySite.entries()).map(async ([siteId, ids]) => {
-				try {
-					const res = await clientRef.current.pingSite(siteId, ids);
-					return res.results;
-				} catch {
-					return [];
-				}
-			})
-		);
-
-		const allResults = batches.flat();
-		if (allResults.length === 0) return;
-		const byId = new Map(allResults.map((r) => [r.deviceId, r]));
-		const now = new Date().toISOString();
-
-		setPingMsMap((prev) => {
-			const next = { ...prev };
-			for (const r of allResults) {
-				next[r.deviceId] = r.online ? r.latencyMs : undefined;
+	const pingGenericDevicesViaMesh = useCallback(
+		async (list: Device[], opts?: { track?: boolean }) => {
+			const bySite = new Map<string, string[]>();
+			for (const d of list) {
+				if (d.kind !== 'generic' || d.consolePlatform) continue;
+				if (!d.lanIp && !d.tailscaleIp && !d.macAddress) continue;
+				const arr = bySite.get(d.siteId) ?? [];
+				arr.push(d.id);
+				bySite.set(d.siteId, arr);
 			}
-			return next;
-		});
+			if (bySite.size === 0) return;
 
-		setDevices((prev) =>
-			prev.map((d) => {
-				const r = byId.get(d.id);
-				if (!r) return d;
-				return {
-					...d,
-					online: r.online,
-					lanIp: r.resolvedIp || d.lanIp,
-					lastSeenAt: r.online ? now : d.lastSeenAt,
-				};
-			})
-		);
-	}, []);
+			const trackToken = opts?.track ? beginTask(locale === 'nl' ? 'Apparaten pingen' : 'Pinging devices') : null;
+			try {
+				const batches = await Promise.all(
+					Array.from(bySite.entries()).map(async ([siteId, ids]) => {
+						try {
+							const res = await clientRef.current.pingSite(siteId, ids);
+							return res.results;
+						} catch {
+							return [];
+						}
+					})
+				);
 
-	const pingingAny = Object.values(pingingIds).some(Boolean);
-	useEffect(() => {
-		const isNl = locale === 'nl';
-		if (pingingAny && !pingTaskTokenRef.current) {
-			pingTaskTokenRef.current = beginTask(isNl ? 'Apparaten pingen' : 'Pinging devices');
-		} else if (!pingingAny && pingTaskTokenRef.current) {
-			endTask(pingTaskTokenRef.current);
-			pingTaskTokenRef.current = null;
-		}
-	}, [pingingAny, locale, beginTask, endTask]);
+				const allResults = batches.flat();
+				if (allResults.length === 0) return;
+				const byId = new Map(allResults.map((r) => [r.deviceId, r]));
+				const now = new Date().toISOString();
+
+				setPingMsMap((prev) => {
+					const next = { ...prev };
+					for (const r of allResults) {
+						next[r.deviceId] = r.online ? r.latencyMs : undefined;
+					}
+					return next;
+				});
+
+				setDevices((prev) =>
+					prev.map((d) => {
+						const r = byId.get(d.id);
+						if (!r) return d;
+						return {
+							...d,
+							online: r.online,
+							lanIp: r.resolvedIp || d.lanIp,
+							lastSeenAt: r.online ? now : d.lastSeenAt,
+						};
+					})
+				);
+			} finally {
+				if (trackToken) endTask(trackToken);
+			}
+		},
+		[beginTask, endTask, locale]
+	);
 
 	useEffect(() => {
 		const isNl = locale === 'nl';
@@ -431,65 +499,96 @@ export default function PulseCloudDashboard() {
 		}
 	}, [scanning, locale, beginTask, endTask]);
 
-	const refreshData = useCallback(async () => {
-		const isNl = locale === 'nl';
-		setLoadingData(true);
-		try {
-			const [sitesRes, devicesRes, serversRes] = await Promise.all([
-				trackTask(() => clientRef.current.listSites(), isNl ? 'Netwerken synchroniseren' : 'Syncing networks'),
-				trackTask(() => clientRef.current.listDevices(), isNl ? 'Apparaten synchroniseren' : 'Syncing devices'),
-				trackTask(() => clientRef.current.listServers().catch(() => ({ servers: [] as PanelServer[] })), isNl ? 'Panel servers synchroniseren' : 'Syncing Panel servers'),
-			]);
-			setSites(sitesRes.sites);
-			setDevices(devicesRes.devices);
-			setServers(serversRes.servers);
-			if (sitesRes.sites.length > 0) {
-				setNewDevSiteId((prev) => prev || sitesRes.sites[0]!.id);
-				setScanSiteId((prev) => prev || sitesRes.sites[0]!.id);
-			}
-			// Check generic LAN devices (Chromecast, Hue, Routers, Extenders, etc.) via each site's online mesh bridge
-			void pingGenericDevicesViaMesh(devicesRes.devices);
-			// Poll any PlayStation / console devices via their site's online bridge
-			const consoles = devicesRes.devices.filter((d) => Boolean(d.consolePlatform && d.lanIp));
-			if (consoles.length > 0) {
-				void Promise.all(
-					consoles.map(async (cd) => {
-						try {
-							const res = await clientRef.current.pollConsole(cd.id);
-							return { id: cd.id, res };
-						} catch {
-							return null;
-						}
-					})
-				).then((results) => {
-					const byId = new Map(results.filter((x): x is NonNullable<typeof x> => Boolean(x)).map((x) => [x.id, x.res]));
-					if (byId.size === 0) return;
-					const now = new Date().toISOString();
-					setDevices((prev) =>
-						prev.map((d) => {
-							const r = byId.get(d.id);
-							if (!r) return d;
-							return {
-								...d,
-								online: r.online,
-								lastSeenAt: r.online ? now : d.lastSeenAt,
-								telemetry: {
-									...(d.telemetry ?? { cpuPercent: 0, ramPercent: 0, ramUsedMb: 0, ramTotalMb: 0, uptimeSeconds: 0, os: 'playstation' as const, timestamp: now }),
-									...(r.telemetry ?? {}),
-									consoleState: r.consoleState,
-									timestamp: now,
-								},
-							};
+	const refreshData = useCallback(
+		async (opts?: { silent?: boolean }) => {
+			const isNl = locale === 'nl';
+			const isInitialEmpty = !opts?.silent && devicesRef.current.length === 0;
+			if (isInitialEmpty) setLoadingData(true);
+			try {
+				const [sitesRes, devicesRes, serversRes] = await Promise.all([
+					trackTask(() => clientRef.current.listSites(), isNl ? 'Netwerken synchroniseren' : 'Syncing networks'),
+					trackTask(() => clientRef.current.listDevices(), isNl ? 'Apparaten synchroniseren' : 'Syncing devices'),
+					trackTask(() => clientRef.current.listServers().catch(() => ({ servers: [] as PanelServer[] })), isNl ? 'Panel servers synchroniseren' : 'Syncing Panel servers'),
+				]);
+				setSites(sitesRes.sites);
+				setDevices((prev) => mergeRefreshedDevices(prev, devicesRes.devices));
+				setServers(serversRes.servers);
+				setInitialLoaded(true);
+				if (isInitialEmpty) setLoadingData(false);
+				if (sitesRes.sites.length > 0) {
+					setNewDevSiteId((prev) => prev || sitesRes.sites[0]!.id);
+					setScanSiteId((prev) => prev || sitesRes.sites[0]!.id);
+				}
+				// Check generic LAN devices (Chromecast, Hue, Routers, Extenders, etc.) via each site's online mesh bridge
+				await pingGenericDevicesViaMesh(devicesRes.devices, { track: Boolean(opts?.silent) });
+				// Poll any PlayStation / console devices via their site's online bridge
+				const consoles = devicesRes.devices.filter((d) => Boolean(d.consolePlatform && d.lanIp));
+				if (consoles.length > 0) {
+					void Promise.all(
+						consoles.map(async (cd) => {
+							try {
+								const res = await clientRef.current.pollConsole(cd.id);
+								return { id: cd.id, res };
+							} catch {
+								return null;
+							}
 						})
-					);
-				});
+					).then((results) => {
+						const byId = new Map(results.filter((x): x is NonNullable<typeof x> => Boolean(x)).map((x) => [x.id, x.res]));
+						if (byId.size === 0) return;
+						const now = new Date().toISOString();
+						setDevices((prev) =>
+							prev.map((d) => {
+								const r = byId.get(d.id);
+								if (!r) return d;
+								return {
+									...d,
+									online: r.online,
+									lastSeenAt: r.online ? now : d.lastSeenAt,
+									telemetry: {
+										...(d.telemetry ?? { cpuPercent: 0, ramPercent: 0, ramUsedMb: 0, ramTotalMb: 0, uptimeSeconds: 0, os: 'playstation' as const, timestamp: now }),
+										...(r.telemetry ?? {}),
+										consoleState: r.consoleState,
+										timestamp: now,
+									},
+								};
+							})
+						);
+					});
+				}
+			} catch (err) {
+				setInitialLoaded(true);
+				showToast('err', err instanceof Error ? err.message : 'Failed to load data');
+			} finally {
+				if (isInitialEmpty) setLoadingData(false);
 			}
-		} catch (err) {
-			showToast('err', err instanceof Error ? err.message : 'Failed to load data');
-		} finally {
-			setLoadingData(false);
+		},
+		[locale, pingGenericDevicesViaMesh, trackTask, showToast]
+	);
+
+	useUniversalRefresh(async () => {
+		if (!user) return;
+		if (activeTab === 'servers' && selectedPanelServerId) {
+			setPanelRefreshSignal((n) => n + 1);
+			return;
 		}
-	}, [locale, pingGenericDevicesViaMesh, trackTask, showToast]);
+		if (activeTab === 'servers') {
+			setPanelRefreshSignal((n) => n + 1);
+		}
+		await refreshData({ silent: true });
+	}, Boolean(user));
+
+	useEffect(() => {
+		if (!user) return;
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.key === 'F5' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+				e.preventDefault();
+				void triggerRefresh();
+			}
+		};
+		window.addEventListener('keydown', onKeyDown);
+		return () => window.removeEventListener('keydown', onKeyDown);
+	}, [triggerRefresh, user]);
 
 	useEffect(() => {
 		devicesRef.current = devices;
@@ -646,7 +745,7 @@ export default function PulseCloudDashboard() {
 							if (!p) return d.kind === 'managed' ? { ...d, online: false } : d;
 							return {
 								...d,
-								siteId: p.siteId || d.siteId,
+								siteId: d.autoSiteSwitch ? p.siteId || d.siteId : d.siteId,
 								online: p.online,
 								roaming: Boolean(p.roaming ?? p.telemetry?.roaming),
 								appVersion: p.appVersion ?? d.appVersion,
@@ -665,7 +764,7 @@ export default function PulseCloudDashboard() {
 							d.id === p.deviceId
 								? {
 										...d,
-										siteId: p.siteId || d.siteId,
+										siteId: d.autoSiteSwitch ? p.siteId || d.siteId : d.siteId,
 										online: p.online,
 										roaming: Boolean(p.roaming ?? p.telemetry?.roaming),
 										lastSeenAt: p.lastSeenAt,
@@ -750,6 +849,8 @@ export default function PulseCloudDashboard() {
 							displayName: displayName || username,
 						});
 			window.localStorage.setItem(STORAGE_TOKEN_KEY, res.token);
+			setInitialLoaded(false);
+			setLoadingData(true);
 			setUser(res.user);
 			setPassword('');
 			const me = await clientRef.current.me();
@@ -766,6 +867,8 @@ export default function PulseCloudDashboard() {
 		window.localStorage.removeItem(STORAGE_TOKEN_KEY);
 		clientRef.current.setToken(null);
 		setUser(null);
+		setInitialLoaded(false);
+		setLoadingData(false);
 		setSites([]);
 		setDevices([]);
 		setServers([]);
@@ -982,13 +1085,32 @@ export default function PulseCloudDashboard() {
 			showToast('err', t('toast.createSiteFirst'));
 			return;
 		}
+		const trimmedSubnet = scanSubnet.trim();
+		let parsedSubnetLabel: string | null = null;
+		if (trimmedSubnet) {
+			const parsed = parseIpRangeInput(trimmedSubnet);
+			if (!parsed.ok) {
+				showToast('err', parsed.error);
+				return;
+			}
+			parsedSubnetLabel = parsed.label;
+		}
 		setScanning(true);
 		setScanResults([]);
+		setLastScannedSubnet(parsedSubnetLabel);
 		try {
-			const res = await clientRef.current.scanSite(targetSite);
-			setScanResults(res.devices);
-			// Reflect any DHCP IP updates discovered by the remote bridge
-			const ipByMac = new Map(res.devices.filter((d) => d.ip).map((d) => [d.macAddress.toUpperCase(), d.ip]));
+			const res = await clientRef.current.scanSite(targetSite, trimmedSubnet || undefined);
+			const allSavedMacs = new Set(devices.map((d) => d.macAddress.toUpperCase()));
+			const targetSiteObj = siteById.get(targetSite);
+			const matchesSiteSubnet = !parsedSubnetLabel || (targetSiteObj?.subnetCidr && parsedSubnetLabel === targetSiteObj.subnetCidr);
+			const siteDevices = matchesSiteSubnet ? devices.filter((d) => d.siteId === targetSite) : [];
+			setScanResults(mergeOfflineKnownDevices(res.devices, siteDevices, { allSavedMacs }));
+			// Reflect any DHCP IP updates discovered by the remote bridge for real MACs
+			const ipByMac = new Map(
+				res.devices
+					.filter((d) => d.ip && !isSyntheticRoutedMac(d.macAddress))
+					.map((d) => [d.macAddress.toUpperCase(), d.ip])
+			);
 			if (ipByMac.size > 0) {
 				setDevices((prev) =>
 					prev.map((d) => {
@@ -1002,6 +1124,22 @@ export default function PulseCloudDashboard() {
 		} finally {
 			setScanning(false);
 		}
+	};
+
+	const handleEditDeviceSave = async (device: Device, patch: UpdateDeviceInput) => {
+		const res = await clientRef.current.updateDevice(device.id, patch);
+		setDevices((prev) =>
+			prev.map((d) =>
+				d.id === device.id
+					? {
+							...res.device,
+							online: d.online,
+							telemetry: d.telemetry,
+						}
+					: d
+			)
+		);
+		showToast('ok', t('toast.deviceSavedCloud', { name: res.device.name }));
 	};
 
 	const handleSaveScanned = async (item: DiscoveredLanDevice) => {
@@ -1046,47 +1184,22 @@ export default function PulseCloudDashboard() {
 
 	const siteById = useMemo(() => new Map(sites.map((s) => [s.id, s])), [sites]);
 
-	const visibleDevices = useMemo(() => {
-		const tokens = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
-		return devices.filter((d) => {
-			if (selectedSiteId !== 'all' && d.siteId !== selectedSiteId) return false;
-			if (tokens.length === 0) return true;
-			const siteName = (siteById.get(d.siteId)?.name || '').toLowerCase();
-			return tokens.every((tok) => {
-				if (tok.startsWith('site:')) return siteName.includes(tok.slice(5));
-				if (tok.startsWith('type:')) return d.deviceType.toLowerCase().includes(tok.slice(5));
-				if (tok.startsWith('os:')) return `${d.os} ${d.osVersion || ''}`.toLowerCase().includes(tok.slice(3));
-				const hay = `${d.name} ${d.hostname || ''} ${d.macAddress} ${d.lanIp || ''} ${d.os} ${d.osVersion || ''} ${d.deviceType} ${siteName}`.toLowerCase();
-				return hay.includes(tok);
-			});
-		});
-	}, [devices, selectedSiteId, searchQuery, siteById]);
-
-	const headerIconBtn =
-		'flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-(--border)/15 bg-(--foreground)/50 text-(--text-muted) transition-all hover:border-(--accent)/40 hover:bg-(--accent)/20 hover:text-(--accent)';
-
-	const suiteBodyStyle: React.CSSProperties = {
-		background:
-			'radial-gradient(circle at 50% 15%, color-mix(in srgb, var(--accent) 30%, var(--foreground)) 0%, var(--foreground) 75%), linear-gradient(135deg, color-mix(in srgb, var(--accent) 20%, var(--foreground)) 0%, var(--foreground) 50%, color-mix(in srgb, var(--accent) 20%, var(--foreground)) 100%)',
-	};
+	const visibleDevices = useMemo(() => applyDeviceFilters(devices, deviceFilters, searchQuery, siteById), [devices, deviceFilters, searchQuery, siteById]);
 
 	if (!authReady) {
 		return (
 			<div className="flex min-h-screen items-center justify-center bg-(--background)">
-				<div className="flex items-center gap-3 rounded-full border border-(--border)/10 bg-(--foreground)/40 px-5 py-3 text-sm text-(--text-muted) backdrop-blur-md">
-					<Activity className="h-4 w-4 animate-pulse text-(--accent)" />
-					<span>{t('common.loading')}</span>
-				</div>
+				<LoadingState label={t('common.loading')} />
 			</div>
 		);
 	}
 
 	if (!user) {
 		return (
-			<div className="relative flex min-h-screen items-center justify-center p-4" style={suiteBodyStyle}>
-				<div className="w-full max-w-md rounded-3xl border border-(--accent)/30 bg-(--background)/75 p-8 shadow-[0_0_40px_color-mix(in_srgb,var(--accent)_18%,transparent)] backdrop-blur-xl">
+			<div className="relative flex min-h-screen items-center justify-center p-4" style={XERNERX_INSET_VIEWPORT_STYLE}>
+				<Card size="lg" variant="primary" className="w-full max-w-md bg-(--background)/75 backdrop-blur-xl">
 					<div className="mb-6 flex items-center gap-3.5">
-						<div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-(--accent)/30 bg-(--accent)/12 text-(--accent)">
+						<div className="flex h-12 w-12 items-center justify-center rounded-[0.875rem] [corner-shape:squircle] border border-(--accent)/30 bg-(--accent)/12 text-(--accent)">
 							<XernerxLogo className="h-7 w-7" />
 						</div>
 						<div>
@@ -1095,25 +1208,17 @@ export default function PulseCloudDashboard() {
 						</div>
 					</div>
 
-					<div className="mb-6 grid grid-cols-2 rounded-2xl border border-(--border)/10 bg-(--foreground)/60 p-1 text-sm">
-						<button
-							type="button"
-							onClick={() => setAuthMode('login')}
-							className={`cursor-pointer rounded-xl py-2 font-semibold transition ${
-								authMode === 'login' ? 'bg-(--accent) text-(--accent-contrast) shadow-sm' : 'text-(--text-muted) hover:text-(--text)'
-							}`}
-						>
-							{t('common.login')}
-						</button>
-						<button
-							type="button"
-							onClick={() => setAuthMode('register')}
-							className={`cursor-pointer rounded-xl py-2 font-semibold transition ${
-								authMode === 'register' ? 'bg-(--accent) text-(--accent-contrast) shadow-sm' : 'text-(--text-muted) hover:text-(--text)'
-							}`}
-						>
-							{t('common.register')}
-						</button>
+					<div className="mb-6">
+						<Tabs
+							fullWidth
+							size="sm"
+							activeTab={authMode}
+							onChange={(id) => setAuthMode(id as 'login' | 'register')}
+							tabs={[
+								{ id: 'login', label: t('common.login') },
+								{ id: 'register', label: t('common.register') },
+							]}
+						/>
 					</div>
 
 					<form onSubmit={handleAuthSubmit} className="space-y-4">
@@ -1131,7 +1236,7 @@ export default function PulseCloudDashboard() {
 
 						<div>
 							<label className="mb-1.5 block text-xs font-semibold text-(--text-muted)">{t('modal.passwordLabel')}</label>
-							<Input type="password" required minLength={authMode === 'register' ? 8 : 1} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
+							<Input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
 							{authMode === 'register' &&
 								(() => {
 									const pw = getPasswordChecks(password);
@@ -1162,35 +1267,40 @@ export default function PulseCloudDashboard() {
 						</div>
 
 						{authMode === 'register' && (
-							<label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-(--border)/12 bg-(--background)/45 px-3 py-2.5 text-xs text-(--text-muted)">
-								<input type="checkbox" checked={acceptedTerms} onChange={(e) => setAcceptedTerms(e.target.checked)} className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-(--accent)" />
-								<span className="leading-relaxed">
-									{t('legal.registerConsent')}{' '}
-									<a
-										href="https://xernerx.com/terms"
-										target="_blank"
-										rel="noopener noreferrer"
-										className="font-semibold text-(--text) underline decoration-(--border)/40 underline-offset-2 transition hover:text-(--accent)"
-									>
-										{t('legal.terms')}
-									</a>{' '}
-									{t('legal.and')}{' '}
-									<a
-										href="https://xernerx.com/privacy"
-										target="_blank"
-										rel="noopener noreferrer"
-										className="font-semibold text-(--text) underline decoration-(--border)/40 underline-offset-2 transition hover:text-(--accent)"
-									>
-										{t('legal.privacy')}
-									</a>
-									.
-								</span>
-							</label>
+							<Toggle
+								variant="check"
+								card
+								checked={acceptedTerms}
+								onCheckedChange={setAcceptedTerms}
+								label={
+									<span className="text-xs leading-relaxed font-normal text-(--text-muted)">
+										{t('legal.registerConsent')}{' '}
+										<a
+											href="https://xernerx.com/terms"
+											target="_blank"
+											rel="noopener noreferrer"
+											onClick={(e) => e.stopPropagation()}
+											className="font-semibold text-(--text) underline decoration-(--border)/40 underline-offset-2 transition hover:text-(--accent)"
+										>
+											{t('legal.terms')}
+										</a>{' '}
+										{t('legal.and')}{' '}
+										<a
+											href="https://xernerx.com/privacy"
+											target="_blank"
+											rel="noopener noreferrer"
+											onClick={(e) => e.stopPropagation()}
+											className="font-semibold text-(--text) underline decoration-(--border)/40 underline-offset-2 transition hover:text-(--accent)"
+										>
+											{t('legal.privacy')}
+										</a>
+										.
+									</span>
+								}
+							/>
 						)}
 
-						{authError && (
-							<div className="rounded-2xl border border-[var(--accent-red)]/35 bg-[var(--accent-red)]/12 px-4 py-2.5 text-xs font-medium text-[var(--accent-red)]">{authError}</div>
-						)}
+						{authError && <Alert variant="danger">{authError}</Alert>}
 
 						<Button type="submit" loading={authLoading} className="w-full" size="lg">
 							{authLoading ? t('modal.connectingSyncing') : authMode === 'login' ? t('modal.loginSubmit') : t('modal.registerSubmit')}
@@ -1198,14 +1308,10 @@ export default function PulseCloudDashboard() {
 					</form>
 
 					<div className="mt-5 space-y-3 border-t border-(--border)/10 pt-4 text-center">
-						<button
-							type="button"
-							onClick={() => setShowDownloads(true)}
-							className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-(--border)/15 bg-(--background)/55 px-4 py-2 text-xs font-semibold text-(--text-muted) transition hover:border-(--accent)/45 hover:bg-(--accent)/15 hover:text-(--text)"
-						>
+						<Button variant="secondary" size="sm" onClick={() => setShowDownloads(true)}>
 							<Download className="h-3.5 w-3.5 text-(--accent)" />
 							<span>{t('header.downloadApps')}</span>
-						</button>
+						</Button>
 						<div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[10.5px] text-(--text-muted)">
 							<a href="https://xernerx.com/terms" target="_blank" rel="noopener noreferrer" className="transition hover:text-(--text)">
 								{t('legal.termsShort')}
@@ -1228,250 +1334,249 @@ export default function PulseCloudDashboard() {
 							</a>
 						</div>
 					</div>
-				</div>
+				</Card>
 
-				<DownloadAppsModal open={showDownloads} onClose={() => setShowDownloads(false)} t={t} />
+				<EditDeviceModal
+				device={editingDevice}
+				sites={sites}
+				deviceTypeOptions={deviceTypeOptions}
+				osOptions={osOptions}
+				onClose={() => setEditingDevice(null)}
+				onSave={handleEditDeviceSave}
+				locale={locale}
+				t={t}
+			/>
+
+			<DownloadAppsModal open={showDownloads} onClose={() => setShowDownloads(false)} t={t} />
 			</div>
 		);
 	}
 
-	const navItems: Array<{ id: ActiveTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-		{ id: 'devices', label: t('nav.devices'), icon: Monitor },
-		{ id: 'servers', label: t('nav.servers'), icon: Server },
-		{ id: 'networks', label: t('nav.networks'), icon: Network },
-		{ id: 'scanner', label: t('nav.scanner'), icon: Radar },
+	const isNl = locale === 'nl';
+	const isViewingPanel = activeTab === 'servers' && Boolean(selectedPanelServerId);
+	const hasActiveSearchFilter = hasActiveDeviceFilters(deviceFilters, searchQuery);
+
+	const idleRefreshTitle = isViewingPanel ? (isNl ? `${selectedPanelServerName || 'Panel'} herladen` : `Reload ${selectedPanelServerName || 'Panel'}`) : t('header.refreshCloud');
+
+	const effectiveSidebarServers =
+		sidebarPanelServers.length > 0 ? sidebarPanelServers : selectedPanelServerId && selectedPanelServerName ? [{ id: selectedPanelServerId, name: selectedPanelServerName, online: true }] : [];
+
+	const navItems: AppShellNavItem[] = [
+		{ id: 'devices', label: t('nav.devices'), category: t('nav.section.navigation'), icon: Monitor },
+		{
+			id: 'servers',
+			label: t('nav.servers'),
+			category: t('nav.section.navigation'),
+			icon: Server,
+			defaultExpanded: true,
+			children: effectiveSidebarServers.map((srv) => ({
+				id: `server:${srv.id}`,
+				label: srv.name,
+				badge: <span className={`h-2 w-2 rounded-full ${srv.online ? 'bg-[var(--accent-green)]' : 'bg-(--text-muted)/40'}`} />,
+				onClick: () => {
+					setActiveTab('servers');
+					setSelectedPanelServerId(srv.id);
+					setSelectedPanelServerName(srv.name);
+					setPanelSubTab('overview');
+				},
+			})),
+		},
+		{ id: 'networks', label: t('nav.networks'), category: t('nav.section.navigation'), icon: Network },
+		{ id: 'scanner', label: t('nav.scanner'), category: t('nav.section.navigation'), icon: Radar },
 	];
 
+	const paletteFilters: CommandPaletteFilter[] = [
+		{
+			id: 'site-all',
+			label: t('common.all'),
+			active: selectedSiteId === 'all' && !searchQuery.trim(),
+			count: devices.length,
+		},
+		...sites.map((s) => ({
+			id: `site:${s.id}`,
+			label: s.name,
+			icon: <Network className="h-3 w-3" />,
+			active: selectedSiteId === s.id,
+			count: devices.filter((d) => d.siteId === s.id).length,
+		})),
+		{ id: 'prefix-site', label: 'site:', prefix: 'site:' },
+		{ id: 'prefix-type', label: 'type:', prefix: 'type:' },
+		{ id: 'prefix-os', label: 'os:', prefix: 'os:' },
+	];
+
+	const paletteItems: CommandPaletteItem[] = [
+		...devices.map((d) => {
+			const siteName = siteById.get(d.siteId)?.name || t('common.cloud');
+			return {
+				id: `dev:${d.id}`,
+				label: d.name,
+				subtitle: `${siteName} • ${d.lanIp || d.macAddress}`,
+				group: t('nav.devices'),
+				keywords: [siteName, d.hostname || '', d.macAddress, d.lanIp || '', d.os, d.osVersion || '', d.deviceType, `site:${siteName}`, `type:${d.deviceType}`, `os:${d.os}`],
+				icon: <DeviceTypeIcon type={d.deviceType} className="h-4 w-4" />,
+				badge: (
+					<Badge size="sm" variant={d.online ? 'green' : 'muted'} dot>
+						{d.online ? t('common.online') : t('common.offline')}
+					</Badge>
+				),
+				onSelect: () => {
+					setSelectedSiteId(d.siteId);
+					setActiveTab('devices');
+					if (!d.online) void handleWake(d);
+				},
+			};
+		}),
+		...effectiveSidebarServers.map((srv) => ({
+			id: `srv:${srv.id}`,
+			label: srv.name,
+			subtitle: 'Xernerx Panel',
+			group: t('nav.servers'),
+			icon: <Server className="h-4 w-4" />,
+			badge: (
+				<Badge size="sm" variant={srv.online ? 'green' : 'muted'} dot>
+					{srv.online ? t('common.online') : t('common.offline')}
+				</Badge>
+			),
+			onSelect: () => {
+				setActiveTab('servers');
+				setSelectedPanelServerId(srv.id);
+				setSelectedPanelServerName(srv.name);
+				setPanelSubTab('overview');
+			},
+		})),
+		{
+			id: 'action:add-device',
+			label: t('header.addDevice'),
+			group: t('nav.section.navigation'),
+			icon: <Plus className="h-4 w-4" />,
+			onSelect: () => {
+				setActiveTab('devices');
+				if (sites.length === 0) setShowAddSite(true);
+				else setShowAddDevice(true);
+			},
+		},
+		{
+			id: 'action:add-site',
+			label: t('networks.newNetwork'),
+			group: t('nav.section.navigation'),
+			icon: <Network className="h-4 w-4" />,
+			onSelect: () => setShowAddSite(true),
+		},
+		{
+			id: 'action:scan',
+			label: t('header.scanNetwork'),
+			group: t('nav.section.navigation'),
+			icon: <Radar className="h-4 w-4" />,
+			onSelect: () => setActiveTab('scanner'),
+		},
+		{
+			id: 'action:downloads',
+			label: t('header.downloadApps'),
+			group: t('nav.section.navigation'),
+			icon: <Download className="h-4 w-4" />,
+			onSelect: () => setShowDownloads(true),
+		},
+	];
+
+	const headerIconBtnClass = (active = false) =>
+		`inline-flex h-8 w-8 items-center justify-center rounded-[0.6875rem] [corner-shape:squircle] border-0 bg-transparent p-0 transition-colors ${
+			active ? 'text-(--accent) hover:bg-(--accent)/15' : 'text-(--text-muted) hover:bg-(--accent)/15 hover:text-(--accent)'
+		}`;
+
+	const headerRight = (
+		<div className="flex items-center gap-1">
+			<Button
+				variant="unstyled"
+				focusRing="inset"
+				type="button"
+				title={t('header.scanNetwork')}
+				aria-label={t('header.scanNetwork')}
+				onClick={() => setActiveTab('scanner')}
+				className={headerIconBtnClass(activeTab === 'scanner')}
+			>
+				<Radar className="h-4 w-4 shrink-0" strokeWidth={2} />
+			</Button>
+			<Button
+				variant="unstyled"
+				focusRing="inset"
+				type="button"
+				title={t('header.addDevice')}
+				aria-label={t('header.addDevice')}
+				onClick={() => {
+					setActiveTab('devices');
+					if (sites.length === 0) setShowAddSite(true);
+					else setShowAddDevice(true);
+				}}
+				className={headerIconBtnClass()}
+			>
+				<Plus className="h-4 w-4 shrink-0" strokeWidth={2} />
+			</Button>
+			<Button
+				variant="unstyled"
+				focusRing="inset"
+				type="button"
+				title={`${t('common.search')} (Ctrl+K)`}
+				aria-label={`${t('common.search')} (Ctrl+K)`}
+				onClick={() => setSearchOpen(true)}
+				className={headerIconBtnClass(hasActiveSearchFilter)}
+			>
+				<Search className="h-4 w-4 shrink-0" strokeWidth={2} />
+			</Button>
+			<Button
+				variant="unstyled"
+				focusRing="inset"
+				type="button"
+				title={t('header.downloadApps')}
+				aria-label={t('header.downloadApps')}
+				onClick={() => setShowDownloads(true)}
+				className={headerIconBtnClass()}
+			>
+				<Download className="h-4 w-4 shrink-0" strokeWidth={2} />
+			</Button>
+			<HeaderRefreshButton
+				shape={themeShape}
+				className="data-[refreshing=false]:border-transparent! data-[refreshing=false]:bg-transparent! data-[refreshing=false]:hover:border-transparent! data-[refreshing=false]:hover:bg-(--accent)/15! data-[refreshing=false]:hover:text-(--accent)!"
+				syncingTitle={isNl ? 'Synchroniseren op achtergrond...' : 'Syncing in background...'}
+				doneTitle={isNl ? 'Bijgewerkt' : 'Up to date'}
+				idleTitle={idleRefreshTitle}
+				ariaLabel={t('common.refresh')}
+			/>
+		</div>
+	);
+
 	return (
-		<div className="flex h-screen flex-col overflow-hidden bg-(--background)">
-			{/* Seamless Xernerx Suite Top Header (identical to Desktop) */}
-			<div className="shrink-0 bg-(--background)">
-				<div className="h-[2px] w-full bg-gradient-to-r from-(--accent) via-(--hover-accent) to-(--accent)/70" />
-				<header className="flex h-13 items-center justify-between px-3.5">
-					{/* Left: Sidebar Toggle + Xernerx Pulse Brand */}
-					<div className="flex items-center gap-3">
-						<button
-							type="button"
-							aria-label={sidebarCollapsed ? t('header.sidebarOpen') : t('header.sidebarCollapse')}
-							title={sidebarCollapsed ? t('header.sidebarOpen') : t('header.sidebarCollapse')}
-							onClick={() => setSidebarCollapsed((v) => !v)}
-							className={headerIconBtn}
-						>
-							{sidebarCollapsed ? <PanelLeftOpen className="h-4 w-4" strokeWidth={2.2} /> : <PanelLeftClose className="h-4 w-4" strokeWidth={2.2} />}
-						</button>
-
-						<div className="flex items-center select-none">
-							<XernerxBanner label="PULSE" className="h-7 w-auto text-(--accent)" />
-						</div>
-					</div>
-
-					{/* Right: Quick Actions + In-Place Ctrl+K Search + Refresh */}
-					<div className="flex items-center gap-2">
-						<button
-							type="button"
-							title={t('header.scanNetwork')}
-							aria-label={t('header.scanNetwork')}
-							onClick={() => setActiveTab('scanner')}
-							className={`${headerIconBtn} ${activeTab === 'scanner' ? 'border-(--accent)/40 bg-(--accent)/20 text-(--accent)' : ''}`}
-						>
-							<Radar className="h-3.5 w-3.5" />
-						</button>
-						<button
-							type="button"
-							title={t('header.addDevice')}
-							aria-label={t('header.addDevice')}
-							onClick={() => {
-								setActiveTab('devices');
-								if (sites.length === 0) setShowAddSite(true);
-								else setShowAddDevice(true);
-							}}
-							className={headerIconBtn}
-						>
-							<Plus className="h-3.5 w-3.5" />
-						</button>
-						<HeaderSearch
-							open={searchOpen}
-							onOpenChange={setSearchOpen}
-							query={searchQuery}
-							onQueryChange={(val) => {
-								setSearchQuery(val);
-								if (val && activeTab !== 'devices') setActiveTab('devices');
-							}}
-							sites={sites}
-							devices={devices}
-							activeSiteId={selectedSiteId}
-							onSelectSite={(id) => {
-								setSelectedSiteId(id);
-								setActiveTab('devices');
-							}}
-							onAddSite={() => setShowAddSite(true)}
-							onQuickWake={(d) => void handleWake(d)}
-							t={t}
-						/>
-						<button type="button" title={t('header.downloadApps')} aria-label={t('header.downloadApps')} onClick={() => setShowDownloads(true)} className={headerIconBtn}>
-							<Download className="h-3.5 w-3.5" />
-						</button>
-						{(() => {
-							const isNl = locale === 'nl';
-							const isViewingPanel = activeTab === 'servers' && Boolean(selectedPanelServerId);
-							const idleRefreshTitle = isViewingPanel
-								? isNl
-									? `${selectedPanelServerName || 'Panel'} herladen`
-									: `Reload ${selectedPanelServerName || 'Panel'}`
-								: t('header.refreshCloud');
-
-							return (
-								<RefreshStatusButton
-									isRefreshing={refreshTracker.isRefreshing}
-									progress={refreshTracker.progress}
-									completedTasks={refreshTracker.completedTasks}
-									totalTasks={refreshTracker.totalTasks}
-									tasks={refreshTracker.tasks}
-									lastTasks={refreshTracker.lastTasks}
-									syncingTitle={isNl ? 'Synchroniseren...' : 'Syncing...'}
-									doneTitle={isNl ? 'Bijgewerkt' : 'Up to date'}
-									idleTitle={idleRefreshTitle}
-									ariaLabel={t('common.refresh')}
-									onTriggerRefresh={() => {
-										if (isViewingPanel) {
-											setPanelRefreshSignal((n) => n + 1);
-											return;
-										}
-										void refreshData();
-										if (activeTab === 'servers') setPanelRefreshSignal((n) => n + 1);
-									}}
-								/>
-							);
-						})()}
-					</div>
-				</header>
-			</div>
-
-			<div className="flex min-h-0 flex-1 overflow-hidden bg-(--background)">
-				{/* Seamless Xernerx Suite Sidebar (identical to Desktop) */}
-				<aside className={`flex shrink-0 flex-col justify-between bg-(--background) pb-3 pt-1 transition-all duration-300 ${sidebarCollapsed ? 'w-16 px-2' : 'w-60 px-3'}`}>
-					<nav className="flex flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden pt-2">
-						<div className={`mt-1 mb-1 min-w-0 transition-all duration-300 ${sidebarCollapsed ? 'flex justify-center' : 'px-3'}`}>
-							{sidebarCollapsed ? (
-								<div className="h-px w-7 bg-gradient-to-r from-transparent via-(--border)/35 to-transparent" />
-							) : (
-								<span className="block truncate text-[10px] font-bold tracking-[0.12em] uppercase text-(--text-muted)">{t('nav.section.navigation')}</span>
-							)}
-						</div>
-
-						{navItems.map((item) => {
-							const Icon = item.icon;
-							const active = activeTab === item.id;
-							return (
-								<React.Fragment key={item.id}>
-									<button
-										type="button"
-										title={item.label}
-										onClick={() => {
-											if (item.id === 'servers' && activeTab === 'servers') {
-												setSelectedPanelServerId(null);
-												setSelectedPanelServerName('');
-												setPanelSubTab('overview');
-											}
-											setActiveTab(item.id);
-										}}
-										className={`group relative flex w-full min-w-0 cursor-pointer items-center rounded-xl text-left text-[13.5px] transition-all duration-200 ${
-											active ? 'bg-(--active-accent)/50 font-semibold text-(--text) shadow-xs' : 'font-medium text-(--text-muted) hover:bg-(--foreground)/35 hover:text-(--text)'
-										} ${sidebarCollapsed ? 'justify-center px-0 py-2.5' : 'justify-start gap-3 px-3.5 py-2.5'}`}
-									>
-										{active && !sidebarCollapsed && <div className="absolute left-0 h-5 w-1 rounded-r-full bg-(--accent-readable,var(--accent))" />}
-										<Icon className={`h-4 w-4 shrink-0 transition-transform group-hover:scale-110 ${active ? 'text-(--accent)' : ''}`} />
-										{!sidebarCollapsed && <span className="min-w-0 flex-1 truncate">{item.label}</span>}
-									</button>
-
-									{item.id === 'servers' &&
-										active &&
-										!sidebarCollapsed &&
-										(() => {
-											const list =
-												sidebarPanelServers.length > 0
-													? sidebarPanelServers
-													: selectedPanelServerId && selectedPanelServerName
-														? [{ id: selectedPanelServerId, name: selectedPanelServerName, online: true }]
-														: [];
-											if (list.length === 0) return null;
-											return (
-												<div className="ml-4 mt-0.5 mb-1 flex flex-col gap-0.5 border-l border-(--border)/18 pl-2.5">
-													{list.map((srv) => {
-														const isSelected = selectedPanelServerId === srv.id;
-														return (
-															<React.Fragment key={srv.id}>
-																<button
-																	type="button"
-																	title={srv.name}
-																	onClick={() => {
-																		setSelectedPanelServerId(srv.id);
-																		setSelectedPanelServerName(srv.name);
-																		setPanelSubTab('overview');
-																	}}
-																	className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[10.5px] font-bold tracking-wide uppercase transition ${
-																		isSelected ? 'bg-(--accent)/12 text-(--accent)' : 'text-(--text-muted) hover:bg-(--foreground)/35 hover:text-(--text)'
-																	}`}
-																>
-																	<span className={`h-1.5 w-1.5 shrink-0 rounded-full ${srv.online ? 'bg-[var(--accent-green)]' : 'bg-(--text-muted)/40'}`} />
-																	<span className="truncate">{srv.name}</span>
-																</button>
-																{isSelected &&
-																	PANEL_SIDEBAR_ITEMS.filter(
-																		(sub) =>
-																			!sub.requires ||
-																			(sub.requires === 'users' && panelEmbedState.canManageUsers) ||
-																			(sub.requires === 'settings' && panelEmbedState.canManageSettings)
-																	).map((sub) => {
-																		const SubIcon = sub.icon;
-																		const subActive = panelSubTab === sub.id;
-																		return (
-																			<button
-																				key={sub.id}
-																				type="button"
-																				onClick={() => setPanelSubTab(sub.id)}
-																				className={`flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
-																					subActive
-																						? 'bg-(--accent)/18 font-semibold text-(--accent)'
-																						: 'font-medium text-(--text-muted) hover:bg-(--foreground)/35 hover:text-(--text)'
-																				}`}
-																			>
-																				<SubIcon className="h-3.5 w-3.5 shrink-0" />
-																				<span className="truncate">{sub.label}</span>
-																			</button>
-																		);
-																	})}
-															</React.Fragment>
-														);
-													})}
-												</div>
-											);
-										})()}
-								</React.Fragment>
-							);
-						})}
-					</nav>
-
-					{/* Bottom Account & Relay Status Card (identical to Desktop) */}
-					<div className="mt-3 shrink-0 border-t border-(--border)/10 pt-3">
-						{sidebarCollapsed ? (
-							<button
-								type="button"
+		<>
+			<AppShell
+				bannerLabel="PULSE"
+				headerRight={headerRight}
+				showWindowControls={false}
+				navItems={navItems}
+				activeNavId={isViewingPanel ? `server:${selectedPanelServerId}` : activeTab}
+				onSelectNav={(id) => {
+					if (id.startsWith('server:')) return;
+					if (id === 'servers' && activeTab === 'servers') {
+						setSelectedPanelServerId(null);
+						setSelectedPanelServerName('');
+						setPanelSubTab('overview');
+					}
+					setActiveTab(id as ActiveTab);
+				}}
+				sidebarFooter={({ isCollapsed }) => (
+					<div className="w-full">
+						{isCollapsed ? (
+							<Button
+								size="icon"
+								variant="primary"
 								title={`${user.displayName || user.username} — ${t('common.logout')}`}
 								onClick={handleLogout}
-								className="mx-auto flex h-10 w-10 cursor-pointer items-center justify-center rounded-2xl border border-(--accent)/40 bg-(--accent)/18 text-(--accent) transition hover:border-[var(--accent-red)]/40 hover:text-[var(--accent-red)]"
+								className="mx-auto flex"
 							>
 								<LogOut className="h-4 w-4" />
-							</button>
+							</Button>
 						) : (
-							<div
-								className="flex items-center justify-between gap-2 rounded-2xl border border-(--accent)/30 p-2.5 shadow-sm"
-								style={{
-									background: 'linear-gradient(90deg, color-mix(in srgb, var(--accent) 22%, var(--foreground)) 0%, color-mix(in srgb, var(--accent) 36%, var(--foreground)) 100%)',
-								}}
-							>
+							<Card size="sm" variant="primary" gradient className="flex items-center justify-between gap-2 shadow-sm">
 								<div className="flex min-w-0 items-center gap-2.5">
-									<div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-(--background)/70 text-(--accent)">
+									<div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-[0.6875rem] [corner-shape:squircle] bg-(--background)/70 text-(--accent)">
 										<Cloud className="h-4 w-4" />
 										<span
 											className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-(--background) ${
@@ -1484,17 +1589,12 @@ export default function PulseCloudDashboard() {
 										<div className="truncate text-[10px] text-(--text-muted)">{relayConnected ? t('modal.relayLive') : t('modal.relayOffline')}</div>
 									</div>
 								</div>
-								<button
-									type="button"
-									title={t('common.logout')}
-									onClick={handleLogout}
-									className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-(--background)/50 text-(--text-muted) transition hover:text-[var(--accent-red)]"
-								>
+								<Button size="icon-sm" variant="danger" ghost title={t('common.logout')} onClick={handleLogout}>
 									<LogOut className="h-3.5 w-3.5" />
-								</button>
-							</div>
+								</Button>
+							</Card>
 						)}
-						{!sidebarCollapsed && (
+						{!isCollapsed && (
 							<div className="mt-2.5 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 text-[10px] text-(--text-muted)">
 								<a href="https://xernerx.com/terms" target="_blank" rel="noopener noreferrer" className="transition hover:text-(--text)">
 									{t('legal.termsShort')}
@@ -1518,426 +1618,584 @@ export default function PulseCloudDashboard() {
 							</div>
 						)}
 					</div>
-				</aside>
-
-				{/* Xernerx Suite Inset Rounded Body Viewport */}
-				<div
-					id="main-scroll-container"
-					className={`relative h-full min-h-0 flex-1 rounded-tl-2xl shadow-inner ${
-						activeTab === 'servers' && selectedPanelServerId ? 'overflow-hidden' : 'overflow-y-auto overscroll-y-contain'
-					}`}
-					style={suiteBodyStyle}
-				>
-					<main
-						className={`relative z-10 ${activeTab === 'servers' && selectedPanelServerId ? 'h-full w-full' : ''}`}
-						style={activeTab === 'servers' && selectedPanelServerId ? undefined : { padding: 'var(--ui-gap)' }}
-					>
-						<div className={activeTab === 'servers' && selectedPanelServerId ? 'h-full w-full' : 'mx-auto w-full max-w-(--page-width)'}>
-							{/* TAB 2: SERVERS (XERNERX PANEL EMBED + RELAY FALLBACK) */}
-							{activeTab === 'servers' && (
-								<ServersView
-									cloudServers={servers}
-									serverDevices={devices}
-									pulseAuthToken={clientRef.current.getToken()}
-									loading={loadingData}
-									selectedServerId={selectedPanelServerId}
-									onSelectServer={(id, name) => {
-										setSelectedPanelServerId(id);
-										setSelectedPanelServerName(name || '');
-										setPanelSubTab('overview');
-									}}
-									onServersChange={setSidebarPanelServers}
-									activePanelTab={panelSubTab}
-									refreshSignal={panelRefreshSignal}
-									onIframeLoadingChange={(isLoading, srvName) => {
-										if (isLoading) {
-											if (panelReloadTaskTokenRef.current) {
-												endTask(panelReloadTaskTokenRef.current);
-											}
-											const name = srvName || selectedPanelServerName || 'Panel';
-											panelReloadTaskTokenRef.current = beginTask(locale === 'nl' ? `${name} Panel herladen` : `Reloading ${name} Panel`);
-										} else if (panelReloadTaskTokenRef.current) {
+				)}
+			>
+				<div className={isViewingPanel ? 'h-full w-full' : ''}>
+					<PageContainer className={isViewingPanel ? 'max-w-none!' : ''} style={isViewingPanel ? { padding: 0, gap: 0 } : undefined}>
+						{/* TAB 2: SERVERS (XERNERX PANEL EMBED + RELAY FALLBACK) */}
+						{activeTab === 'servers' && (
+							<ServersView
+								cloudServers={servers}
+								serverDevices={devices}
+								pulseAuthToken={clientRef.current.getToken()}
+								loading={!initialLoaded || loadingData}
+								selectedServerId={selectedPanelServerId}
+								onSelectServer={(id, name) => {
+									setSelectedPanelServerId(id);
+									setSelectedPanelServerName(name || '');
+									setPanelSubTab('overview');
+								}}
+								onServersChange={setSidebarPanelServers}
+								activePanelTab={panelSubTab}
+								refreshSignal={panelRefreshSignal}
+								onIframeLoadingChange={(isLoading, srvName) => {
+									if (isLoading) {
+										if (panelReloadTaskTokenRef.current) {
 											endTask(panelReloadTaskTokenRef.current);
-											panelReloadTaskTokenRef.current = null;
 										}
-									}}
-									onPanelStateChange={(st) => {
-										setPanelEmbedState(st);
-										setPanelSubTab(st.tab);
-									}}
-									onSyncServerShares={async (payload) => {
-										const res = await clientRef.current.syncServerShares(payload).catch(() => null);
-										if (res?.server) {
-											setServers((prev) => {
-												const exists = prev.some((s) => s.id === res.server.id);
-												return exists ? prev.map((s) => (s.id === res.server.id ? res.server : s)) : [res.server, ...prev];
-											});
-										}
-									}}
-									onUpdateCloudServer={async (srv, patch) => {
-										try {
-											const res = await clientRef.current.updateServer(srv.id, patch);
-											setServers((prev) => prev.map((s) => (s.id === res.server.id ? res.server : s)));
-											showToast('ok', `Updated ${res.server.name}`);
-										} catch (err) {
-											showToast('err', err instanceof Error ? err.message : 'Failed to update server');
-										}
-									}}
-									onDeleteCloudServer={requestDeleteServer}
-									renderRelayFallback={(srv) => (
-										<ServersTab
-											servers={[srv]}
-											sites={sites}
-											client={clientRef.current}
-											relayUrl={relayUrl}
-											onRefresh={() => void refreshData()}
-											onDeleteServer={requestDeleteServer}
-											showToast={showToast}
-										/>
-									)}
-								/>
-							)}
+										const name = srvName || selectedPanelServerName || 'Panel';
+										panelReloadTaskTokenRef.current = beginTask(locale === 'nl' ? `${name} Panel herladen` : `Reloading ${name} Panel`);
+									} else if (panelReloadTaskTokenRef.current) {
+										endTask(panelReloadTaskTokenRef.current);
+										panelReloadTaskTokenRef.current = null;
+									}
+								}}
+								onPanelStateChange={(st) => {
+									setPanelEmbedState(st);
+									setPanelSubTab(st.tab);
+								}}
+								onSyncServerShares={async (payload) => {
+									const res = await clientRef.current.syncServerShares(payload).catch(() => null);
+									if (res?.server) {
+										setServers((prev) => {
+											const exists = prev.some((s) => s.id === res.server.id);
+											return exists ? prev.map((s) => (s.id === res.server.id ? res.server : s)) : [res.server, ...prev];
+										});
+									}
+								}}
+								onUpdateCloudServer={async (srv, patch) => {
+									try {
+										const res = await clientRef.current.updateServer(srv.id, patch);
+										setServers((prev) => prev.map((s) => (s.id === res.server.id ? res.server : s)));
+										showToast('ok', `Updated ${res.server.name}`);
+									} catch (err) {
+										showToast('err', err instanceof Error ? err.message : 'Failed to update server');
+									}
+								}}
+								onDeleteCloudServer={requestDeleteServer}
+								renderRelayFallback={(srv) => (
+									<ServersTab
+										servers={[srv]}
+										sites={sites}
+										client={clientRef.current}
+										relayUrl={relayUrl}
+										onRefresh={() => void refreshData()}
+										onDeleteServer={requestDeleteServer}
+										showToast={showToast}
+									/>
+								)}
+							/>
+						)}
 
-							{/* TAB 1: MY DEVICES */}
-							{activeTab === 'devices' && (
-								<div className="space-y-5">
-									{sites.length === 0 ? (
-										<div className="flex min-h-[75vh] flex-col items-center justify-center px-6 text-center">
-											<Network className="mb-3 h-10 w-10 text-(--accent)" />
-											<h2 className="text-base font-bold text-(--text)">{t('modal.firstSiteTitle')}</h2>
-											<p className="mx-auto mt-1 max-w-md text-xs text-(--text-muted)">{t('modal.firstSiteBody')}</p>
-											<Button className="mt-5" onClick={() => setShowAddSite(true)}>
-												<Plus className="h-4 w-4" />
-												<span>{t('modal.firstSiteBtn')}</span>
-											</Button>
-										</div>
-									) : visibleDevices.length === 0 ? (
-										<div className="flex min-h-[75vh] flex-col items-center justify-center px-6 text-center">
-											<Monitor className="mb-3 h-10 w-10 text-(--accent)" />
-											<h2 className="text-base font-bold text-(--text)">{devices.length === 0 ? t('devices.emptyTitle') : t('devices.noFilterMatches')}</h2>
-											<p className="mx-auto mt-1 max-w-md text-xs text-(--text-muted)">{t('devices.emptyBody')}</p>
-											<div className="mt-5 flex flex-wrap justify-center gap-2.5">
-												<Button onClick={() => setActiveTab('scanner')}>{t('modal.remoteLanScan')}</Button>
-												<Button variant="secondary" onClick={() => setShowAddDevice(true)}>
-													{t('devices.addManualBtn')}
+						{/* TAB 1: MY DEVICES */}
+						{activeTab === 'devices' && (
+							<div className="space-y-4">
+								{initialLoaded && devices.length > 0 && (
+									<DeviceFilterBar
+										devices={devices}
+										visibleCount={visibleDevices.length}
+										sites={sites}
+										filters={deviceFilters}
+										searchQuery={searchQuery}
+										onFiltersChange={updateDeviceFilters}
+										onSearchChange={setSearchQuery}
+										onReset={resetDeviceFilters}
+										deviceTypeLabels={deviceTypeLabels}
+										osLabels={osLabels}
+										locale={locale}
+										t={t}
+									/>
+								)}
+								{!initialLoaded || (loadingData && sites.length === 0) ? (
+									<div className="flex min-h-[70vh] items-center justify-center">
+										<LoadingState label={t('common.loading')} />
+									</div>
+								) : sites.length === 0 ? (
+									<div className="flex min-h-[70vh] items-center justify-center">
+										<EmptyState
+											icon={<Network className="h-8 w-8" />}
+											title={t('modal.firstSiteTitle')}
+											description={t('modal.firstSiteBody')}
+											action={
+												<Button onClick={() => setShowAddSite(true)}>
+													<Plus className="h-4 w-4" />
+													<span>{t('modal.firstSiteBtn')}</span>
 												</Button>
-											</div>
-										</div>
-									) : (
-										<div className="grid lg:grid-cols-2 xl:grid-cols-3" style={{ gap: 'var(--ui-gap)' }}>
-											{visibleDevices.map((device) => (
-												<DeviceTile
-													key={device.id}
-													device={device}
-													siteName={siteById.get(device.siteId)?.name || t('common.cloud')}
-													osLabel={osLabels[device.os]}
-													deviceTypeLabel={deviceTypeLabels[device.deviceType]}
-													wakeLabel={t('devices.wakeCloud')}
-													pendingActionLabel={getPendingActionLabel(device.id)}
-													pingMs={pingMsMap[device.id]}
-													isPinging={Boolean(pingingIds[device.id])}
-													showPowerControls={device.kind === 'managed' || device.consolePlatform === 'ps3'}
-													onWake={() => handleWake(device)}
-													onPing={
-														device.consolePlatform
-															? () => void handlePingConsole(device)
-															: device.kind === 'generic' && (device.lanIp || device.tailscaleIp || device.macAddress)
-																? () => void handlePingDevice(device)
-																: undefined
-													}
-													onPower={(action) => requestPower(device, action)}
-													onOpenUrl={(url) => window.open(url, '_blank', 'noopener,noreferrer')}
-													onToggleNotify={() => void handleToggleDeviceNotify(device)}
-													onUpdate={device.capabilities.remoteUpdate ? () => requestRemoteUpdate(device) : undefined}
-													isUpdating={Boolean(updatingIds[device.id])}
-													onDelete={() => requestDeleteDevice(device)}
-													t={t}
-												/>
-											))}
-										</div>
-									)}
-								</div>
-							)}
-
-							{/* TAB 2: MY NETWORKS (MESH WEB + TABLE) */}
-							{activeTab === 'networks' && (
-								<div className="space-y-4">
-									{(() => {
-										const allBridges = devices.filter((d) => d.capabilities.wolBridge || d.kind === 'managed');
-										const onlineBridgesCount = allBridges.filter((d) => d.online).length;
-
-										return (
-											<>
-												<div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-(--border)/10 bg-(--foreground)/30 px-3 py-2.5 backdrop-blur-md">
-													<div className="flex flex-wrap items-center gap-2.5">
-														<div className="grid h-8 grid-cols-2 items-center rounded-xl border border-(--border)/15 bg-(--background)/65 p-0.5 text-xs font-semibold">
-															<button
-																type="button"
-																onClick={() => setNetworksView('mesh')}
-																className={`flex h-full cursor-pointer items-center justify-center rounded-lg px-3 transition ${
-																	networksView === 'mesh' ? 'bg-(--accent) text-(--accent-contrast)' : 'text-(--text-muted) hover:text-(--text)'
-																}`}
-															>
-																{t('networks.viewMesh')}
-															</button>
-															<button
-																type="button"
-																onClick={() => setNetworksView('list')}
-																className={`flex h-full cursor-pointer items-center justify-center rounded-lg px-3 transition ${
-																	networksView === 'list' ? 'bg-(--accent) text-(--accent-contrast)' : 'text-(--text-muted) hover:text-(--text)'
-																}`}
-															>
-																{t('networks.viewTable')}
-															</button>
-														</div>
-
-														<Badge variant="accent">
-															<Cloud className="h-3 w-3" />
-															<span>Via Cloud</span>
-														</Badge>
-
-														<Badge variant={onlineBridgesCount > 0 ? 'green' : 'muted'}>
-															<Shield className="h-3 w-3" />
-															<span>{onlineBridgesCount === 1 ? t('networks.bridgeOnlineSingle') : t('networks.bridgeOnlinePlural', { count: onlineBridgesCount })}</span>
-														</Badge>
-													</div>
-
-													<Button size="sm" onClick={() => setShowAddSite(true)} className="rounded-xl px-3.5">
-														<Plus className="h-3.5 w-3.5" />
-														<span>{t('networks.newNetwork')}</span>
+											}
+										/>
+									</div>
+								) : visibleDevices.length === 0 ? (
+									<div className="flex min-h-[65vh] items-center justify-center">
+										<EmptyState
+											icon={<Monitor className="h-8 w-8" />}
+											title={devices.length === 0 ? t('devices.emptyTitle') : t('devices.noFilterMatches')}
+											description={devices.length === 0 ? t('devices.emptyBody') : undefined}
+											action={
+												devices.length > 0 && hasActiveSearchFilter ? (
+													<Button variant="secondary" onClick={resetDeviceFilters}>
+														<RotateCcw className="h-4 w-4" />
+														<span>{isNl ? 'Filters wissen' : 'Reset filters'}</span>
 													</Button>
-												</div>
-
-												{sites.length === 0 ? (
-													<div className="flex min-h-[55vh] flex-col items-center justify-center px-6 text-center">
-														<Network className="mb-3 h-10 w-10 text-(--accent)" />
-														<h2 className="text-base font-bold text-(--text)">{t('networks.emptyTitle')}</h2>
-														<p className="mt-1 max-w-md text-xs text-(--text-muted)">{t('networks.emptyBody')}</p>
-														<Button className="mt-5" onClick={() => setShowAddSite(true)}>
-															<Plus className="h-4 w-4" />
-															<span>{t('networks.createFirst')}</span>
+												) : (
+													<div className="flex flex-wrap justify-center gap-2.5">
+														<Button onClick={() => setActiveTab('scanner')}>{t('modal.remoteLanScan')}</Button>
+														<Button variant="secondary" onClick={() => setShowAddDevice(true)}>
+															{t('devices.addManualBtn')}
 														</Button>
 													</div>
-												) : networksView === 'mesh' ? (
-													<NetworkMesh
-														sites={sites}
-														devices={devices}
-														isCloudConnected
-														relayLive={relayConnected}
-														cloudUsername={user.displayName || user.username}
-														viewerMode="cloud"
-														onWakeDevice={(d) => void handleWake(d)}
-														onPowerDevice={(d, action) => requestPower(d, action)}
-														onUpdateDevice={(d) => requestRemoteUpdate(d)}
-														onRenameSite={handleRenameSite}
-														onDeleteSite={requestDeleteSite}
-														onScanSite={(siteId) => {
-															setScanSiteId(siteId);
-															setActiveTab('scanner');
-														}}
-														onViewSiteDevices={(siteId) => {
-															setSelectedSiteId(siteId);
-															setActiveTab('devices');
-														}}
-														onAddSite={() => setShowAddSite(true)}
-														t={t}
+												)
+											}
+										/>
+									</div>
+								) : (
+									<div className="grid lg:grid-cols-2 xl:grid-cols-3" style={{ gap: 'var(--ui-gap)' }}>
+										{visibleDevices.map((device) => (
+											<DeviceTile
+												key={device.id}
+												device={device}
+												siteName={siteById.get(device.siteId)?.name || t('common.cloud')}
+												osLabel={osLabels[device.os]}
+												deviceTypeLabel={deviceTypeLabels[device.deviceType]}
+												wakeLabel={t('devices.wakeCloud')}
+												pendingActionLabel={getPendingActionLabel(device.id)}
+												pingMs={pingMsMap[device.id]}
+												isPinging={Boolean(pingingIds[device.id])}
+												showPowerControls={device.kind === 'managed' || device.consolePlatform === 'ps3'}
+												onWake={() => handleWake(device)}
+												onPing={
+													device.consolePlatform
+														? () => void handlePingConsole(device)
+														: device.kind === 'generic' && (device.lanIp || device.tailscaleIp || device.macAddress)
+															? () => void handlePingDevice(device)
+															: undefined
+												}
+												onPower={(action) => requestPower(device, action)}
+												onOpenUrl={(url) => window.open(url, '_blank', 'noopener,noreferrer')}
+												onToggleNotify={() => void handleToggleDeviceNotify(device)}
+												onEdit={() => setEditingDevice(device)}
+												onUpdate={device.capabilities.remoteUpdate ? () => requestRemoteUpdate(device) : undefined}
+												isUpdating={Boolean(updatingIds[device.id])}
+												onDelete={() => requestDeleteDevice(device)}
+												t={t}
+											/>
+										))}
+									</div>
+								)}
+							</div>
+						)}
+
+						{/* TAB 2: MY NETWORKS (MESH WEB + TABLE) */}
+						{activeTab === 'networks' && (
+							<div className="space-y-4">
+								{(() => {
+									const allBridges = devices.filter((d) => d.capabilities.wolBridge || d.kind === 'managed');
+									const onlineBridgesCount = allBridges.filter((d) => d.online).length;
+
+									return (
+										<>
+											<Card size="sm" className="flex flex-wrap items-center justify-between gap-2.5">
+												<div className="flex flex-wrap items-center gap-2.5">
+													<Tabs
+														size="sm"
+														fullWidth={false}
+														activeTab={networksView}
+														onChange={(id) => setNetworksView(id as 'mesh' | 'list')}
+														tabs={[
+															{ id: 'mesh', label: t('networks.viewMesh') },
+															{ id: 'list', label: t('networks.viewTable') },
+														]}
 													/>
-												) : (
-													<div className="space-y-4">
-														{sites.map((site) => {
-															const siteDevices = devices.filter((d) => d.siteId === site.id);
-															const siteBridges = siteDevices.filter((d) => d.capabilities.wolBridge || d.kind === 'managed');
-															const onlineCount = siteBridges.filter((d) => d.online).length;
 
-															return (
-																<div key={site.id} className="space-y-4 rounded-3xl border border-(--border)/10 bg-(--foreground)/30 p-5 backdrop-blur-md">
-																	<div className="flex flex-wrap items-center justify-between gap-3">
-																		<div className="flex items-center gap-3">
-																			<div
-																				className={`flex h-10 w-10 items-center justify-center rounded-2xl border ${
-																					onlineCount > 0
-																						? 'border-[var(--accent-green)]/35 bg-[var(--accent-green)]/12 text-[var(--accent-green)]'
-																						: 'border-(--border)/12 bg-(--background)/55 text-(--accent)'
-																				}`}
-																			>
-																				<Network className="h-5 w-5" />
-																			</div>
-																			<div>
-																				<div className="flex flex-wrap items-center gap-2">
-																					<h3 className="text-sm font-bold text-(--text)">{site.name}</h3>
-																					{onlineCount > 0 ? (
-																						<Badge variant="green">{t('networks.remoteReady', { count: onlineCount })}</Badge>
-																					) : siteBridges.length > 0 ? (
-																						<Badge variant="orange">{t('networks.noBridgeOnline')}</Badge>
-																					) : (
-																						<Badge variant="muted">{t('networks.noBridgeSetup')}</Badge>
-																					)}
-																				</div>
-																				<p className="mt-0.5 text-xs text-(--text-muted)">
-																					{siteDevices.length}{' '}
-																					{siteDevices.length === 1 ? t('common.device').toLowerCase() : t('common.devices').toLowerCase()} •{' '}
-																					{siteBridges.length} {siteBridges.length === 1 ? 'bridge' : 'bridges'}
-																					{site.subnetCidr ? ` • ${site.subnetCidr}` : ''}
-																				</p>
-																			</div>
+													<Badge variant="accent">
+														<Cloud className="h-3 w-3" />
+														<span>Via Cloud</span>
+													</Badge>
+
+													<Badge variant={onlineBridgesCount > 0 ? 'green' : 'muted'}>
+														<Shield className="h-3 w-3" />
+														<span>{onlineBridgesCount === 1 ? t('networks.bridgeOnlineSingle') : t('networks.bridgeOnlinePlural', { count: onlineBridgesCount })}</span>
+													</Badge>
+												</div>
+
+												<Button size="sm" onClick={() => setShowAddSite(true)}>
+													<Plus className="h-3.5 w-3.5" />
+													<span>{t('networks.newNetwork')}</span>
+												</Button>
+											</Card>
+
+											{!initialLoaded || (loadingData && sites.length === 0) ? (
+												<div className="flex min-h-[55vh] items-center justify-center">
+													<LoadingState label={t('common.loading')} />
+												</div>
+											) : sites.length === 0 ? (
+												<div className="flex min-h-[55vh] flex-col items-center justify-center px-6 text-center">
+													<Network className="mb-3 h-10 w-10 text-(--accent)" />
+													<h2 className="text-base font-bold text-(--text)">{t('networks.emptyTitle')}</h2>
+													<p className="mt-1 max-w-md text-xs text-(--text-muted)">{t('networks.emptyBody')}</p>
+													<Button className="mt-5" onClick={() => setShowAddSite(true)}>
+														<Plus className="h-4 w-4" />
+														<span>{t('networks.createFirst')}</span>
+													</Button>
+												</div>
+											) : networksView === 'mesh' ? (
+												<NetworkMesh
+													sites={sites}
+													devices={devices}
+													isCloudConnected
+													relayLive={relayConnected}
+													cloudUsername={user.displayName || user.username}
+													viewerMode="cloud"
+													onWakeDevice={(d) => void handleWake(d)}
+													onPowerDevice={(d, action) => requestPower(d, action)}
+													onUpdateDevice={(d) => requestRemoteUpdate(d)}
+													onRenameSite={handleRenameSite}
+													onDeleteSite={requestDeleteSite}
+													onMoveDeviceSite={async (dev, targetSiteId) => {
+														const targetSite = siteById.get(targetSiteId);
+														try {
+															await clientRef.current.updateDevice(dev.id, { siteId: targetSiteId, roaming: false });
+															setDevices((prev) => prev.map((x) => (x.id === dev.id ? { ...x, siteId: targetSiteId, roaming: false } : x)));
+															showToast(
+																'ok',
+																locale === 'nl'
+																	? `${dev.name} verplaatst naar ${targetSite?.name || 'netwerk'}`
+																	: `Moved ${dev.name} to ${targetSite?.name || 'network'}`
+															);
+														} catch (err) {
+															showToast('err', err instanceof Error ? err.message : 'Move failed');
+														}
+													}}
+													onScanSite={(siteId, subnet) => {
+														setScanSiteId(siteId);
+														setScanSubnet(subnet || '');
+														setActiveTab('scanner');
+													}}
+													onViewSiteDevices={(siteId) => {
+														setSelectedSiteId(siteId);
+														setActiveTab('devices');
+													}}
+													onAddSite={() => setShowAddSite(true)}
+													t={t}
+												/>
+											) : (
+												<div className="space-y-4">
+													{sites.map((site) => {
+														const siteDevices = devices.filter((d) => d.siteId === site.id);
+														const subnetGroups = groupDevicesBySubnet(siteDevices, site.subnetCidr);
+														const hasMultipleSubnets = subnetGroups.length >= 2;
+														const siteBridges = siteDevices.filter((d) => d.capabilities.wolBridge || d.kind === 'managed');
+														const onlineCount = siteBridges.filter((d) => d.online).length;
+
+														const renderBridgeTable = (bridges: Device[]) => (
+															<Card variant="recessed" padded={false} className="overflow-x-auto">
+																<table className="w-full border-collapse text-left text-xs">
+																	<thead>
+																		<tr className="border-b border-(--border)/10 text-[10px] font-bold tracking-wider uppercase text-(--text-muted)">
+																			<th className="px-4 py-2.5">{t('networks.colBridge')}</th>
+																			<th className="px-4 py-2.5">{t('networks.colStatus')}</th>
+																			<th className="px-4 py-2.5">{t('networks.colIpMac')}</th>
+																			<th className="px-4 py-2.5">{t('networks.colRoles')}</th>
+																			<th className="px-4 py-2.5 text-right">{t('networks.colSystem')}</th>
+																		</tr>
+																	</thead>
+																	<tbody className="divide-y divide-(--border)/10">
+																		{bridges.map((bridge) => (
+																			<tr key={bridge.id} className="transition-colors hover:bg-(--foreground)/25">
+																				<td className="px-4 py-3 font-semibold text-(--text)">{bridge.name}</td>
+																				<td className="whitespace-nowrap px-4 py-3">
+																					<Badge variant={bridge.online ? 'green' : 'muted'}>
+																						{bridge.online ? t('networks.statusOnline') : t('networks.statusOffline')}
+																					</Badge>
+																				</td>
+																				<td className="whitespace-nowrap px-4 py-3 font-mono">
+																					<div className="text-xs text-(--text)">{bridge.lanIp || '-'}</div>
+																					<div className="text-[11px] text-(--text-muted)">{bridge.macAddress}</div>
+																				</td>
+																				<td className="px-4 py-3">
+																					<div className="flex flex-wrap gap-1">
+																						{bridge.capabilities.wolBridge && (
+																							<Badge variant="green">
+																								<Shield className="h-3 w-3" /> WOL-Bridge
+																							</Badge>
+																						)}
+																						{bridge.capabilities.lanScanner && <Badge variant="muted">LAN Scanner</Badge>}
+																						{bridge.capabilities.remotePower && <Badge variant="muted">Remote Power</Badge>}
+																					</div>
+																				</td>
+																				<td className="whitespace-nowrap px-4 py-3 text-right font-mono text-[11px] text-(--text-muted)">
+																					{bridge.telemetry ? `CPU ${bridge.telemetry.cpuPercent}% • RAM ${bridge.telemetry.ramPercent}%` : '-'}
+																				</td>
+																			</tr>
+																		))}
+																	</tbody>
+																</table>
+															</Card>
+														);
+
+														return (
+															<Card key={site.id} className="space-y-4">
+																<div className="flex flex-wrap items-center justify-between gap-3">
+																	<div className="flex items-center gap-3">
+																		<div
+																			className={`flex h-10 w-10 items-center justify-center rounded-[0.75rem] [corner-shape:squircle] border ${
+																				onlineCount > 0
+																					? 'border-[var(--accent-green)]/35 bg-[var(--accent-green)]/12 text-[var(--accent-green)]'
+																					: 'border-(--border)/12 bg-(--background)/55 text-(--accent)'
+																			}`}
+																		>
+																			<Network className="h-5 w-5" />
 																		</div>
-
-																		<div className="flex items-center gap-2">
-																			<Button
-																				variant="secondary"
-																				size="sm"
-																				onClick={() => {
-																					setScanSiteId(site.id);
-																					setActiveTab('scanner');
-																				}}
-																				className="rounded-xl"
-																			>
-																				<Radar className="h-3.5 w-3.5 text-(--accent)" />
-																				<span>{t('networks.scanAction')}</span>
-																			</Button>
-																			<Button
-																				variant="secondary"
-																				size="sm"
-																				onClick={() => {
-																					setSelectedSiteId(site.id);
-																					setActiveTab('devices');
-																				}}
-																				className="rounded-xl"
-																			>
-																				<Monitor className="h-3.5 w-3.5" />
-																				<span>{t('networks.devicesAction')}</span>
-																			</Button>
-																			{siteDevices.length === 0 && (
-																				<Button variant="danger" size="sm" onClick={() => requestDeleteSite(site)} className="rounded-xl">
-																					<Trash2 className="h-3.5 w-3.5" />
-																				</Button>
-																			)}
+																		<div>
+																			<div className="flex flex-wrap items-center gap-2">
+																				<h3 className="text-sm font-bold text-(--text)">{site.name}</h3>
+																				{hasMultipleSubnets && <Badge variant="muted">{subnetGroups.length} subnets</Badge>}
+																				{onlineCount > 0 ? (
+																					<Badge variant="green">{t('networks.remoteReady', { count: onlineCount })}</Badge>
+																				) : siteBridges.length > 0 ? (
+																					<Badge variant="orange">{t('networks.noBridgeOnline')}</Badge>
+																				) : (
+																					<Badge variant="muted">{t('networks.noBridgeSetup')}</Badge>
+																				)}
+																			</div>
+																			<p className="mt-0.5 text-xs text-(--text-muted)">
+																				{siteDevices.length} {siteDevices.length === 1 ? t('common.device').toLowerCase() : t('common.devices').toLowerCase()} •{' '}
+																				{siteBridges.length} {siteBridges.length === 1 ? 'bridge' : 'bridges'}
+																				{!hasMultipleSubnets && site.subnetCidr ? ` • ${site.subnetCidr}` : ''}
+																			</p>
 																		</div>
 																	</div>
 
-																	{siteBridges.length > 0 && (
-																		<div className="overflow-x-auto rounded-2xl border border-(--border)/10 bg-(--background)/40">
-																			<table className="w-full border-collapse text-left text-xs">
-																				<thead>
-																					<tr className="border-b border-(--border)/10 text-[10px] font-bold tracking-wider uppercase text-(--text-muted)">
-																						<th className="px-4 py-2.5">{t('networks.colBridge')}</th>
-																						<th className="px-4 py-2.5">{t('networks.colStatus')}</th>
-																						<th className="px-4 py-2.5">{t('networks.colIpMac')}</th>
-																						<th className="px-4 py-2.5">{t('networks.colRoles')}</th>
-																						<th className="px-4 py-2.5 text-right">{t('networks.colSystem')}</th>
-																					</tr>
-																				</thead>
-																				<tbody className="divide-y divide-(--border)/10">
-																					{siteBridges.map((bridge) => (
-																						<tr key={bridge.id} className="transition-colors hover:bg-(--foreground)/25">
-																							<td className="px-4 py-3 font-semibold text-(--text)">{bridge.name}</td>
-																							<td className="whitespace-nowrap px-4 py-3">
-																								<Badge variant={bridge.online ? 'green' : 'muted'}>
-																									{bridge.online ? t('networks.statusOnline') : t('networks.statusOffline')}
-																								</Badge>
-																							</td>
-																							<td className="whitespace-nowrap px-4 py-3 font-mono">
-																								<div className="text-xs text-(--text)">{bridge.lanIp || '-'}</div>
-																								<div className="text-[11px] text-(--text-muted)">{bridge.macAddress}</div>
-																							</td>
-																							<td className="px-4 py-3">
-																								<div className="flex flex-wrap gap-1">
-																									{bridge.capabilities.wolBridge && (
-																										<Badge variant="green">
-																											<Shield className="h-3 w-3" /> WOL-Bridge
-																										</Badge>
-																									)}
-																									{bridge.capabilities.lanScanner && <Badge variant="muted">LAN Scanner</Badge>}
-																									{bridge.capabilities.remotePower && <Badge variant="muted">Remote Power</Badge>}
-																								</div>
-																							</td>
-																							<td className="whitespace-nowrap px-4 py-3 text-right font-mono text-[11px] text-(--text-muted)">
-																								{bridge.telemetry ? `CPU ${bridge.telemetry.cpuPercent}% • RAM ${bridge.telemetry.ramPercent}%` : '-'}
-																							</td>
-																						</tr>
-																					))}
-																				</tbody>
-																			</table>
-																		</div>
-																	)}
+																	<div className="flex items-center gap-2">
+																		<Button
+																			variant="secondary"
+																			size="sm"
+																			onClick={() => {
+																				setScanSiteId(site.id);
+																				setScanSubnet('');
+																				setActiveTab('scanner');
+																			}}
+																		>
+																			<Radar className="h-3.5 w-3.5 text-(--accent)" />
+																			<span>{t('networks.scanAction')}</span>
+																		</Button>
+																		<Button
+																			variant="secondary"
+																			size="sm"
+																			onClick={() => {
+																				setSelectedSiteId(site.id);
+																				setActiveTab('devices');
+																			}}
+																		>
+																			<Monitor className="h-3.5 w-3.5" />
+																			<span>{t('networks.devicesAction')}</span>
+																		</Button>
+																		{siteDevices.length === 0 && (
+																			<Button variant="danger" size="sm" onClick={() => requestDeleteSite(site)}>
+																				<Trash2 className="h-3.5 w-3.5" />
+																			</Button>
+																		)}
+																	</div>
 																</div>
-															);
-														})}
-													</div>
-												)}
-											</>
-										);
-									})()}
-								</div>
-							)}
 
-							{/* TAB 3: NETWORK SCANNER (TABLE RENDER) */}
-							{activeTab === 'scanner' && (
-								<div className="space-y-4">
-									<div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-(--border)/10 bg-(--foreground)/30 p-2.5 backdrop-blur-md">
-										<div className="flex flex-wrap items-center gap-2.5">
+																{hasMultipleSubnets ? (
+																	<div className="space-y-3">
+																		{subnetGroups.map((group) => {
+																			const groupBridges = group.devices.filter((d) => d.capabilities.wolBridge || d.kind === 'managed');
+																			const groupOnline = groupBridges.filter((d) => d.online).length;
+																			return (
+																				<Card key={`${site.id}::${group.subnet}`} variant="recessed" size="sm" className="space-y-3">
+																					<div className="flex flex-wrap items-center justify-between gap-2">
+																						<div className="flex flex-wrap items-center gap-2">
+																							<Badge variant="accent" className="font-mono">
+																								{group.subnet}
+																							</Badge>
+																							<span className="text-xs text-(--text-muted)">
+																								{group.devices.length}{' '}
+																								{group.devices.length === 1 ? t('common.device').toLowerCase() : t('common.devices').toLowerCase()}
+																							</span>
+																							{groupOnline > 0 ? (
+																								<Badge size="sm" variant="green">
+																									{groupOnline === 1 ? t('networks.bridgeOnlineSingle') : t('networks.bridgeOnlinePlural', { count: groupOnline })}
+																								</Badge>
+																							) : groupBridges.length > 0 ? (
+																								<Badge size="sm" variant="orange">
+																									{t('networks.noBridgeOnline')}
+																								</Badge>
+																							) : (
+																								<Badge size="sm" variant="muted">
+																									{t('networks.noBridgeSetup')}
+																								</Badge>
+																							)}
+																						</div>
+																						{group.subnet !== 'Other' && (
+																							<Button
+																								size="xs"
+																								variant="secondary"
+																								onClick={() => {
+																									setScanSiteId(site.id);
+																									setScanSubnet(group.subnet);
+																									setActiveTab('scanner');
+																								}}
+																							>
+																								<Radar className="h-3 w-3 text-(--accent)" />
+																								<span>{t('networks.scanAction')}</span>
+																							</Button>
+																						)}
+																					</div>
+																					{groupBridges.length > 0 ? (
+																						renderBridgeTable(groupBridges)
+																					) : (
+																						<div className="flex flex-wrap items-center gap-1.5 text-[11px] text-(--text-muted)">
+																							{group.devices.map((d) => (
+																								<Badge key={d.id} size="sm" variant={d.online ? 'green' : 'muted'} dot>
+																									{d.name} {d.lanIp ? `(${d.lanIp})` : ''}
+																								</Badge>
+																							))}
+																						</div>
+																					)}
+																				</Card>
+																			);
+																		})}
+																	</div>
+																) : (
+																	siteBridges.length > 0 && renderBridgeTable(siteBridges)
+																)}
+															</Card>
+														);
+													})}
+												</div>
+											)}
+										</>
+									);
+								})()}
+							</div>
+						)}
+
+						{/* TAB 3: NETWORK SCANNER (TABLE RENDER) */}
+						{activeTab === 'scanner' && (
+							<div className="space-y-4">
+								<Card size="sm" className="flex flex-wrap items-center justify-between gap-2.5">
+									<div className="flex flex-wrap items-center gap-2.5">
+										<div className="w-[190px] shrink-0">
 											<Selector
 												size="sm"
 												value={scanSiteId}
 												options={sites.map((s) => ({ value: s.id, label: t('scanner.sitePrefix', { name: s.name }) }))}
 												onChange={setScanSiteId}
-												className="min-w-[190px]"
 											/>
 										</div>
 
-										<Button size="sm" loading={scanning} disabled={sites.length === 0} onClick={handleRemoteScan} className="rounded-xl px-3.5">
+										<div className="w-[240px] shrink-0 sm:w-[270px]">
+											<Input
+												size="sm"
+												clearable
+												value={scanSubnet}
+												onChange={(e) => setScanSubnet(e.target.value)}
+												onKeyDown={(e) => {
+													if (e.key === 'Enter' && !scanning && sites.length > 0) {
+														e.preventDefault();
+														void handleRemoteScan();
+													}
+												}}
+												placeholder={t('scanner.subnetPlaceholder')}
+												aria-label={t('scanner.subnetPlaceholder')}
+												className="font-mono"
+											/>
+										</div>
+									</div>
+
+									<div className="flex flex-wrap items-center gap-2">
+										{(() => {
+											const activeScanSite = siteById.get(scanSiteId);
+											const inferredScanSubnet = extractIpv4Slash24(scanResults.find((d) => d.online !== false && d.ip)?.ip);
+											const remoteBridge = devices.find(
+												(d) => d.siteId === scanSiteId && d.online && !d.roaming && (d.capabilities.lanScanner || d.capabilities.wolBridge)
+											);
+											return (
+												<ScanExportButton
+													results={scanResults}
+													siteName={activeScanSite?.name}
+													subnet={lastScannedSubnet || inferredScanSubnet || activeScanSite?.subnetCidr}
+													scannerHost={
+														remoteBridge
+															? {
+																	ip: remoteBridge.lanIp || remoteBridge.telemetry?.lanIp,
+																	ssid: remoteBridge.telemetry?.ssid,
+																}
+															: undefined
+													}
+													onFeedback={(type, msg) => showToast(type, msg)}
+													t={t}
+												/>
+											);
+										})()}
+										<Button size="sm" loading={scanning} disabled={sites.length === 0} onClick={handleRemoteScan}>
 											{!scanning && <Radar className="h-3.5 w-3.5" />}
 											<span>{scanning ? t('scanner.scanning') : t('scanner.startScan')}</span>
 										</Button>
 									</div>
+								</Card>
 
-									{scanResults.length === 0 ? (
-										<div className="flex min-h-[55vh] flex-col items-center justify-center px-6 text-center">
-											<Radar className={`mb-3 h-10 w-10 text-(--accent) ${scanning ? 'animate-spin' : ''}`} />
-											<h2 className="text-base font-bold text-(--text)">{scanning ? t('scanner.emptyScanningTitle') : t('scanner.emptyTitle')}</h2>
-											<p className="mt-1 max-w-md text-xs text-(--text-muted)">{scanning ? t('scanner.emptyScanningBody') : t('scanner.emptyBody')}</p>
-										</div>
-									) : (
-										<div className="overflow-x-auto rounded-3xl border border-(--border)/10 bg-(--foreground)/30 backdrop-blur-md">
-											<table className="w-full border-collapse text-left text-xs">
-												<thead>
-													<tr className="border-b border-(--border)/10 text-[10px] font-bold tracking-wider uppercase text-(--text-muted)">
-														<th className="px-4 py-3">{t('scanner.colName')}</th>
-														<th className="px-4 py-3">{t('scanner.colIpMac')}</th>
-														<th className="px-4 py-3">{t('scanner.colType')}</th>
-														<th className="px-4 py-3">{t('scanner.colOs')}</th>
-														<th className="px-4 py-3">{t('scanner.colServices')}</th>
-														<th className="px-4 py-3 text-right">{t('scanner.colAction')}</th>
-													</tr>
-												</thead>
-												<tbody className="divide-y divide-(--border)/10">
-													{scanResults.map((item) => {
-														const webServices = (item.services || []).filter((s) => Boolean(s.url));
-														const otherServices = (item.services || []).filter((s) => !s.url);
-														const primaryTitle = webServices.find((s) => s.title)?.title;
-														const displayName = item.hostname || `Device ${item.ip}`;
+								{scanResults.length === 0 ? (
+									<div className="flex min-h-[55vh] flex-col items-center justify-center px-6 text-center">
+										<Radar className={`mb-3 h-10 w-10 text-(--accent) ${scanning ? 'animate-spin' : ''}`} />
+										<h2 className="text-base font-bold text-(--text)">{scanning ? t('scanner.emptyScanningTitle') : t('scanner.emptyTitle')}</h2>
+										<p className="mt-1 max-w-md text-xs text-(--text-muted)">{scanning ? t('scanner.emptyScanningBody') : t('scanner.emptyBody')}</p>
+									</div>
+								) : (
+									<Card padded={false} className="overflow-x-auto">
+										<table className="w-full border-collapse text-left text-xs">
+											<thead>
+												<tr className="border-b border-(--border)/10 text-[10px] font-bold tracking-wider uppercase text-(--text-muted)">
+													<th className="px-4 py-3">{t('scanner.colName')}</th>
+													<th className="px-4 py-3">{t('scanner.colIpMac')}</th>
+													<th className="px-4 py-3">{t('scanner.colConnection')}</th>
+													<th className="px-4 py-3">{t('scanner.colIpType')}</th>
+													<th className="px-4 py-3">{t('scanner.colType')}</th>
+													<th className="px-4 py-3">{t('scanner.colOs')}</th>
+													<th className="px-4 py-3">{t('scanner.colServices')}</th>
+													<th className="px-4 py-3 text-right">{t('scanner.colAction')}</th>
+												</tr>
+											</thead>
+											<tbody className="divide-y divide-(--border)/10">
+												{scanResults.map((item) => {
+													const webServices = (item.services || []).filter((s) => Boolean(s.url));
+													const otherServices = (item.services || []).filter((s) => !s.url);
+													const primaryTitle = webServices.find((s) => s.title)?.title;
+													const isOffline = item.online === false;
+													const displayName = item.hostname || (item.ip ? `Device ${item.ip}` : item.macAddress);
 
-														return (
-															<tr key={item.macAddress} className="group transition-colors hover:bg-(--background)/30">
-																<td className="px-4 py-3">
-																	<div className="flex items-center gap-2.5">
-																		<div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-(--border)/15 bg-(--background)/60 text-(--accent)">
-																			<DeviceTypeIcon type={item.deviceTypeHint || 'other'} className="h-4 w-4" />
-																		</div>
-																		<div className="min-w-0">
-																			<div className="flex items-center gap-1.5">
-																				<span className="truncate font-semibold text-(--text)">{displayName}</span>
-																				{item.kind === 'managed' && <Badge variant="accent">{t('devices.withApp')}</Badge>}
-																			</div>
-																			{primaryTitle && primaryTitle.toLowerCase() !== displayName.toLowerCase() && (
-																				<div className="truncate text-[11px] text-(--text-muted)">{primaryTitle}</div>
-																			)}
-																		</div>
+													return (
+														<tr key={item.macAddress} className={`group transition-colors hover:bg-(--background)/30 ${isOffline ? 'opacity-60' : ''}`}>
+															<td className="px-4 py-3">
+																<div className="flex items-center gap-2.5">
+																	<div
+																		className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-(--border)/15 bg-(--background)/60 ${
+																			isOffline ? 'text-(--text-muted)' : 'text-(--accent)'
+																		}`}
+																	>
+																		<DeviceTypeIcon type={item.deviceTypeHint || 'other'} className="h-4 w-4" />
 																	</div>
-																</td>
-																<td className="whitespace-nowrap px-4 py-3 font-mono">
-																	<div className="flex items-center gap-1.5">
-																		<span className="text-xs font-semibold text-(--text)">{item.ip}</span>
+																	<div className="min-w-0">
+																		<div className="flex items-center gap-1.5">
+																			<span className="truncate font-semibold text-(--text)">{displayName}</span>
+																			{isOffline && (
+																				<Badge size="sm" variant="muted" dot>
+																					{t('common.offline')}
+																				</Badge>
+																			)}
+																			{item.kind === 'managed' && <Badge variant="accent">{t('devices.withApp')}</Badge>}
+																		</div>
+																		{primaryTitle && primaryTitle.toLowerCase() !== displayName.toLowerCase() && (
+																			<div className="truncate text-[11px] text-(--text-muted)">{primaryTitle}</div>
+																		)}
+																	</div>
+																</div>
+															</td>
+															<td className="whitespace-nowrap px-4 py-3 font-mono">
+																<div className="flex items-center gap-1.5">
+																	<span className="text-xs font-semibold text-(--text)">{item.ip || '—'}</span>
+																	{!isOffline && item.ip && (
 																		<button
 																			type="button"
 																			title={`${t('scanner.openInBrowser')} (http://${item.ip})`}
@@ -1946,58 +2204,114 @@ export default function PulseCloudDashboard() {
 																		>
 																			<ExternalLink className="h-3 w-3" />
 																		</button>
-																	</div>
-																	<div className="text-[11px] text-(--text-muted)">{item.macAddress}</div>
-																</td>
-																<td className="whitespace-nowrap px-4 py-3 text-(--text-muted)">{deviceTypeLabels[item.deviceTypeHint || 'other']}</td>
-																<td className="whitespace-nowrap px-4 py-3 text-(--text-muted)">{item.osVersionHint || osLabels[item.osHint || 'unknown']}</td>
-																<td className="px-4 py-3">
-																	<div className="flex flex-wrap items-center gap-1.5">
-																		{webServices.map((svc) => (
-																			<button
-																				key={`${svc.protocol}-${svc.port}`}
-																				type="button"
-																				title={`${t('scanner.openInBrowser')}: ${svc.url}${svc.title ? ` — ${svc.title}` : ''}`}
-																				onClick={() => svc.url && window.open(svc.url, '_blank', 'noopener,noreferrer')}
-																				className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-(--accent)/35 bg-(--accent)/12 px-2.5 py-0.5 text-[11px] font-semibold text-(--accent-readable,var(--accent)) transition hover:border-(--accent) hover:bg-(--accent) hover:text-(--accent-contrast)"
-																			>
-																				<Globe className="h-3 w-3" />
-																				<span>{svc.label}</span>
-																			</button>
-																		))}
-																		{otherServices.map((svc) => (
-																			<span
-																				key={`${svc.protocol}-${svc.port}`}
-																				className="inline-flex items-center rounded-full border border-(--border)/14 bg-(--background)/40 px-2 py-0.5 font-mono text-[10px] text-(--text-muted)"
-																			>
-																				{svc.label}
-																			</span>
-																		))}
-																		{webServices.length === 0 && otherServices.length === 0 && <span className="text-[11px] text-(--text-muted)/60">-</span>}
-																	</div>
-																</td>
-																<td className="whitespace-nowrap px-4 py-3 text-right">
-																	{item.alreadySaved ? (
-																		<Badge variant="green">{t('common.saved')}</Badge>
-																	) : (
-																		<Button size="sm" onClick={() => handleSaveScanned(item)}>
-																			{t('scanner.addBtn')}
-																		</Button>
 																	)}
-																</td>
-															</tr>
-														);
-													})}
-												</tbody>
-											</table>
-										</div>
-									)}
-								</div>
-							)}
-						</div>
-					</main>
+																</div>
+																<div className="text-[11px] text-(--text-muted)">
+																	{isSyntheticRoutedMac(item.macAddress) ? t('scanner.routedNoMac') : item.macAddress}
+																</div>
+															</td>
+															<td className="whitespace-nowrap px-4 py-3">
+																{item.connectionType && item.connectionType !== 'unknown' ? (
+																	<span
+																		title={`${item.connectionType === 'wifi' ? (item.ssid ? `Wi-Fi · ${item.ssid}` : 'Wi-Fi') : 'Ethernet'}${item.connectionConfidence === 'verified' ? ' (OS verified)' : ' (inferred)'}`}
+																		className="inline-flex items-center"
+																	>
+																		{item.connectionType === 'wifi' ? (
+																			<Wifi className="h-4 w-4 text-(--accent)" />
+																		) : (
+																			<Network className="h-4 w-4 text-[var(--accent-green)]" />
+																		)}
+																	</span>
+																) : (
+																	<span className="text-[11px] text-(--text-muted)/60">—</span>
+																)}
+															</td>
+															<td className="whitespace-nowrap px-4 py-3">
+																{item.ipAssignment && item.ipAssignment !== 'unknown' ? (
+																	<Badge
+																		size="sm"
+																		variant={item.ipAssignment === 'static' ? 'accent' : 'muted'}
+																		title={item.ipAssignmentConfidence === 'verified' ? 'OS verified' : 'Inferred'}
+																	>
+																		{item.ipAssignment === 'dhcp' ? 'DHCP' : 'Static'}
+																		{item.ipAssignmentConfidence === 'inferred' ? ' ~' : ''}
+																	</Badge>
+																) : (
+																	<span className="text-[11px] text-(--text-muted)/60">—</span>
+																)}
+															</td>
+															<td className="whitespace-nowrap px-4 py-3 text-(--text-muted)">{deviceTypeLabels[item.deviceTypeHint || 'other']}</td>
+															<td className="whitespace-nowrap px-4 py-3 text-(--text-muted)">{item.osVersionHint || osLabels[item.osHint || 'unknown']}</td>
+															<td className="px-4 py-3">
+																<div className="flex flex-wrap items-center gap-1.5">
+																	{webServices.map((svc) => (
+																		<Button
+																			key={`${svc.protocol}-${svc.port}`}
+																			size="xs"
+																			variant="secondary"
+																			title={`${t('scanner.openInBrowser')}: ${svc.url}${svc.title ? ` — ${svc.title}` : ''}`}
+																			onClick={() => svc.url && window.open(svc.url, '_blank', 'noopener,noreferrer')}
+																			className="border-(--accent)/35 bg-(--accent)/12 text-(--accent-readable,var(--accent)) hover:bg-(--accent) hover:text-(--accent-contrast)"
+																		>
+																			<Globe className="h-3 w-3" />
+																			<span>{svc.label}</span>
+																		</Button>
+																	))}
+																	{otherServices.map((svc) => (
+																		<Badge key={`${svc.protocol}-${svc.port}`} size="sm" variant="muted" className="font-mono">
+																			{svc.label}
+																		</Badge>
+																	))}
+																	{webServices.length === 0 && otherServices.length === 0 && <span className="text-[11px] text-(--text-muted)/60">-</span>}
+																</div>
+															</td>
+															<td className="whitespace-nowrap px-4 py-3 text-right">
+																{item.alreadySaved ? (
+																	<Badge variant="green">{t('common.saved')}</Badge>
+																) : (
+																	<Button size="sm" onClick={() => handleSaveScanned(item)}>
+																		{t('scanner.addBtn')}
+																	</Button>
+																)}
+															</td>
+														</tr>
+													);
+												})}
+											</tbody>
+										</table>
+									</Card>
+								)}
+							</div>
+						)}
+					</PageContainer>
 				</div>
-			</div>
+			</AppShell>
+
+			<CommandPalette
+				open={searchOpen}
+				onOpenChange={setSearchOpen}
+				query={searchQuery}
+				onQueryChange={(val) => {
+					setSearchQuery(val);
+					if (val && activeTab !== 'devices') setActiveTab('devices');
+				}}
+				items={paletteItems}
+				filters={paletteFilters}
+				onFilterSelect={(filter) => {
+					if (filter.id === 'site-all') {
+						setSelectedSiteId('all');
+						setSearchQuery('');
+						setActiveTab('devices');
+						return false;
+					}
+					if (filter.id.startsWith('site:')) {
+						setSelectedSiteId(filter.id.slice(5));
+						setActiveTab('devices');
+						return false;
+					}
+				}}
+				placeholder={`${t('common.search')} — site: type: os:`}
+			/>
 
 			<ToastBanner toast={toast} />
 
@@ -2108,6 +2422,17 @@ export default function PulseCloudDashboard() {
 				</form>
 			</Modal>
 
+			<EditDeviceModal
+				device={editingDevice}
+				sites={sites}
+				deviceTypeOptions={deviceTypeOptions}
+				osOptions={osOptions}
+				onClose={() => setEditingDevice(null)}
+				onSave={handleEditDeviceSave}
+				locale={locale}
+				t={t}
+			/>
+
 			<DownloadAppsModal open={showDownloads} onClose={() => setShowDownloads(false)} t={t} />
 
 			{/* Confirm Modal */}
@@ -2123,6 +2448,6 @@ export default function PulseCloudDashboard() {
 				}}
 				onCancel={() => setConfirmDialog(null)}
 			/>
-		</div>
+		</>
 	);
 }

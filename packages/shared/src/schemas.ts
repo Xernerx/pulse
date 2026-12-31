@@ -4,7 +4,7 @@ import { isValidMacAddress, normalizeMacAddress } from './wol.js';
 export const DeviceKindSchema = z.enum(['managed', 'generic']);
 export type DeviceKind = z.infer<typeof DeviceKindSchema>;
 
-export const DeviceTypeSchema = z.enum(['workstation', 'server', 'desktop', 'laptop', 'nas', 'console', 'router', 'phone', 'tablet', 'tv', 'iot', 'printer', 'camera', 'audio', 'other']);
+export const DeviceTypeSchema = z.enum(['workstation', 'server', 'desktop', 'laptop', 'nas', 'console', 'router', 'phone', 'tablet', 'tv', 'media', 'smarthome', 'iot', 'printer', 'camera', 'audio', 'other']);
 export type DeviceType = z.infer<typeof DeviceTypeSchema>;
 
 export const DeviceOsSchema = z.enum(['windows', 'linux', 'macos', 'playstation', 'unknown']);
@@ -56,7 +56,7 @@ export function getDefaultPowerPolicy(deviceType: DeviceType): PowerPolicy {
 	};
 }
 
-const NON_WOL_DEVICE_TYPES = new Set<DeviceType>(['router', 'phone', 'tablet', 'tv', 'iot', 'printer', 'camera', 'audio']);
+const NON_WOL_DEVICE_TYPES = new Set<DeviceType>(['router', 'phone', 'tablet', 'tv', 'media', 'smarthome', 'iot', 'printer', 'camera', 'audio']);
 const COMPUTER_DEVICE_TYPES = new Set<DeviceType>(['workstation', 'server', 'desktop', 'laptop', 'nas', 'other']);
 
 /**
@@ -87,11 +87,23 @@ export const DeviceCapabilitiesSchema = z.object({
 });
 export type DeviceCapabilities = z.infer<typeof DeviceCapabilitiesSchema>;
 
+export const NetworkConnectionTypeSchema = z.enum(['ethernet', 'wifi', 'unknown']);
+export type NetworkConnectionType = z.infer<typeof NetworkConnectionTypeSchema>;
+
+export const IpAssignmentModeSchema = z.enum(['dhcp', 'static', 'unknown']);
+export type IpAssignmentMode = z.infer<typeof IpAssignmentModeSchema>;
+
+export const DetectionConfidenceSchema = z.enum(['verified', 'inferred']);
+export type DetectionConfidence = z.infer<typeof DetectionConfidenceSchema>;
+
 export const NetworkFingerprintSchema = z.object({
 	gatewayMac: MacAddressSchema.optional(),
 	gatewayIp: z.string().trim().max(64).optional(),
 	ssid: z.string().trim().max(128).optional(),
 	subnetCidr: z.string().trim().max(64).optional(),
+	connectionType: NetworkConnectionTypeSchema.optional(),
+	ipAssignment: IpAssignmentModeSchema.optional(),
+	dhcpServerIp: z.string().trim().max(64).optional(),
 });
 export type NetworkFingerprint = z.infer<typeof NetworkFingerprintSchema>;
 
@@ -235,12 +247,281 @@ export function normalizeRdpHostInput(raw?: string | null): { host: string; port
 	return { host: cleaned };
 }
 
+export const MAX_SCAN_RANGE_HOSTS = 1024;
+
+export interface ParsedIpRange {
+	ok: true;
+	label: string;
+	ips: string[];
+	broadcastIps: string[];
+	isSingleSlash24: boolean;
+	slash24Prefix?: string;
+}
+
+export type ParseIpRangeResult = ParsedIpRange | { ok: false; error: string };
+
+function ipv4ToInt(ip: string): number | null {
+	const parts = ip.trim().split('.');
+	if (parts.length !== 4) return null;
+	let out = 0;
+	for (const p of parts) {
+		if (!/^\d{1,3}$/.test(p)) return null;
+		const n = Number(p);
+		if (!Number.isInteger(n) || n < 0 || n > 255) return null;
+		out = (out * 256) + n;
+	}
+	return out >>> 0;
+}
+
+function intToIpv4(num: number): string {
+	const n = num >>> 0;
+	return `${(n >>> 24) & 255}.${(n >>> 16) & 255}.${(n >>> 8) & 255}.${n & 255}`;
+}
+
+function isDisallowedScanIp(num: number): boolean {
+	const first = (num >>> 24) & 255;
+	// Disallow 0.0.0.0/8 (unspecified) and 224.0.0.0/3 (multicast/reserved)
+	return first === 0 || first >= 224;
+}
+
+/**
+ * Checks whether a MAC address is a deterministic synthetic L3 placeholder (`02:00:xx:xx:xx:xx`)
+ * generated for routed hosts whose Layer-2 MAC cannot be observed across a router.
+ */
+export function isSyntheticRoutedMac(mac?: string | null): boolean {
+	if (!mac) return false;
+	return normalizeMacAddress(mac).startsWith('02:00:');
+}
+
+/**
+ * Parses a flexible IPv4 subnet or range input into an explicit list of host IPs (capped at MAX_SCAN_RANGE_HOSTS).
+ * Supports:
+ * - CIDR: `192.168.0.0/24`, `10.0.10.0/25`, `172.16.10.177/32`
+ * - Prefix shorthand: `192.168.0`, `192.168.0.*`, `192.168.0.`
+ * - Short range: `192.168.0.1-254`, `10.0.0.10-50`
+ * - Full IP range: `192.168.0.10-192.168.1.50`
+ * - Single IP: `172.16.10.177`
+ * - Comma-separated combinations of any of the above
+ */
+export function parseIpRangeInput(raw?: string | null): ParseIpRangeResult {
+	const cleaned = (raw || '').trim();
+	if (!cleaned) {
+		return { ok: false, error: 'Enter an IPv4 subnet or range (e.g. 192.168.0.0/24 or 10.0.0.1-254).' };
+	}
+
+	const tokens = cleaned
+		.split(/[,;\n]+/)
+		.map((s) => s.trim())
+		.filter(Boolean);
+	if (tokens.length === 0) {
+		return { ok: false, error: 'Enter an IPv4 subnet or range (e.g. 192.168.0.0/24 or 10.0.0.1-254).' };
+	}
+
+	const ipSet = new Set<string>();
+	const broadcastSet = new Set<string>();
+	const labels: string[] = [];
+	let singleSlash24Prefix: string | undefined;
+
+	const addRange = (startInt: number, endInt: number): string | null => {
+		if (startInt > endInt) {
+			return 'Start IP must be less than or equal to end IP.';
+		}
+		const count = endInt - startInt + 1;
+		if (count > MAX_SCAN_RANGE_HOSTS || ipSet.size + count > MAX_SCAN_RANGE_HOSTS) {
+			return `Range is too large (max ${MAX_SCAN_RANGE_HOSTS} hosts per scan). Use /22 or smaller.`;
+		}
+		for (let cur = startInt; cur <= endInt; cur += 1) {
+			const u = cur >>> 0;
+			if (isDisallowedScanIp(u)) {
+				return `IP ${intToIpv4(u)} is in a reserved/multicast range and cannot be scanned.`;
+			}
+			ipSet.add(intToIpv4(u));
+		}
+		return null;
+	};
+
+	for (const token of tokens) {
+		// 1. CIDR: a.b.c.d/prefix
+		const cidrMatch = /^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/.exec(token);
+		if (cidrMatch) {
+			const baseInt = ipv4ToInt(cidrMatch[1]!);
+			const prefix = Number(cidrMatch[2]);
+			if (baseInt === null || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) {
+				return { ok: false, error: `Invalid CIDR subnet: "${token}".` };
+			}
+			if (prefix < 22) {
+				return { ok: false, error: `Subnet /${prefix} is too large (max /22 = ${MAX_SCAN_RANGE_HOSTS} hosts).` };
+			}
+			const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+			const network = (baseInt & mask) >>> 0;
+			const broadcast = (network | (~mask >>> 0)) >>> 0;
+			const start = prefix >= 31 ? network : (network + 1) >>> 0;
+			const end = prefix >= 31 ? broadcast : (broadcast - 1) >>> 0;
+			const err = addRange(start, end);
+			if (err) return { ok: false, error: err };
+			if (prefix <= 30) broadcastSet.add(intToIpv4(broadcast));
+			labels.push(`${intToIpv4(network)}/${prefix}`);
+			if (tokens.length === 1 && prefix === 24) {
+				const parts = intToIpv4(network).split('.');
+				singleSlash24Prefix = `${parts[0]}.${parts[1]}.${parts[2]}`;
+			}
+			continue;
+		}
+
+		// 2. Prefix shorthand: 192.168.0 | 192.168.0. | 192.168.0.* | 192.168.0.x
+		const prefixMatch = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\.(?:\*|x|0\/24)?)?$/i.exec(token);
+		if (prefixMatch) {
+			const a = Number(prefixMatch[1]);
+			const b = Number(prefixMatch[2]);
+			const c = Number(prefixMatch[3]);
+			if (a > 255 || b > 255 || c > 255) {
+				return { ok: false, error: `Invalid subnet prefix: "${token}".` };
+			}
+			const start = ipv4ToInt(`${a}.${b}.${c}.1`)!;
+			const end = ipv4ToInt(`${a}.${b}.${c}.254`)!;
+			const err = addRange(start, end);
+			if (err) return { ok: false, error: err };
+			broadcastSet.add(`${a}.${b}.${c}.255`);
+			labels.push(`${a}.${b}.${c}.0/24`);
+			if (tokens.length === 1) {
+				singleSlash24Prefix = `${a}.${b}.${c}`;
+			}
+			continue;
+		}
+
+		// 3. Full IP hyphen range: a.b.c.d - e.f.g.h
+		const fullRangeMatch = /^(\d{1,3}(?:\.\d{1,3}){3})\s*-\s*(\d{1,3}(?:\.\d{1,3}){3})$/.exec(token);
+		if (fullRangeMatch) {
+			const start = ipv4ToInt(fullRangeMatch[1]!);
+			const end = ipv4ToInt(fullRangeMatch[2]!);
+			if (start === null || end === null) {
+				return { ok: false, error: `Invalid IP range: "${token}".` };
+			}
+			const err = addRange(start, end);
+			if (err) return { ok: false, error: err };
+			labels.push(`${fullRangeMatch[1]}-${fullRangeMatch[2]}`);
+			continue;
+		}
+
+		// 4. Short last-octet hyphen range: a.b.c.start - end
+		const shortRangeMatch = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\s*-\s*(\d{1,3})$/.exec(token);
+		if (shortRangeMatch) {
+			const a = Number(shortRangeMatch[1]);
+			const b = Number(shortRangeMatch[2]);
+			const c = Number(shortRangeMatch[3]);
+			const s = Number(shortRangeMatch[4]);
+			const e = Number(shortRangeMatch[5]);
+			if (a > 255 || b > 255 || c > 255 || s > 255 || e > 255) {
+				return { ok: false, error: `Invalid IP range: "${token}".` };
+			}
+			const start = ipv4ToInt(`${a}.${b}.${c}.${s}`)!;
+			const end = ipv4ToInt(`${a}.${b}.${c}.${e}`)!;
+			const err = addRange(start, end);
+			if (err) return { ok: false, error: err };
+			if (s <= 1 && e >= 254) {
+				broadcastSet.add(`${a}.${b}.${c}.255`);
+				if (tokens.length === 1) singleSlash24Prefix = `${a}.${b}.${c}`;
+			}
+			labels.push(`${a}.${b}.${c}.${s}-${e}`);
+			continue;
+		}
+
+		// 5. Single IPv4
+		const singleInt = ipv4ToInt(token);
+		if (singleInt !== null) {
+			const err = addRange(singleInt, singleInt);
+			if (err) return { ok: false, error: err };
+			labels.push(intToIpv4(singleInt));
+			continue;
+		}
+
+		return { ok: false, error: `Unrecognized IPv4 subnet or range: "${token}".` };
+	}
+
+	const ips = Array.from(ipSet);
+	if (ips.length === 0) {
+		return { ok: false, error: 'No scannable host IPs found in the specified range.' };
+	}
+
+	return {
+		ok: true,
+		label: labels.join(', '),
+		ips,
+		broadcastIps: Array.from(broadcastSet),
+		isSingleSlash24: Boolean(singleSlash24Prefix),
+		...(singleSlash24Prefix ? { slash24Prefix: singleSlash24Prefix } : {}),
+	};
+}
+
 function isSameIpv4Slash24(ipA?: string | null, ipB?: string | null): boolean {
 	if (!ipA || !ipB) return true;
 	const a = ipA.trim().split('.');
 	const b = ipB.trim().split('.');
 	if (a.length !== 4 || b.length !== 4) return true;
 	return a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+}
+
+/**
+ * Extracts the `/24` subnet CIDR (e.g. `192.168.1.0/24`) from an IPv4 address string.
+ */
+export function extractIpv4Slash24(ip?: string | null): string | null {
+	if (!ip) return null;
+	const trimmed = ip.trim();
+	const parts = trimmed.split('.');
+	if (parts.length !== 4) return null;
+	const nums = parts.map((p) => (/^\d{1,3}$/.test(p) ? Number(p) : -1));
+	if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+	return `${nums[0]}.${nums[1]}.${nums[2]}.0/24`;
+}
+
+/**
+ * Resolves the `/24` subnet label for a device using its LAN IP, telemetry IP, or fallback site subnet.
+ */
+export function getDeviceSubnetCidr(
+	device: { lanIp?: string | null; telemetry?: { lanIp?: string; subnetCidr?: string } | null },
+	fallbackSubnet?: string | null
+): string | null {
+	return (
+		extractIpv4Slash24(device.lanIp) ||
+		extractIpv4Slash24(device.telemetry?.lanIp) ||
+		(device.telemetry?.subnetCidr?.trim() || null) ||
+		(fallbackSubnet?.trim() || null)
+	);
+}
+
+export interface SubnetDeviceGroup<T> {
+	subnet: string;
+	devices: T[];
+}
+
+/**
+ * Groups devices belonging to a site by their `/24` subnet CIDR.
+ * Sorted numerically by subnet IP, with unknown/unassigned devices placed under the fallback subnet (or `'Other'`).
+ */
+export function groupDevicesBySubnet<
+	T extends { lanIp?: string | null; telemetry?: { lanIp?: string; subnetCidr?: string } | null },
+>(devices: T[], fallbackSubnet?: string | null): Array<SubnetDeviceGroup<T>> {
+	if (devices.length === 0) return [];
+	const buckets = new Map<string, T[]>();
+	const fallback = fallbackSubnet?.trim() || null;
+
+	for (const dev of devices) {
+		const detected = extractIpv4Slash24(dev.lanIp) || extractIpv4Slash24(dev.telemetry?.lanIp) || (dev.telemetry?.subnetCidr?.trim() || null);
+		const key = detected || fallback || 'Other';
+		const list = buckets.get(key) ?? [];
+		list.push(dev);
+		buckets.set(key, list);
+	}
+
+	const toSortKey = (cidr: string): number => {
+		const base = cidr.split('/')[0] || '';
+		const parsed = ipv4ToInt(base);
+		return parsed === null ? Number.MAX_SAFE_INTEGER : parsed;
+	};
+
+	return Array.from(buckets.entries())
+		.sort(([a], [b]) => toSortKey(a) - toSortKey(b) || a.localeCompare(b))
+		.map(([subnet, list]) => ({ subnet, devices: list }));
 }
 
 export function isPrivateLanIp(ip?: string | null): boolean {
@@ -579,11 +860,68 @@ export const DiscoveredLanDeviceSchema = z.object({
 	services: z.array(DiscoveredServiceSchema).max(12).optional(),
 	consolePlatformHint: ConsolePlatformSchema.optional(),
 	nowPlayingHint: z.string().optional(),
+	connectionType: NetworkConnectionTypeSchema.optional(),
+	connectionConfidence: DetectionConfidenceSchema.optional(),
+	ipAssignment: IpAssignmentModeSchema.optional(),
+	ipAssignmentConfidence: DetectionConfidenceSchema.optional(),
+	dhcpServerIp: z.string().max(64).optional(),
+	ssid: z.string().max(128).optional(),
+	online: z.boolean().optional(),
 	latencyMs: z.number().nonnegative().optional(),
-	source: z.enum(['beacon', 'arp', 'ping', 'ps-ddp', 'webman']),
+	source: z.enum(['beacon', 'arp', 'ping', 'ps-ddp', 'webman', 'saved-offline']),
 	alreadySaved: z.boolean().optional(),
 });
 export type DiscoveredLanDevice = z.infer<typeof DiscoveredLanDeviceSchema>;
+
+/**
+ * Merges known saved devices from a site that did not respond to the live LAN scan
+ * into the scan result list as `online: false` (`source: 'saved-offline'`).
+ */
+export function mergeOfflineKnownDevices(
+	liveResults: DiscoveredLanDevice[],
+	siteDevices: Device[],
+	options?: { allSavedMacs?: Set<string>; excludeMacs?: Set<string> }
+): DiscoveredLanDevice[] {
+	const savedMacs = options?.allSavedMacs ?? new Set(siteDevices.map((d) => d.macAddress.toUpperCase()));
+	const excludeMacs = options?.excludeMacs ?? new Set<string>();
+	const seenMacs = new Set<string>();
+
+	const onlineEntries: DiscoveredLanDevice[] = liveResults.map((item) => {
+		const upper = item.macAddress.toUpperCase();
+		seenMacs.add(upper);
+		return {
+			...item,
+			online: item.online ?? true,
+			alreadySaved: item.alreadySaved || savedMacs.has(upper),
+		};
+	});
+
+	const offlineEntries: DiscoveredLanDevice[] = [];
+	for (const dev of siteDevices) {
+		const upper = dev.macAddress.toUpperCase();
+		if (seenMacs.has(upper) || excludeMacs.has(upper)) continue;
+		// Managed devices that are actively online via Relay (e.g. the scanning bridge itself) are not offline
+		if (dev.kind === 'managed' && dev.online) continue;
+		seenMacs.add(upper);
+		offlineEntries.push({
+			ip: dev.lanIp || dev.tailscaleIp || '',
+			macAddress: dev.macAddress,
+			hostname: dev.name || dev.hostname,
+			kind: dev.kind,
+			deviceId: dev.id,
+			deviceTypeHint: dev.deviceType,
+			osHint: dev.os,
+			osVersionHint: dev.osVersion,
+			consolePlatformHint: dev.consolePlatform,
+			online: false,
+			source: 'saved-offline',
+			alreadySaved: true,
+		});
+	}
+
+	offlineEntries.sort((a, b) => (a.ip || '999').localeCompare(b.ip || '999', undefined, { numeric: true }));
+	return [...onlineEntries, ...offlineEntries];
+}
 
 // --- Relay WebSocket Protocol ---
 
@@ -643,7 +981,8 @@ export const RelayServerToDeviceMessageSchema = z.discriminatedUnion('type', [
 	z.object({
 		type: z.literal('command:scan'),
 		requestId: z.string(),
-		timeoutMs: z.number().int().min(500).max(15000).default(3500),
+		timeoutMs: z.number().int().min(500).max(30000).default(3500),
+		subnet: z.string().trim().max(128).optional(),
 	}),
 	z.object({
 		type: z.literal('command:ping'),
@@ -980,7 +1319,8 @@ export const RelayDispatchRequestSchema = z.discriminatedUnion('command', [
 		userId: z.string(),
 		siteId: z.string(),
 		preferredBridgeDeviceId: z.string().optional(),
-		timeoutMs: z.number().int().min(500).max(15000).optional(),
+		timeoutMs: z.number().int().min(500).max(30000).optional(),
+		subnet: z.string().trim().max(128).optional(),
 	}),
 	z.object({
 		command: z.literal('ping'),
